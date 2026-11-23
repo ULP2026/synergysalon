@@ -1,0 +1,101 @@
+# Card on file and no-show fees: spec
+
+Collected from ClickUp card 1k58pwrdap0 (Luis's decisions of 2026-11-19 and
+2026-11-20, relayed by Boss and Chief; Cindy's Stripe build spec). The
+amounts below are the **example test values** Luis gave for the test cases,
+not salon prices: every amount and percentage is a setting the owner types.
+
+## Gate
+
+Kim is not added, and her book is not opened, until this is built and passes
+in Stripe **test mode**. Nothing goes live, no live keys, no activation
+without Luis's own yes. Every Stripe API call waits until RJ has his own
+restricted TEST key and webhook secret in his environment (Cindy invites him
+to the SynergyApp test sandbox). Until then all Stripe code is written and
+tested against the stand-in transport (`setStripeTransport`). ZZ data only.
+Git log and diff to Boss before any push.
+
+## Accounts (Cindy)
+
+- Platform: the SynergyApp Stripe sandbox. Connect, Express accounts,
+  platform-liable losses, **separate charges and transfers**. Platform fee 0.
+- SynergyApp owns the Customer and the saved card (created on the platform).
+- Stylists: Express connected accounts, created by API with
+  `controller[stripe_dashboard][type]=express`, `controller[fees][payer]=application`,
+  `controller[losses][payments]=application`,
+  `controller[requirement_collection]=stripe`, onboarded with Account Links.
+- Salon: in test, a test connected account stands in. The real salon account
+  (Dina's) connects only at go-live.
+
+## Card on file (no charge at booking)
+
+- Online booking requires a saved card before the booking is confirmed.
+  Card is saved, never charged at booking.
+- SetupIntent (`usage=off_session`) or Checkout in setup mode; store the
+  PaymentMethod.
+- Consent text shown at booking: a fee for a no-show or a cancel inside 24h,
+  the amount pulled from settings. Save the consent timestamp and the policy
+  version with the booking.
+
+## No-show / late cancel
+
+- A cancel or no-show inside 24 hours incurs the fee. An on-time cancel does not.
+- The stylist flags it; a manager reviews and approves in the app; only then
+  an off-session PaymentIntent on the platform for the configured fee,
+  `transfer_group=booking_<id>`, metadata booking/stylist/salon.
+- Declines and `authentication_required`: notify the manager, no automatic
+  retry. (Luis, Nov 13: a "Try again" on a failed charge.)
+
+## Split (after `payment_intent.succeeded`; actual Stripe fee from the charge's balance_transaction)
+
+- The owner sets each stylist as COMMISSION (stylist X%, salon the rest) or
+  BOOTH RENTER (stylist 100%, salon 0). Switching applies to new payments only.
+- The Stripe fee comes out of the stylist's share (settled for no-shows and
+  for service charges).
+- Two Transfers with `source_transaction=<charge>` and the same
+  transfer_group (stylist, salon). Skip any zero transfer.
+- Booth rent: per-stylist schedule (amount, period weekly or monthly) and a
+  running rent_due accruing each period. At transfer time, if rent_due > 0,
+  send min(stylist_cut, rent_due) to the salon with `metadata[type]=booth_rent`,
+  the rest to the stylist, lower rent_due. Carry-forward of unpaid rent is
+  built behind a setting. Do NOT use Account Debits.
+
+## Refunds and disputes (platform liable)
+
+- Refund on the platform, then proportional Transfer Reversals on both
+  transfers; booth-rent holdbacks reverse and rent_due is restored.
+- `charge.dispute.created`: freeze further transfers for that booking. If
+  lost, reverse the shares; who absorbs the dispute fee is a setting.
+
+## Webhook
+
+One test endpoint on the platform, connected-account events included:
+`setup_intent.succeeded`, `payment_intent.succeeded`, `payment_intent.payment_failed`,
+`payment_intent.requires_action`, `charge.refunded`, `charge.dispute.created`,
+`charge.dispute.closed`, `account.updated`, `transfer.created`, `transfer.reversed`.
+
+## Settings (Luis decides later; never hard-coded)
+
+Dispute-fee payer; who pays the Stripe fee on regular service charges;
+unpaid-rent carry-forward; card reader vs online (build online only).
+
+## Test cases (attach evidence for each)
+
+1. Commission 60%, $100: stylist $60 minus the Stripe fee; salon $40.
+2. Booth renter, $100, no rent due: stylist $100 minus the Stripe fee; salon $0, no zero transfer.
+3. Booth renter, rent $200/week, one $100 payment in the week: $100 minus the Stripe fee to rent, nothing paid out, the rest of the rent carries forward.
+4. Booth renter, carried-forward rent then more payments: rent cleared first, remainder to the stylist; statement shows rent withheld and still owed.
+5. Monthly rent period: as 3 and 4 on a monthly schedule.
+6. Owner switches a stylist between COMMISSION and BOOTH RENTER: new payments use the new arrangement only.
+7. No-show: stylist flags, manager approves, card charged off-session, split follows the stylist's arrangement.
+8. Refund after a split: both transfers reverse proportionally and any rent holdback is restored to rent_due.
+
+Chief's acceptance (test mode): an online booking with a test card saved and
+$0 charged; a cancel or no-show inside 24 hours charged the fee; an on-time
+cancel charged nothing.
+
+## Out of this plan (next plan)
+
+Service charges at checkout (charging the saved card or an on-session
+payment for the visit itself, same split). The split, the rent ledger and the
+webhook built here are what it will reuse.
