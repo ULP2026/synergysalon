@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import pg from 'pg';
 
-import { accrueRent, ledgerDue, periodStarts, rentStatement } from '../api/_lib/rent.js';
+import { accrueRent, ledgerDue, periodStartFor, periodStarts, rentStatement } from '../api/_lib/rent.js';
 
 const url = process.env.DATABASE_URL;
 const skip = url ? false : 'DATABASE_URL is not set';
@@ -106,4 +106,40 @@ test('rentStatement shows owed and withheld by period', { skip }, async () => {
     ]);
     assert.equal(st.dueCents, 51320);
   });
+});
+
+test('a schedule change never re-charges accrued periods', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    assert.equal(await count(c, s), 3);
+    await c.query("UPDATE stylists SET rent_starts_on = '2026-11-04' WHERE id = $1", [s.id]);
+    const moved = { ...s, rent_starts_on: '2026-11-04' };
+    await accrueRent(c, moved, NOW);
+    assert.equal(await count(c, s), 3);
+    assert.equal((await ledgerDue(c, s.id, NOW, { carryForward: true })).rentCents, 60000);
+    // The new schedule's periods after the last accrued one (Nov 16): Nov 18 and Nov 25.
+    await accrueRent(c, moved, new Date('2026-11-26T15:00:00Z'));
+    const { rows } = await c.query("SELECT to_char(period_start, 'YYYY-MM-DD') AS p FROM holdback_ledger WHERE stylist_id = $1 AND kind = 'accrual' AND period_start > '2026-11-16' ORDER BY 1", [s.id]);
+    assert.deepEqual(rows.map((r) => r.p), ['2026-11-18', '2026-11-25']);
+  });
+});
+
+test('a renter switched to commission owes no rent, history stays', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    await row(c, s, 'platform', 'refund_fee', '2026-11-02', 160);
+    await c.query("UPDATE stylists SET pay_type = 'commission' WHERE id = $1", [s.id]);
+    assert.deepEqual(await ledgerDue(c, s.id, NOW, { carryForward: true }), { rentCents: 0, platformCents: 160 });
+    assert.equal(await count(c, s), 3);
+  });
+});
+
+test('periodStartFor and non-UTC zones', () => {
+  const s = { pay_type: 'booth_renter', rent_period: 'week', rent_starts_on: '2026-11-02' };
+  const m = new Date('2026-11-16T03:00:00Z'); // still Sunday Nov 15 in New York
+  assert.equal(periodStartFor(s, m, { timeZone: 'America/New_York' }), '2026-11-09');
+  assert.equal(periodStartFor(s, m), '2026-11-16');
+  assert.deepEqual(periodStarts('week', '2026-11-02', m, { timeZone: 'America/New_York' }), ['2026-11-02', '2026-11-09']);
+  assert.equal(periodStartFor(s, new Date('2026-10-20T12:00:00Z')), '2026-10-20');
+  assert.equal(periodStartFor({ pay_type: 'commission' }, new Date('2026-10-20T12:00:00Z')), '2026-10-20');
 });

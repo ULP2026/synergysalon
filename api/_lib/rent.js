@@ -54,7 +54,14 @@ export function periodStarts(period, startsOn, now, { timeZone = 'UTC' } = {}) {
 export async function accrueRent(db, stylist, now, { timeZone = 'UTC' } = {}) {
   const s = stylist;
   if (!s || s.pay_type !== 'booth_renter' || s.rent_cents == null || !s.rent_period || !s.rent_starts_on) return;
+  // Only periods after the latest one already accrued: a changed schedule (new
+  // start date, week to month) applies from the next new period and never
+  // charges again for time already accrued. ON CONFLICT stays as the race guard.
+  const { rows: [last] } = await db.query(
+    "SELECT to_char(max(period_start), 'YYYY-MM-DD') AS p FROM holdback_ledger WHERE stylist_id = $1::uuid AND kind = 'accrual'", [s.id],
+  );
   for (const p of periodStarts(s.rent_period, s.rent_starts_on, now, { timeZone })) {
+    if (last?.p && p <= last.p) continue;
     await db.query(
       `INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents)
        VALUES ($1::uuid, $2::uuid, 'salon', 'accrual', $3::date, $4::int)
@@ -64,21 +71,36 @@ export async function accrueRent(db, stylist, now, { timeZone = 'UTC' } = {}) {
   }
 }
 
+/** Start of the rent period holding `moment`; with no schedule, the moment's own date (ruling R3). */
+export function periodStartFor(stylist, moment, { timeZone = 'UTC' } = {}) {
+  const s = stylist || {};
+  if (s.pay_type === 'booth_renter' && s.rent_period && s.rent_starts_on) {
+    const p = periodStarts(s.rent_period, s.rent_starts_on, moment, { timeZone }).at(-1);
+    if (p) return p;
+  }
+  return todayIn(moment, timeZone);
+}
+
 async function scheduleOf(db, stylistId) {
   const { rows: [s] } = await db.query(
-    "SELECT rent_period, to_char(rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on FROM stylists WHERE id = $1::uuid", [stylistId],
+    "SELECT pay_type, rent_cents, rent_period, to_char(rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on FROM stylists WHERE id = $1::uuid", [stylistId],
   );
   return s || {};
 }
 
 export async function ledgerDue(db, stylistId, now, { carryForward = true, timeZone = 'UTC' } = {}) {
   let rent;
-  if (carryForward) {
+  const sched = await scheduleOf(db, stylistId);
+  // Old accruals stay as history, but rent is collected only while the stylist is a renter on a full schedule.
+  const renting = sched.pay_type === 'booth_renter' && sched.rent_cents != null && sched.rent_period && sched.rent_starts_on;
+  if (!renting) {
+    rent = { c: 0 };
+  } else if (carryForward) {
     ({ rows: [rent] } = await db.query(
       "SELECT coalesce(sum(amount_cents), 0)::int AS c FROM holdback_ledger WHERE stylist_id = $1::uuid AND owed_to = 'salon'", [stylistId],
     ));
   } else {
-    const { rent_period: period, rent_starts_on: startsOn } = await scheduleOf(db, stylistId);
+    const { rent_period: period, rent_starts_on: startsOn } = sched;
     const current = period && startsOn ? periodStarts(period, startsOn, now, { timeZone }).at(-1) : null;
     ({ rows: [rent] } = current
       ? await db.query(
