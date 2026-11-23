@@ -544,10 +544,13 @@ END $$`,
   owed_to text NOT NULL CHECK (owed_to IN ('salon','platform')),
   kind text NOT NULL CHECK (kind IN ('accrual','holdback','restore','refund_fee')),
   period_start date,
+  period_end date,
   amount_cents integer NOT NULL,
   fee_charge_id uuid REFERENCES fee_charges(id),
   created_at timestamptz DEFAULT now()
 )`,
+  // 065: an accrual's exclusive end, so a changed schedule never charges a day twice.
+  `ALTER TABLE holdback_ledger ADD COLUMN IF NOT EXISTS period_end date`,
   `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_accrual_once ON holdback_ledger (stylist_id, period_start) WHERE kind = 'accrual'`,
   `CREATE INDEX IF NOT EXISTS holdback_ledger_stylist_period_idx ON holdback_ledger (stylist_id, period_start)`,
   `CREATE TABLE IF NOT EXISTS stripe_events (

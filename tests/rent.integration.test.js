@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import pg from 'pg';
 
+import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import { accrueRent, ledgerDue, periodStartFor, periodStarts, rentStatement } from '../api/_lib/rent.js';
 
 const url = process.env.DATABASE_URL;
@@ -13,6 +14,7 @@ const skip = url ? false : 'DATABASE_URL is not set';
 const isLocal = url?.includes('localhost') || url?.includes('127.0.0.1');
 
 async function withStylist(period, startsOn, fn) {
+  await ensureSchema(); // adds period_end where the table predates it
   const c = new pg.Client({ connectionString: url, ssl: isLocal ? false : { rejectUnauthorized: false } });
   await c.connect();
   try {
@@ -108,19 +110,53 @@ test('rentStatement shows owed and withheld by period', { skip }, async () => {
   });
 });
 
-test('a schedule change never re-charges accrued periods', { skip }, async () => {
+const accruals = async (c, s) => (await c.query(
+  "SELECT to_char(period_start, 'YYYY-MM-DD') AS p, to_char(period_end, 'YYYY-MM-DD') AS e FROM holdback_ledger WHERE stylist_id = $1 AND kind = 'accrual' ORDER BY period_start", [s.id],
+)).rows;
+const reschedule = async (c, s, period, startsOn) => {
+  await c.query('UPDATE stylists SET rent_period = $2, rent_starts_on = $3::date WHERE id = $1', [s.id, period, startsOn]);
+  return { ...s, rent_period: period, rent_starts_on: startsOn };
+};
+
+test('a new start date never re-charges accrued days', { skip }, async () => {
   await withStylist('week', '2026-11-02', async (c, s) => {
     await accrueRent(c, s, NOW);
-    assert.equal(await count(c, s), 3);
-    await c.query("UPDATE stylists SET rent_starts_on = '2026-11-04' WHERE id = $1", [s.id]);
-    const moved = { ...s, rent_starts_on: '2026-11-04' };
-    await accrueRent(c, moved, NOW);
-    assert.equal(await count(c, s), 3);
-    assert.equal((await ledgerDue(c, s.id, NOW, { carryForward: true })).rentCents, 60000);
-    // The new schedule's periods after the last accrued one (Nov 16): Nov 18 and Nov 25.
+    let rows = await accruals(c, s);
+    assert.deepEqual(rows.map((r) => r.p), ['2026-11-02', '2026-11-09', '2026-11-16']);
+    assert.equal(rows.at(-1).e, '2026-11-23');
+    const moved = await reschedule(c, s, 'week', '2026-11-04');
     await accrueRent(c, moved, new Date('2026-11-26T15:00:00Z'));
-    const { rows } = await c.query("SELECT to_char(period_start, 'YYYY-MM-DD') AS p FROM holdback_ledger WHERE stylist_id = $1 AND kind = 'accrual' AND period_start > '2026-11-16' ORDER BY 1", [s.id]);
-    assert.deepEqual(rows.map((r) => r.p), ['2026-11-18', '2026-11-25']);
+    rows = await accruals(c, s);
+    assert.deepEqual(rows.slice(3).map((r) => r.p), ['2026-11-25']);
+    assert.equal(rows.at(-1).e, '2026-12-02');
+  });
+});
+
+test('week to month charges no day twice', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    const moved = await reschedule(c, s, 'month', '2026-11-02');
+    await accrueRent(c, moved, new Date('2026-12-05T15:00:00Z'));
+    const rows = (await accruals(c, s)).slice(3);
+    assert.deepEqual(rows, [{ p: '2026-12-02', e: '2027-01-02' }]);
+  });
+});
+
+test('month to week charges no day twice', { skip }, async () => {
+  await withStylist('month', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, new Date('2026-11-10T15:00:00Z'));
+    assert.deepEqual(await accruals(c, s), [{ p: '2026-11-02', e: '2026-12-02' }]);
+    const moved = await reschedule(c, s, 'week', '2026-11-02');
+    await accrueRent(c, moved, new Date('2026-12-10T15:00:00Z'));
+    assert.deepEqual((await accruals(c, s)).slice(1).map((r) => r.p), ['2026-12-07']);
+  });
+});
+
+test('a legacy accrual with no period_end ends at the next start', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await row(c, s, 'salon', 'accrual', '2026-11-02', 20000);
+    await accrueRent(c, s, new Date('2026-11-10T00:00:00Z'));
+    assert.deepEqual((await accruals(c, s)).map((r) => r.p), ['2026-11-02', '2026-11-09']);
   });
 });
 

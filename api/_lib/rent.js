@@ -46,6 +46,18 @@ function startsUpTo(period, startsOn, today) {
   return out;
 }
 
+/** The next period start after `from` (a YYYY-MM-DD) under a schedule. */
+export function nextStart(period, startsOn, from) {
+  const t = parse(from);
+  if (period === 'week') return iso(t + 7 * DAY);
+  const want = new Date(parse(startsOn)).getUTCDate();
+  const d = new Date(t);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + 1;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return iso(Date.UTC(y, m, Math.min(want, last)));
+}
+
 export function periodStarts(period, startsOn, now, { timeZone = 'UTC' } = {}) {
   return startsUpTo(period, startsOn, todayIn(now, timeZone));
 }
@@ -54,19 +66,24 @@ export function periodStarts(period, startsOn, now, { timeZone = 'UTC' } = {}) {
 export async function accrueRent(db, stylist, now, { timeZone = 'UTC' } = {}) {
   const s = stylist;
   if (!s || s.pay_type !== 'booth_renter' || s.rent_cents == null || !s.rent_period || !s.rent_starts_on) return;
-  // Only periods after the latest one already accrued: a changed schedule (new
-  // start date, week to month) applies from the next new period and never
-  // charges again for time already accrued. ON CONFLICT stays as the race guard.
+  // Each accrual records where it ends (exclusive), under the schedule in force
+  // then. A changed schedule (new start date, week to month) only accrues
+  // periods starting on or after that end, so no day is charged twice.
+  // ON CONFLICT stays as the race guard.
   const { rows: [last] } = await db.query(
-    "SELECT to_char(max(period_start), 'YYYY-MM-DD') AS p FROM holdback_ledger WHERE stylist_id = $1::uuid AND kind = 'accrual'", [s.id],
+    `SELECT to_char(period_start, 'YYYY-MM-DD') AS s, to_char(period_end, 'YYYY-MM-DD') AS e
+       FROM holdback_ledger WHERE stylist_id = $1::uuid AND kind = 'accrual'
+      ORDER BY period_start DESC LIMIT 1`, [s.id],
   );
+  // A row from before period_end existed ends at the next start under today's schedule.
+  const floor = last ? (last.e || nextStart(s.rent_period, s.rent_starts_on, last.s)) : null;
   for (const p of periodStarts(s.rent_period, s.rent_starts_on, now, { timeZone })) {
-    if (last?.p && p <= last.p) continue;
+    if (floor && p < floor) continue;
     await db.query(
-      `INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents)
-       VALUES ($1::uuid, $2::uuid, 'salon', 'accrual', $3::date, $4::int)
+      `INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, period_end, amount_cents)
+       VALUES ($1::uuid, $2::uuid, 'salon', 'accrual', $3::date, $4::date, $5::int)
        ON CONFLICT (stylist_id, period_start) WHERE kind = 'accrual' DO NOTHING`,
-      [s.tenant_id, s.id, p, s.rent_cents],
+      [s.tenant_id, s.id, p, nextStart(s.rent_period, s.rent_starts_on, p), s.rent_cents],
     );
   }
 }
