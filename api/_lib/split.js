@@ -1,0 +1,38 @@
+/**
+ * How one charge is divided. Pure integer cents, no I/O, so the money rules
+ * can be proved without a database. stylistPct is the STYLIST's share
+ * (confirmed by the salon), never the salon's.
+ *
+ * Order matters: the Stripe fee comes out of the stylist's share first, then
+ * a refund fee they carry (kept on the platform, nothing transferred), then
+ * booth rent owed. Whatever is left is theirs.
+ */
+const cents = (n) => Number.isInteger(n) && n >= 0;
+
+export function splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCents = 0, platformDueCents = 0 }) {
+  for (const n of [grossCents, stripeFeeCents, rentDueCents, platformDueCents]) {
+    if (!cents(n)) throw new TypeError('Amounts must be whole cents, zero or more.');
+  }
+  if (!arrangement || (arrangement.payType !== 'commission' && arrangement.payType !== 'booth_renter')) {
+    throw new Error("Set the stylist's pay arrangement first.");
+  }
+  const renter = arrangement.payType === 'booth_renter';
+  let salonCents = renter ? 0 : grossCents - Math.round(grossCents * Number(arrangement.stylistPct) / 100);
+  let stylistCents = grossCents - salonCents - stripeFeeCents;
+  // A fee bigger than the stylist's share is the salon's loss to bear, not a negative payout.
+  if (stylistCents < 0) { salonCents += stylistCents; stylistCents = 0; }
+  const platformCents = Math.min(stylistCents, platformDueCents);
+  stylistCents -= platformCents;
+  const rentCents = renter ? Math.min(stylistCents, rentDueCents) : 0;
+  stylistCents -= rentCents;
+  return { salonCents, stylistCents, rentCents, platformCents };
+}
+
+/** Proportional reversal per transfer, never more than is left on it. */
+export function reversalsFor(transfers, refundCents, grossCents) {
+  return transfers.map((t) => {
+    const share = grossCents > 0 ? Math.round(t.amount_cents * refundCents / grossCents) : 0;
+    const left = t.amount_cents - (t.reversed_cents || 0);
+    return { kind: t.kind, cents: Math.max(0, Math.min(share, left)) };
+  });
+}

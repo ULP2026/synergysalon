@@ -19,6 +19,7 @@ import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import {
   EMPTY_POLICY, arrangementFrom, paySettingsFrom, policyFrom, storedPolicyFrom,
 } from '../../_lib/noshow-policy.js';
+import { accrueRent, ledgerDue } from '../../_lib/rent.js';
 import { chairOf, seesAll } from '../../_lib/scope.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 
@@ -52,7 +53,7 @@ export default handler({
     const { policy, pay } = await stored(tenant);
     const chair = await chairOf(user);
     const { rows } = await query(
-      `SELECT s.slug, s.name, s.pay_type, s.stylist_pct, s.rent_cents, s.rent_period,
+      `SELECT s.id, s.tenant_id, s.slug, s.name, s.pay_type, s.stylist_pct, s.rent_cents, s.rent_period,
               to_char(s.rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on,
               (u.stripe_account_id IS NOT NULL) AS has_account
          FROM stylists s
@@ -62,12 +63,24 @@ export default handler({
         ORDER BY s.name`,
       [tenant.id, seesAll(user) ? null : chair.ids],
     );
+    // Accruing here is idempotent and keeps the figure current without a cron
+    // (Hobby crons run once a day); a GET writing accrual rows is accepted.
+    const paySettings = paySettingsFrom(pay);
+    const when = new Date();
+    const dues = {};
+    for (const r of rows) {
+      if (r.pay_type === 'booth_renter') await accrueRent({ query }, r, when, { timeZone: tenant.timezone || 'UTC' });
+      dues[r.id] = await ledgerDue({ query }, r.id, when, {
+        carryForward: paySettings.rentCarryForward, timeZone: tenant.timezone || 'UTC',
+      });
+    }
     return json(res, 200, {
       policy: policy || EMPTY_POLICY,
       policyActive: policyFrom(policy) !== null,
-      paySettings: paySettingsFrom(pay),
+      paySettings,
       stylists: rows.map((r) => ({
         slug: r.slug, name: r.name, arrangement: arrangementOf(r), hasStripeAccount: Boolean(r.has_account),
+        rentDueCents: dues[r.id].rentCents, platformDueCents: dues[r.id].platformCents,
       })),
     });
   },

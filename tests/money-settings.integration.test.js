@@ -31,6 +31,7 @@ async function sessionFor(user) {
 }
 async function cleanup(db) {
   await db.query("UPDATE stylists SET staff_user_id = NULL WHERE staff_user_id IN (SELECT id FROM staff_users WHERE email LIKE 'zz-cof-%')");
+  await db.query("DELETE FROM holdback_ledger WHERE stylist_id IN (SELECT id FROM stylists WHERE slug LIKE 'zz-cof-%')");
   await db.query("DELETE FROM stylists WHERE slug LIKE 'zz-cof-%'");
   await db.query("DELETE FROM staff_sessions WHERE user_id IN (SELECT id FROM staff_users WHERE email LIKE 'zz-cof-%')");
   await db.query("DELETE FROM staff_users WHERE email LIKE 'zz-cof-%'");
@@ -103,7 +104,7 @@ test('money settings: policy, version, pay settings and arrangements', { skip },
     // Arrangements.
     r = await call(o, 'PATCH', { stylist: 'zz-cof-nina', arrangement: { payType: 'commission', stylistPct: 60 } });
     assert.equal(r.status, 200);
-    r = await call(o, 'PATCH', { stylist: 'zz-cof-other', arrangement: { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: '2026-12-01' } });
+    r = await call(o, 'PATCH', { stylist: 'zz-cof-other', arrangement: { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: '2026-11-02' } });
     assert.equal(r.status, 200);
     r = await call(o, 'PATCH', { stylist: 'zz-cof-nina', arrangement: { payType: 'commission', stylistPct: 160 } });
     assert.equal(r.status, 400);
@@ -113,7 +114,19 @@ test('money settings: policy, version, pay settings and arrangements', { skip },
     r = await call(o, 'GET');
     const byslug = Object.fromEntries(r.body.stylists.map((s) => [s.slug, s]));
     assert.deepEqual(byslug['zz-cof-nina'].arrangement, { payType: 'commission', stylistPct: 60 });
-    assert.deepEqual(byslug['zz-cof-other'].arrangement, { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: '2026-12-01' });
+    assert.deepEqual(byslug['zz-cof-other'].arrangement, { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: '2026-11-02' });
+    // Dues: carry-forward is off by now, so a renter owes the current period only.
+    assert.equal(byslug['zz-cof-other'].rentDueCents, 20000);
+    assert.equal(byslug['zz-cof-other'].platformDueCents, 0);
+    assert.equal(byslug['zz-cof-nina'].rentDueCents, 0);
+    const { rows: [oth] } = await db.query("SELECT id FROM stylists WHERE slug = 'zz-cof-other'");
+    await db.query(
+      "INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents) VALUES ($1, $2, 'platform', 'refund_fee', '2026-11-02', 160)", [t.id, oth.id],
+    );
+    await call(o, 'PATCH', { paySettings: { rentCarryForward: true } });
+    const wk = (await call(o, 'GET')).body.stylists.find((s) => s.slug === 'zz-cof-other');
+    assert.equal(wk.platformDueCents, 160);
+    assert.ok(wk.rentDueCents >= 40000 && wk.rentDueCents % 20000 === 0, `carried rent ${wk.rentDueCents}`);
     assert.equal(byslug['zz-cof-nina'].hasStripeAccount, true);
     assert.equal(byslug['zz-cof-other'].hasStripeAccount, false);
 
