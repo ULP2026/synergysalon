@@ -29,6 +29,7 @@ import karenMail from './_routes/karen-mail.js';
 import karenSms from './_routes/karen-sms.js';
 import logout from './_routes/logout.js';
 import me from './_routes/me.js';
+import money from './_routes/money.js';
 import payroll from './_routes/payroll.js';
 import profile from './_routes/profile.js';
 import requestAccess from './_routes/request-access.js';
@@ -55,6 +56,7 @@ const ROUTES = {
   'karen-voice': karenSms,
   logout,
   me,
+  money,
   payroll,
   profile,
   'request-access': requestAccess,

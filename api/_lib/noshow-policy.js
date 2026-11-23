@@ -1,0 +1,116 @@
+/**
+ * The salon's no-show policy and its stylists' pay settings (card on file).
+ *
+ * Nothing here has a default amount: a salon starts with the policy off and
+ * no fee, so no guest is ever asked to agree to a charge the salon did not
+ * choose. The one default is the cancel window (24 hours, the Boss's
+ * decision), and the grace period (20 minutes, still an open question to
+ * Luis, hence a setting). Money is integer cents.
+ */
+
+const intIn = (v, lo, hi) => {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  return Number.isInteger(n) && n >= lo && n <= hi ? n : null;
+};
+
+const slugList = (v) => (Array.isArray(v) ? [...new Set(v.map((s) => String(s).trim()).filter(Boolean))] : null);
+
+/**
+ * The stored form, for saving and for the settings screen: values may be
+ * missing (a fee not yet typed) so a half-filled policy can be kept while it
+ * is off. Returns { policy } or { error }.
+ */
+export function storedPolicyFrom(raw, previous = null) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const on = r.on === true;
+  const fee = r.feeCents == null || r.feeCents === '' ? null : intIn(r.feeCents, 1, 100000);
+  if (r.feeCents != null && r.feeCents !== '' && fee == null) return { error: 'The fee must be between $0.01 and $1,000.' };
+  const windowHours = r.windowHours == null ? 24 : intIn(r.windowHours, 1, 168);
+  if (windowHours == null) return { error: 'The cancel window must be 1 to 168 hours.' };
+  const graceMin = r.graceMin == null ? 20 : intIn(r.graceMin, 0, 240);
+  if (graceMin == null) return { error: 'The grace period must be 0 to 240 minutes.' };
+  if (on && fee == null) return { error: 'Type the fee before switching the policy on.' };
+  const stylists = r.stylists == null ? null : slugList(r.stylists);
+  // Only what a guest agreed to bumps the version: switching on or off or
+  // narrowing the stylists does not change the words they accepted.
+  const prev = previous && typeof previous === 'object' ? previous : null;
+  const changed = !prev || prev.feeCents !== fee || prev.windowHours !== windowHours || prev.graceMin !== graceMin;
+  const version = !prev || !Number.isInteger(prev.version) || prev.version < 1 ? 1 : prev.version + (changed ? 1 : 0);
+  return { policy: { on, feeCents: fee, windowHours, graceMin, stylists, version } };
+}
+
+/** The policy as shown when none was ever saved. */
+export const EMPTY_POLICY = Object.freeze({ on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
+
+/** The ACTIVE policy: null unless it is on and valid. */
+export function policyFrom(raw) {
+  if (!raw || typeof raw !== 'object' || raw.on !== true) return null;
+  const feeCents = intIn(raw.feeCents, 1, 100000);
+  const windowHours = raw.windowHours == null ? 24 : intIn(raw.windowHours, 1, 168);
+  const graceMin = raw.graceMin == null ? 20 : intIn(raw.graceMin, 0, 240);
+  if (feeCents == null || windowHours == null || graceMin == null) return null;
+  const stylists = raw.stylists == null ? null : slugList(raw.stylists);
+  const version = Number.isInteger(raw.version) && raw.version >= 0 ? raw.version : 0;
+  return { on: true, feeCents, windowHours, graceMin, stylists, version };
+}
+
+/** The policy that applies to this stylist, or null (off, or not covered). */
+export function policyFor(tenant, stylistSlug) {
+  const p = policyFrom(tenant?.noshow_policy);
+  if (!p) return null;
+  if (p.stylists && !p.stylists.includes(stylistSlug)) return null;
+  return p;
+}
+
+const dollars = (cents) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
+
+/** What the guest agrees to when they save a card; must match what is charged. */
+export function consentText(policy, salonName) {
+  return `To book, save a card. It is not charged now. ${salonName} charges $${dollars(policy.feeCents)} if you miss your appointment or cancel less than ${policy.windowHours} hours before it.`;
+}
+
+/** A cancellation inside the window (exactly the window is still in time). */
+export function isLateCancel(startsAt, now, policy) {
+  return startsAt.getTime() - now.getTime() < policy.windowHours * 3600000;
+}
+
+/** From when the team may mark a visit a no-show and charge the fee. */
+export function noShowFlagOpen(startsAt, now, policy) {
+  return now.getTime() >= startsAt.getTime() + policy.graceMin * 60000;
+}
+
+const oneOf = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
+
+/** Who bears each Stripe cost; invalid values fall back to the defaults. */
+export function paySettingsFrom(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    disputeFeePayer: oneOf(r.disputeFeePayer, ['salon', 'stylist', 'platform'], 'salon'),
+    serviceFeePayer: oneOf(r.serviceFeePayer, ['stylist', 'salon'], 'stylist'),
+    refundFeePayer: oneOf(r.refundFeePayer, ['stylist', 'platform'], 'stylist'),
+    rentCarryForward: typeof r.rentCarryForward === 'boolean' ? r.rentCarryForward : true,
+  };
+}
+
+function validDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/** How a stylist is paid: a share of each visit, or rent for the chair. */
+export function arrangementFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.payType === 'commission') {
+    const n = typeof raw.stylistPct === 'string' && raw.stylistPct.trim() !== '' ? Number(raw.stylistPct) : raw.stylistPct;
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 100) return null;
+    if (Math.round(n * 100) / 100 !== n) return null;
+    return { payType: 'commission', stylistPct: n };
+  }
+  if (raw.payType === 'booth_renter') {
+    const rentCents = intIn(raw.rentCents, 0, 1000000000);
+    if (rentCents == null || !['week', 'month'].includes(raw.rentPeriod) || !validDate(raw.rentStartsOn)) return null;
+    return { payType: 'booth_renter', rentCents, rentPeriod: raw.rentPeriod, rentStartsOn: raw.rentStartsOn };
+  }
+  return null;
+}
