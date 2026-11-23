@@ -99,3 +99,22 @@ cancel charged nothing.
 Service charges at checkout (charging the saved card or an on-session
 payment for the visit itself, same split). The split, the rent ledger and the
 webhook built here are what it will reuse.
+
+## Answers, 2026-11-23 (Boss's review; Cindy)
+
+- Commission X% is what the stylist gets, minus the Stripe fee; the salon
+  gets the rest. A booth renter gets 100% minus the Stripe fee minus any rent
+  owed on the ledger, which goes to the salon first. Added as test case 9.
+- The 24h cancel window is the default value in the setting.
+- Salon account in test: a Standard test account connected through the
+  existing Connect with Stripe button, not Express; at go-live the salon's
+  real Standard account connects the same way. Stylists stay Express,
+  created via the API with the controller settings and onboarded with
+  Account Links.
+- Stripe fee kept on refunds: a per-salon setting, (a) the stylist carries it
+  as a debit on the same holdback ledger, taken from their next payout
+  (default), or (b) the platform absorbs it.
+- Order: Micah first. Then data and settings, and the split and rent ledger
+  tests, on the local branch with no Stripe calls and no push. The booking,
+  desk and manager screens wait for Luis's answers. The sandbox invite waits
+  for Luis.

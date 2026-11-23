@@ -10,6 +10,17 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-23-card-on-file-spec.md` (from ClickUp 1k58pwrdap0). Read `CLAUDE.md` sections "Booking", "Staff console" (Tickets, Moving), and Payroll under "The round of 2026-11-05".
 
+## Status (Boss's review, 2026-11-23)
+
+- **Cleared now, local branch only, no Stripe calls, no push:** Tasks 1, 2 and 3 (data and settings, then the split and holdback ledger with every test case).
+- **Held until Luis's and Cindy's answers are posted on the card:** Tasks 4 to 11, meaning the Stripe calls, the booking hold, the website, flagging, manager review, settlement and the console. The sandbox run (Task 12) is held until Luis answers and Boss says the invite is coming.
+- **Settled by the review and Cindy's answers:**
+  - Commission X% is the stylist's share, less the Stripe fee, and the salon gets the rest.
+  - A booth renter gets 100%, less the Stripe fee, less any rent owed, which goes to the salon first.
+  - The window defaults to 24 hours in the setting.
+  - The salon is a **Standard** account connected through the existing Connect with Stripe button (`tenants.stripe_account_id`), in test and at go-live alike. Stylists are Express.
+  - The Stripe fee kept on a refund is a per-salon setting: (a) the stylist carries it as a debit on the holdback ledger, taken from their next payout (the default), or (b) the platform absorbs it.
+
 ## Global Constraints
 
 - Test mode only. No Stripe call leaves the machine until RJ's own restricted TEST key is in his `.env` (Task 12). Every test uses `setStripeTransport` and resets it to `null` in `finally`.
@@ -49,10 +60,12 @@
   - `stylists`: `pay_type text CHECK (pay_type IN ('commission','booth_renter'))`, `stylist_pct numeric(5,2) CHECK (stylist_pct BETWEEN 0 AND 100)`, `rent_cents int CHECK (rent_cents >= 0)`, `rent_period text CHECK (rent_period IN ('week','month'))`, `rent_starts_on date`
   - `fee_charges(id uuid pk default gen_random_uuid(), tenant_id uuid NOT NULL, appointment_id uuid NOT NULL UNIQUE REFERENCES appointments ON DELETE RESTRICT, stylist_id uuid, kind text CHECK IN ('no_show','late_cancel'), amount_cents int CHECK > 0, status text CHECK IN ('pending_review','waived','charging','succeeded','failed','requires_action','refunded','disputed','dispute_lost'), arrangement jsonb, flagged_by uuid, flagged_via text, flagged_at timestamptz default now(), decided_by uuid, decided_at timestamptz, payment_intent_id text, charge_id text, stripe_fee_cents int, refunded_cents int NOT NULL DEFAULT 0, error text)`
   - `fee_transfers(id uuid pk, fee_charge_id uuid NOT NULL REFERENCES fee_charges, kind text CHECK IN ('stylist','salon','booth_rent'), destination text NOT NULL, amount_cents int CHECK > 0, transfer_id text, reversed_cents int NOT NULL DEFAULT 0, UNIQUE (fee_charge_id, kind))`
-  - `rent_ledger(id uuid pk, tenant_id uuid NOT NULL, stylist_id uuid NOT NULL, kind text CHECK IN ('accrual','holdback','restore'), period_start date, amount_cents int NOT NULL, fee_charge_id uuid, created_at timestamptz default now())` with a partial unique index on `(stylist_id, period_start) WHERE kind = 'accrual'`. Sign: accrual positive (owed), holdback negative, restore positive.
+  - `holdback_ledger(id uuid pk, tenant_id uuid NOT NULL, stylist_id uuid NOT NULL, owed_to text NOT NULL CHECK IN ('salon','platform'), kind text CHECK IN ('accrual','holdback','restore','refund_fee'), period_start date, amount_cents int NOT NULL, fee_charge_id uuid, created_at timestamptz default now())` with a partial unique index on `(stylist_id, period_start) WHERE kind = 'accrual'`.
+    - Sign: accrual and `refund_fee` are positive (owed), holdback is negative (paid), restore is positive.
+    - Rent rows are `owed_to 'salon'`. A refund's kept Stripe fee is `owed_to 'platform'`, because the platform paid it.
   - `stripe_events(id text primary key, type text, received_at timestamptz default now())`
 
-- [ ] **Step 1: Write the failing test** `ensureSchema creates the card-on-file columns and tables`: after `await ensureSchema()`, query `information_schema.columns` and assert each column above exists, and `to_regclass('fee_charges')`, `fee_transfers`, `rent_ledger`, `stripe_events` are not null. Second test `a second fee for the same appointment is refused`: inside `BEGIN … ROLLBACK`, insert a ZZ appointment and two `fee_charges` rows for it; expect error code `23505`.
+- [ ] **Step 1: Write the failing test** `ensureSchema creates the card-on-file columns and tables`: after `await ensureSchema()`, query `information_schema.columns` and assert each column above exists, and `to_regclass('fee_charges')`, `fee_transfers`, `holdback_ledger`, `stripe_events` are not null. Second test `a second fee for the same appointment is refused`: inside `BEGIN … ROLLBACK`, insert a ZZ appointment and two `fee_charges` rows for it; expect error code `23505`.
 - [ ] **Step 2: Run** `npm test -- tests/card-on-file-schema.integration.test.js`. Expected: FAIL (column missing).
 - [ ] **Step 3: Write `065-card-on-file.sql` and the matching `STATEMENTS` entries** (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `CREATE UNIQUE INDEX IF NOT EXISTS`).
 - [ ] **Step 4: Run** the same command. Expected: PASS. Then `npm test` and expect no new failures.
@@ -67,17 +80,17 @@
 
 **Interfaces:**
 - Produces:
-  - `policyFrom(raw) -> null | { on: true, feeCents: int, windowHours: int, graceMin: int, stylists: string[] | null, version: int }`: cleans input; `null` unless on, `feeCents` 1..100000, `windowHours` 1..168, `graceMin` 0..240. `stylists: null` means every stylist.
+  - `policyFrom(raw) -> null | { on: true, feeCents: int, windowHours: int, graceMin: int, stylists: string[] | null, version: int }`: cleans input; `null` unless on, `feeCents` 1..100000 (no default: a policy with no fee is off), `windowHours` 1..168 **defaulting to 24** when not given (Luis, Nov 20), `graceMin` 0..240. `stylists: null` means every stylist.
   - `policyFor(tenant, stylistSlug) -> policy | null`: reads `tenant.noshow_policy`.
   - `consentText(policy, salonName) -> string`: exact copy: `` `To book, save a card. It is not charged now. ${salonName} charges $${dollars} if you miss your appointment or cancel less than ${windowHours} hours before it.` `` (`dollars` without trailing `.00` for whole dollars).
   - `isLateCancel(startsAt: Date, now: Date, policy) -> boolean`: `startsAt - now < windowHours`.
   - `noShowFlagOpen(startsAt: Date, now: Date, policy) -> boolean`: `now >= startsAt + graceMin`.
-  - `paySettingsFrom(raw) -> { disputeFeePayer: 'salon'|'stylist'|'platform', serviceFeePayer: 'stylist'|'salon', rentCarryForward: boolean }`. Defaults: `'salon'`, `'stylist'`, `true` (the stylist pays the Stripe fee per Luis; the other two are settings Luis may change).
+  - `paySettingsFrom(raw) -> { disputeFeePayer: 'salon'|'stylist'|'platform', serviceFeePayer: 'stylist'|'salon', refundFeePayer: 'stylist'|'platform', rentCarryForward: boolean }`. Defaults: `'salon'`, `'stylist'`, `'stylist'`, `true`. The stylist pays the Stripe fee per Luis; the refund fee default is Cindy's (a); the rest are settings Luis may change.
   - `arrangementFrom(raw) -> null | { payType: 'commission', stylistPct } | { payType: 'booth_renter', rentCents, rentPeriod, rentStartsOn }`.
   - `GET /api/staff/money` (any staff; owner/admin get every stylist, anyone else their own chair) `-> { policy, paySettings, stylists: [{ slug, name, arrangement, rentDueCents, stripeReady }] }`.
   - `PATCH /api/staff/money` (owner/admin only, `canManageTeam`): `{ policy }`, `{ paySettings }`, or `{ stylist: slug, arrangement }`. Saving a policy whose fee, window or grace changed increments `version`.
 
-- [ ] **Step 1: Write unit tests** in `tests/noshow-policy.test.js`: `policyFrom({on:false})` is `null`; `policyFrom({on:true, feeCents:0, windowHours:24})` is `null`; a valid policy keeps its values; `consentText({feeCents:2500, windowHours:24}, 'ZZ Salon')` equals the exact copy above with `$25` and `24 hours`; `isLateCancel` is true at 23h59m and false at exactly 24h; `noShowFlagOpen` with `graceMin: 20` is false at +19 min and true at +20 min.
+- [ ] **Step 1: Write unit tests** in `tests/noshow-policy.test.js`: `policyFrom({on:false})` is `null`; `policyFrom({on:true, feeCents:0, windowHours:24})` is `null`; `policyFrom({on:true, feeCents:2500}).windowHours` is `24`; a valid policy keeps its values; `consentText({feeCents:2500, windowHours:24}, 'ZZ Salon')` equals the exact copy above with `$25` and `24 hours`; `isLateCancel` is true at 23h59m and false at exactly 24h; `noShowFlagOpen` with `graceMin: 20` is false at +19 min and true at +20 min.
 - [ ] **Step 2: Run** `npm test -- tests/noshow-policy.test.js`. Expected: FAIL (module missing).
 - [ ] **Step 3: Implement `noshow-policy.js`.**
 - [ ] **Step 4: Write the handler test** `tests/money-settings.integration.test.js` (fake `res`, `createSession` as in `tests/payroll.integration.test.js`): a stylist login gets 403 on PATCH; the owner saves `{policy:{on:true, feeCents:2500, windowHours:24, graceMin:20}}` and GET returns it with `version: 1`; saving the same values keeps `version: 1`; changing `feeCents` makes it `2`; the owner sets a ZZ stylist to `{payType:'commission', stylistPct:60}` and GET shows it.
@@ -93,12 +106,21 @@
 
 **Interfaces:**
 - Consumes: `arrangementFrom`, `paySettingsFrom` (Task 2).
-- Note: `stylistPct` is the **stylist's** share, as Luis's test case reads (60% gives the stylist $60 and the salon $40). Cindy's formula `salon_cut = fee x commission%` reads the other way. The card post asks Luis to confirm; only `splitCharge` changes if he reverses it.
+- Note: `stylistPct` is the **stylist's** share (confirmed by Boss and Cindy, Nov 23).
 - Produces:
-  - `splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCents }) -> { salonCents, stylistCents, rentCents }`. For commission, `salonShare = grossCents - Math.round(grossCents * stylistPct / 100)`. For booth renters, `salonShare = 0`. `stylistShare = grossCents - salonShare - stripeFeeCents`. If `stylistShare < 0`, `salonShare += stylistShare` and `stylistShare = 0`. Then `rentCents = Math.min(stylistShare, rentDueCents)` (booth renters only), and `stylistCents = stylistShare - rentCents`. Invariant: `salonCents + stylistCents + rentCents === grossCents - stripeFeeCents`.
+  - `splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCents, platformDueCents }) -> { salonCents, stylistCents, rentCents, platformCents }`:
+    1. For commission, `salonShare = grossCents - Math.round(grossCents * stylistPct / 100)`. For booth renters, `salonShare = 0`.
+    2. `stylistShare = grossCents - salonShare - stripeFeeCents`. If it is below 0, add it to `salonShare` and set `stylistShare` to 0.
+    3. `platformCents = Math.min(stylistShare, platformDueCents)`, for any stylist: a refund fee they carry, kept on the platform with no transfer.
+    4. `rentCents = Math.min(stylistShare - platformCents, rentDueCents)`, for booth renters only.
+    5. `stylistCents` is what is left.
+
+    Invariant: `salonCents + stylistCents + rentCents + platformCents === grossCents - stripeFeeCents`.
   - `reversalsFor(transfers: [{kind, amount_cents, reversed_cents}], refundCents, grossCents) -> [{kind, cents}]`: proportional, `Math.round`, never more than what is left on each transfer.
   - `accrueRent(db, stylist, now: Date) -> void`: inserts one `accrual` row per period from `rent_starts_on` up to and including the period containing `now` (`ON CONFLICT DO NOTHING`). Weeks start on `rent_starts_on`'s weekday; months on its day of month (clamped to the month's last day).
-  - `rentDue(db, stylistId, now: Date, { carryForward }) -> int cents`: with carry-forward, the sum of every ledger row, floored at 0; without it, the current period's accrual plus the holdbacks and restores dated in it, floored at 0.
+  - `ledgerDue(db, stylistId, now: Date, { carryForward }) -> { rentCents, platformCents }`:
+    - `rentCents` covers the `owed_to 'salon'` rows. With carry-forward it is the sum of all of them; without it, the current period's accrual plus the holdbacks and restores dated in that period. Either way it is floored at 0.
+    - `platformCents` covers the `owed_to 'platform'` rows. It always carries forward and is floored at 0.
   - `rentStatement(db, stylistId, now) -> { periods: [{ periodStart, owedCents, withheldCents }], dueCents }`
 
 - [ ] **Step 1: Write `tests/split.test.js`**, one test per spec case (Stripe fee `320` cents in the example):
@@ -107,19 +129,22 @@
   - `booth renter, $200 rent due, one $100 payment`: gives `{salonCents: 0, stylistCents: 0, rentCents: 9680}`;
   - `booth renter, $103.20 rent left`: gives `rentCents: 9680` and `stylistCents: 0`. On a second payment with `rentDueCents: 640` it gives `rentCents: 640, stylistCents: 9040`;
   - `fee larger than the stylist share` (gross 500, fee 320, commission 50%): gives `stylistCents: 0`, `salonCents: 180`;
+  - case 9, Cindy's rule stated whole: commission 60% with $1.00 platform debit gives `{salonCents: 4000, platformCents: 100, stylistCents: 5580}`, and a booth renter with $50 rent owed gives `{rentCents: 5000, stylistCents: 4680}`;
+  - `refund fee carried by a commission stylist`: platform due 320 on a $100 fee at 60% gives `platformCents: 320, stylistCents: 5360`;
   - the invariant holds for 200 random inputs;
   - `reversalsFor` with a half refund on `[stylist 5680, salon 4000]` gives `[2840, 2000]`.
 - [ ] **Step 2: Run** `npm test -- tests/split.test.js`. Expected: FAIL.
 - [ ] **Step 3: Implement `split.js`.** It is pure, with no I/O.
 - [ ] **Step 4: Write `tests/rent.integration.test.js`** (inside `BEGIN … ROLLBACK`). Each test runs on a ZZ booth renter with `rent_cents 20000`:
   - `weekly accrual`: with `rent_period 'week'` starting 2026-11-02, `accrueRent` at 2026-11-17 makes 3 rows, and running it again makes none;
-  - `holdback lowers rent due`: a `holdback -9680` leaves `rentDue = 50320`;
+  - `holdback lowers rent due`: a `holdback -9680` leaves `ledgerDue(...).rentCents = 50320`;
+  - `platform debit`: a `refund_fee` row of 160 (`owed_to 'platform'`) shows as `platformCents: 160`, and it stays when carry-forward is off;
   - `monthly period`: with `rent_period 'month'` starting 2026-01-31, the February period starts on 2026-02-28;
-  - `carry forward off`: last week's unpaid rent is not in `rentDue`;
+  - `carry forward off`: last week's unpaid rent is not in `ledgerDue(...).rentCents`;
   - `rentStatement`: shows the withheld and owed figures.
 - [ ] **Step 5: Implement `rent.js`.**
 - [ ] **Step 6: Run** both tests. Expected: PASS.
-- [ ] **Step 7: Commit** `Card on file: the split and the booth-rent ledger (spec cases 1 to 5)`.
+- [ ] **Step 7: Commit** `Card on file: the split and the holdback ledger (spec cases 1 to 5 and 9)`.
 
 ### Task 4: Stripe calls and webhook signatures
 
@@ -137,12 +162,19 @@
   - `createTransfer` (existing) gains `sourceTransaction`.
   - `refundCharge({ charge, amountCents, idempotencyKey }) -> refund`.
   - `reverseTransfer({ transfer, amountCents, idempotencyKey }) -> reversal` (`POST /transfers/{id}/reversals`).
-  - `createAccount` (existing) sends `controller[stripe_dashboard][type]=express`, `controller[fees][payer]=application`, `controller[losses][payments]=application`, `controller[requirement_collection]=stripe` instead of `type=express`.
+  - `createAccount` (existing, `:108`) sends `controller[stripe_dashboard][type]=express`, `controller[fees][payer]=application`, `controller[losses][payments]=application` and `controller[requirement_collection]=stripe` instead of `type=express`, plus `capabilities[transfers][requested]=true`.
+  - **Stylist onboarding (Express + Account Links):** `POST /api/staff/payroll {action: 'connect'}` (existing) creates the account once per login, with idempotency key `acct-${staffUserId}`, and stores `staff_users.stripe_account_id`. It returns `accountLink(id, { refreshUrl, returnUrl })` with `type=account_onboarding` and `collect=eventually_due`.
+    - `refreshUrl` mints a fresh link. `returnUrl` is `/settings?tab=money&stripe=return`.
+    - A stylist whose `accountState` is not ready gets "Continue setup", meaning a new Account Link.
+    - Money's Stylist pay card (Task 11) shows ready or not per stylist.
+    - The salon is never onboarded here: it connects its Standard account through `_routes/stripe.js` (Connect with Stripe), unchanged.
   - `verifyWebhook(rawBody: string|Buffer, sigHeader: string, secret: string, nowSec: int, toleranceSec = 300) -> event` throws `StripeError` with code `bad_signature`. It checks HMAC-SHA256 over `` `${t}.${raw}` ``, accepts any matching `v1`, compares with `timingSafeEqual`, and refuses when `|nowSec - t| > toleranceSec`.
 
 - [ ] **Step 1: Write `tests/stripe-client.test.js`.**
   - Each new function sends the expected method, path and key params to a recording transport.
   - `chargeOffSession` sends the `Idempotency-Key` header.
+  - `createAccount` sends the four `controller[...]` keys and not `type`.
+  - Payroll `connect` returns an Account Link with `type=account_onboarding`. Calling it twice creates one account and two links.
   - `verifyWebhook` accepts a body signed with a test secret.
   - It refuses a body changed by one byte, a signature older than 300 s, and a header with no `v1`.
 - [ ] **Step 2: Run** `npm test -- tests/stripe-client.test.js`. Expected: FAIL.
@@ -308,20 +340,20 @@
 - Test: `tests/fee-settle.integration.test.js`
 
 **Interfaces:**
-- Consumes: `splitCharge`, `reversalsFor`, `accrueRent`, `rentDue` (Task 3); `getCharge`, `createTransfer`, `refundCharge`, `reverseTransfer` (Task 4).
+- Consumes: `splitCharge`, `reversalsFor`, `accrueRent`, `ledgerDue` (Task 3); `getCharge`, `createTransfer`, `refundCharge`, `reverseTransfer` (Task 4).
 - Produces:
   - `settleFee(db, paymentIntent) -> void` handles `payment_intent.succeeded`:
     1. Finds the fee by `payment_intent_id`, or by `metadata.fee` if the webhook beat the approve reply.
     2. Takes the Stripe fee from `getCharge(latest_charge).balance_transaction.fee`.
     3. Uses `arrangement` from the fee row, so a switch between booth renter and commission affects new fees only (spec case 6).
-    4. For booth renters, runs `accrueRent` and then `rentDue` with `paySettings.rentCarryForward`.
+    4. Runs `ledgerDue` with `paySettings.rentCarryForward` (after `accrueRent` for booth renters) and passes `rentCents` and `platformCents` to `splitCharge`. The platform's part stays on the platform, with no transfer, and a negative `refund_fee` row pays it off.
     5. Calls `splitCharge` and writes `fee_transfers` rows before calling Stripe. Each `createTransfer` uses `sourceTransaction`, the group, `idempotencyKey` `fee-${id}-${kind}`, and `metadata[type]=booth_rent` for rent. Zero amounts are skipped.
     6. Writes a `holdback` ledger row for the rent and sets the fee to `succeeded`.
     7. Destinations: the stylist is `staff_users.stripe_account_id` through `stylists.staff_user_id`; the salon is `tenants.stripe_account_id`. If either is missing, the share stays on the platform, unsent, and the fee shows `error: 'payout_pending'`.
   - `refundFee(tenant, user, feeId, amountCents)` (owner/admin, `PATCH {fee, action:'refund', amountCents}`):
     1. Calls `refundCharge`.
     2. Runs `reverseTransfer` for each `reversalsFor` line.
-    3. Writes a `restore` ledger row for the reversed rent and sets `refunded_cents`.
+    3. Writes a `restore` ledger row for the reversed rent and sets `refunded_cents`. When `paySettings.refundFeePayer` is `'stylist'`, it also writes a `refund_fee` row (`owed_to 'platform'`) for the Stripe fee kept on the refunded part, `Math.round(stripe_fee_cents * refundCents / amount_cents)`; when it is `'platform'`, nothing is written.
     4. Sets `refunded` once the whole fee is refunded.
     5. `charge.refunded` from the webhook reconciles a refund made in Stripe's dashboard the same way.
   - `onDispute(db, event)`:
@@ -337,6 +369,7 @@
   - case 6: switching after the flag keeps the arrangement snapshot;
   - case 7: completes the Task 9 flow;
   - case 8: a half refund reverses both transfers by half and restores rent;
+  - a refund with `refundFeePayer 'stylist'` writes a `refund_fee` row for half the Stripe fee, and the stylist's next fee withholds it on the platform; with `'platform'` it writes no row;
   - the webhook arriving twice makes no second transfer;
   - with no salon account, the result is `payout_pending` and nothing is sent;
   - a lost dispute reverses both transfers.
