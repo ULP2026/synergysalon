@@ -62,33 +62,56 @@ export function periodStarts(period, startsOn, now, { timeZone = 'UTC' } = {}) {
   return startsUpTo(period, startsOn, todayIn(now, timeZone));
 }
 
-/** Idempotent: an accrual is written once per period, whatever the rent is later changed to. */
+/** Today's date (YYYY-MM-DD) on the salon's clock. */
+export const salonToday = (now, timeZone = 'UTC') => todayIn(now, timeZone);
+
+/**
+ * Idempotent: an accrual is written once per period, whatever the rent is
+ * later changed to.
+ *
+ * Rent accrues from the period holding the later of rent_starts_on and
+ * rent_accrues_from (the day the arrangement was saved). rent_starts_on alone
+ * only fixes the weekday or day of the month: read as "charge from here" it
+ * turned a start typed in the past into years of back rent, and a renter who
+ * went on commission and back into rent for the commission months. A renter
+ * with no rent_accrues_from accrues nothing, since only saving the
+ * arrangement records it and owing nothing is the safe reading of a row set
+ * up any other way.
+ */
 export async function accrueRent(db, stylist, now, { timeZone = 'UTC' } = {}) {
   const s = stylist;
-  if (!s || s.pay_type !== 'booth_renter' || s.rent_cents == null || !s.rent_period || !s.rent_starts_on) return;
+  if (!s || s.pay_type !== 'booth_renter' || s.rent_cents == null || !s.rent_period || !s.rent_starts_on
+    || !s.rent_accrues_from) return;
+  const startsOn = iso(parse(s.rent_starts_on));
+  const accruesFrom = iso(parse(s.rent_accrues_from));
+  const first = accruesFrom > startsOn ? startsUpTo(s.rent_period, startsOn, accruesFrom).at(-1) : startsOn;
   // Each accrual records where it ends (exclusive), under the schedule in force
   // then. A changed schedule (new start date, week to month) only accrues
   // periods starting on or after that end, so no day is charged twice.
   // ON CONFLICT stays as the race guard.
   const { rows: [last] } = await db.query(
-    `SELECT to_char(period_start, 'YYYY-MM-DD') AS s, to_char(period_end, 'YYYY-MM-DD') AS e
+    `SELECT to_char(period_end, 'YYYY-MM-DD') AS e
        FROM holdback_ledger WHERE stylist_id = $1::uuid AND kind = 'accrual'
       ORDER BY period_start DESC LIMIT 1`, [s.id],
   );
-  // A row from before period_end existed ends at the next start under today's schedule.
-  const floor = last ? (last.e || nextStart(s.rent_period, s.rent_starts_on, last.s)) : null;
-  for (const p of periodStarts(s.rent_period, s.rent_starts_on, now, { timeZone })) {
-    if (floor && p < floor) continue;
+  // Every accrual has its end (holdback_ledger_accrual_period_check).
+  const floor = last ? last.e : null;
+  for (const p of periodStarts(s.rent_period, startsOn, now, { timeZone })) {
+    if (p < first || (floor && p < floor)) continue;
     await db.query(
       `INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, period_end, amount_cents)
        VALUES ($1::uuid, $2::uuid, 'salon', 'accrual', $3::date, $4::date, $5::int)
        ON CONFLICT (stylist_id, period_start) WHERE kind = 'accrual' DO NOTHING`,
-      [s.tenant_id, s.id, p, nextStart(s.rent_period, s.rent_starts_on, p), s.rent_cents],
+      [s.tenant_id, s.id, p, nextStart(s.rent_period, startsOn, p), s.rent_cents],
     );
   }
 }
 
-/** Start of the rent period holding `moment`; with no schedule, the moment's own date (ruling R3). */
+/**
+ * Start of the rent period holding `moment`; with no schedule, the moment's
+ * own date, so every ledger row has a period and carry-forward-off can pick
+ * out the current one.
+ */
 export function periodStartFor(stylist, moment, { timeZone = 'UTC' } = {}) {
   const s = stylist || {};
   if (s.pay_type === 'booth_renter' && s.rent_period && s.rent_starts_on) {

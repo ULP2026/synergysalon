@@ -3,9 +3,10 @@
  *
  * Nothing here has a default amount: a salon starts with the policy off and
  * no fee, so no guest is ever asked to agree to a charge the salon did not
- * choose. The one default is the cancel window (24 hours, the Boss's
- * decision), and the grace period (20 minutes, still an open question to
- * Luis, hence a setting). Money is integer cents.
+ * choose. The one default is the cancel window (24 hours: what salons
+ * commonly use, and harmless while the policy is off), and the grace period
+ * (20 minutes, kept as a setting because salons differ on it). Money is
+ * integer cents.
  */
 
 const intIn = (v, lo, hi) => {
@@ -14,6 +15,11 @@ const intIn = (v, lo, hi) => {
 };
 
 const slugList = (v) => (Array.isArray(v) ? [...new Set(v.map((s) => String(s).trim()).filter(Boolean))] : null);
+
+// null means every stylist, so anything that is not a clean list of slugs
+// must be refused: read loosely it would widen the policy to everyone.
+const badStylists = (v) => v != null
+  && (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s.trim() === ''));
 
 /**
  * The stored form, for saving and for the settings screen: values may be
@@ -30,6 +36,7 @@ export function storedPolicyFrom(raw, previous = null) {
   const graceMin = r.graceMin == null ? 20 : intIn(r.graceMin, 0, 240);
   if (graceMin == null) return { error: 'The grace period must be 0 to 240 minutes.' };
   if (on && fee == null) return { error: 'Type the fee before switching the policy on.' };
+  if (badStylists(r.stylists)) return { error: 'The stylists must be a list of stylists, or none for everyone.' };
   const stylists = r.stylists == null ? null : slugList(r.stylists);
   // Only what a guest agreed to bumps the version: switching on or off or
   // narrowing the stylists does not change the words they accepted.
@@ -41,6 +48,23 @@ export function storedPolicyFrom(raw, previous = null) {
 
 /** The policy as shown when none was ever saved. */
 export const EMPTY_POLICY = Object.freeze({ on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
+
+const POLICY_KEYS = ['on', 'feeCents', 'windowHours', 'graceMin', 'stylists', 'version'];
+
+/**
+ * A save of some of the policy's fields. What is left out keeps its stored
+ * value: cleaning the patch alone would reset every omitted field to its
+ * default, so switching off would drop the fee and a fee edit would widen
+ * the stylist list to everyone. `version` may be echoed back from the GET
+ * and is ignored; it is always worked out here. Returns { policy } or { error }.
+ */
+export function policyPatch(patch, previous) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { error: 'Send the policy fields to change.' };
+  const unknown = Object.keys(patch).filter((k) => !POLICY_KEYS.includes(k));
+  if (unknown.length) return { error: `Unknown policy field: ${unknown.join(', ')}.` };
+  const prev = previous && typeof previous === 'object' ? previous : null;
+  return storedPolicyFrom({ ...(prev || EMPTY_POLICY), ...patch }, prev);
+}
 
 /** The ACTIVE policy: null unless it is on and valid. */
 export function policyFrom(raw) {
@@ -56,6 +80,12 @@ export function policyFrom(raw) {
 
 /** The policy that applies to this stylist, or null (off, or not covered). */
 export function policyFor(tenant, stylistSlug) {
+  // tenantForUser does not select the policy. A tenant read without it would
+  // look exactly like "policy off" and book without the card the salon asked
+  // for, so a caller that forgot to load it fails here instead.
+  if (!tenant || typeof tenant !== 'object' || !Object.hasOwn(tenant, 'noshow_policy')) {
+    throw new Error('policyFor needs the tenant loaded with noshow_policy.');
+  }
   const p = policyFrom(tenant?.noshow_policy);
   if (!p) return null;
   if (p.stylists && !p.stylists.includes(stylistSlug)) return null;
@@ -81,7 +111,35 @@ export function noShowFlagOpen(startsAt, now, policy) {
 
 const oneOf = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
 
-/** Who bears each Stripe cost; invalid values fall back to the defaults. */
+const PAYERS = {
+  disputeFeePayer: { allowed: ['salon', 'stylist', 'platform'], label: 'dispute fee' },
+  serviceFeePayer: { allowed: ['stylist', 'salon'], label: 'service fee' },
+  refundFeePayer: { allowed: ['stylist', 'platform'], label: 'refund fee' },
+};
+
+/**
+ * The fields of a pay-settings save, checked. A value it does not know is an
+ * error rather than a fallback: falling back would quietly reset a choice
+ * the owner had made. Returns { patch } or { error }.
+ */
+export function paySettingsPatch(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Send the pay settings to change.' };
+  const patch = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (PAYERS[k]) {
+      if (!PAYERS[k].allowed.includes(v)) return { error: `Who pays the ${PAYERS[k].label} must be one of: ${PAYERS[k].allowed.join(', ')}.` };
+      patch[k] = v;
+    } else if (k === 'rentCarryForward') {
+      if (typeof v !== 'boolean') return { error: 'Rent carry-forward must be on or off.' };
+      patch[k] = v;
+    } else {
+      return { error: `Unknown pay setting: ${k}.` };
+    }
+  }
+  return { patch };
+}
+
+/** Who bears each Stripe cost, as read back; a stored value it does not know reads as the default. */
 export function paySettingsFrom(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {

@@ -13,7 +13,8 @@ const url = process.env.DATABASE_URL;
 const skip = url ? false : 'DATABASE_URL is not set';
 const isLocal = url?.includes('localhost') || url?.includes('127.0.0.1');
 
-async function withStylist(period, startsOn, fn) {
+// accruesFrom defaults to the start: a schedule saved on the day it begins.
+async function withStylist(period, startsOn, fn, accruesFrom = startsOn) {
   await ensureSchema(); // adds period_end where the table predates it
   const c = new pg.Client({ connectionString: url, ssl: isLocal ? false : { rejectUnauthorized: false } });
   await c.connect();
@@ -21,10 +22,11 @@ async function withStylist(period, startsOn, fn) {
     await c.query('BEGIN');
     const { rows: [t] } = await c.query("SELECT id FROM tenants WHERE slug = 'synergy'");
     const { rows: [s] } = await c.query(
-      `INSERT INTO stylists (tenant_id, slug, name, active, pay_type, rent_cents, rent_period, rent_starts_on)
-       VALUES ($1, 'zz-cof-rent', 'ZZ Rent', true, 'booth_renter', 20000, $2, $3::date)
-       RETURNING id, tenant_id, pay_type, rent_cents, rent_period, to_char(rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on`,
-      [t.id, period, startsOn],
+      `INSERT INTO stylists (tenant_id, slug, name, active, pay_type, rent_cents, rent_period, rent_starts_on, rent_accrues_from)
+       VALUES ($1, 'zz-cof-rent', 'ZZ Rent', true, 'booth_renter', 20000, $2, $3::date, $4::date)
+       RETURNING id, tenant_id, pay_type, rent_cents, rent_period, to_char(rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on,
+                 to_char(rent_accrues_from, 'YYYY-MM-DD') AS rent_accrues_from`,
+      [t.id, period, startsOn, accruesFrom],
     );
     await fn(c, s);
   } finally {
@@ -152,11 +154,61 @@ test('month to week charges no day twice', { skip }, async () => {
   });
 });
 
-test('a legacy accrual with no period_end ends at the next start', { skip }, async () => {
+test('an accrual without its end is refused by the database', { skip }, async () => {
   await withStylist('week', '2026-11-02', async (c, s) => {
-    await row(c, s, 'salon', 'accrual', '2026-11-02', 20000);
-    await accrueRent(c, s, new Date('2026-11-10T00:00:00Z'));
-    assert.deepEqual((await accruals(c, s)).map((r) => r.p), ['2026-11-02', '2026-11-09']);
+    await assert.rejects(row(c, s, 'salon', 'accrual', '2026-11-02', 20000), (err) => err.code === '23514');
+  });
+});
+
+test('a start date typed in the past creates no back rent', { skip }, async () => {
+  // Saved on Nov 17 with a start of March 2024: only the week holding Nov 17
+  // (anchored on the Friday the start fell on) is owed, not 89 weeks.
+  await withStylist('week', '2024-03-01', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    assert.deepEqual(await accruals(c, s), [{ p: '2026-11-13', e: '2026-11-20' }]);
+    assert.equal((await ledgerDue(c, s.id, NOW, { carryForward: true })).rentCents, 20000);
+  }, '2026-11-17');
+});
+
+test('monthly: a past start only fixes the day of the month', { skip }, async () => {
+  await withStylist('month', '2025-01-31', async (c, s) => {
+    await accrueRent(c, s, new Date('2026-12-05T12:00:00Z'));
+    assert.deepEqual((await accruals(c, s)).map((r) => r.p), ['2026-11-30']);
+  }, '2026-12-01');
+});
+
+test('a future start still waits for the start', { skip }, async () => {
+  await withStylist('week', '2026-11-20', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    assert.equal(await count(c, s), 0);
+    await accrueRent(c, s, new Date('2026-11-21T15:00:00Z'));
+    assert.deepEqual((await accruals(c, s)).map((r) => r.p), ['2026-11-20']);
+  }, '2026-11-15');
+});
+
+test('renter, then commission, then renter again with the old start: no rent for the commission months', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    assert.equal(await count(c, s), 3);
+    await c.query("UPDATE stylists SET pay_type = 'commission' WHERE id = $1", [s.id]);
+    await accrueRent(c, { ...s, pay_type: 'commission' }, new Date('2027-01-20T15:00:00Z'));
+    assert.equal(await count(c, s), 3);
+    // Back to renting on Feb 10 with the original Nov 2 start (saving it stamps the day).
+    const back = { ...s, rent_accrues_from: '2027-02-10' };
+    await c.query("UPDATE stylists SET pay_type = 'booth_renter', rent_accrues_from = '2027-02-10' WHERE id = $1", [s.id]);
+    await accrueRent(c, back, new Date('2027-02-10T15:00:00Z'));
+    assert.deepEqual((await accruals(c, s)).slice(3), [{ p: '2027-02-08', e: '2027-02-15' }]);
+  });
+});
+
+test('no accrual for a renter whose start of accrual was never recorded', { skip }, async () => {
+  // Only saving the arrangement records it; a row set up any other way owes
+  // nothing rather than everything back to its start date.
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, { ...s, rent_accrues_from: null }, NOW);
+    const { rent_accrues_from: _, ...without } = s;
+    await accrueRent(c, without, NOW);
+    assert.equal(await count(c, s), 0);
   });
 });
 

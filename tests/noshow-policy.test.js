@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  arrangementFrom, consentText, isLateCancel, noShowFlagOpen, paySettingsFrom, policyFor, policyFrom,
+  arrangementFrom, consentText, isLateCancel, noShowFlagOpen, paySettingsFrom, paySettingsPatch, policyFor, policyFrom,
+  policyPatch, storedPolicyFrom,
 } from '../api/_lib/noshow-policy.js';
 
 test('policyFrom: off, no fee and bad values are no policy', () => {
@@ -27,7 +28,46 @@ test('policyFor reads the tenant and respects the stylist list', () => {
   const tenant = { noshow_policy: { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: ['zz-a'], version: 1 } };
   assert.equal(policyFor(tenant, 'zz-a').feeCents, 2500);
   assert.equal(policyFor(tenant, 'zz-b'), null);
-  assert.equal(policyFor({}, 'zz-a'), null);
+  assert.equal(policyFor({ noshow_policy: null }, 'zz-a'), null);
+});
+
+test('policyFor fails loud on a tenant loaded without its policy', () => {
+  // A tenant row read without the column would otherwise look like "policy
+  // off" and book without the card the salon asked for.
+  assert.throws(() => policyFor({}, 'zz-a'), /noshow_policy/);
+  assert.throws(() => policyFor(null, 'zz-a'), /noshow_policy/);
+});
+
+const STORED = { on: true, feeCents: 2500, windowHours: 48, graceMin: 30, stylists: ['zz-a'], version: 3 };
+
+test('policyPatch: switching off keeps the fee, the rest and the version', () => {
+  assert.deepEqual(policyPatch({ on: false }, STORED).policy, { ...STORED, on: false });
+});
+
+test('policyPatch: a fee-only edit keeps stylists, window and grace, and bumps the version', () => {
+  assert.deepEqual(policyPatch({ feeCents: 3000 }, STORED).policy, { ...STORED, feeCents: 3000, version: 4 });
+});
+
+test('policyPatch: never saved starts from the empty policy', () => {
+  assert.deepEqual(policyPatch({ feeCents: 2500 }, null).policy,
+    { on: false, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: null, version: 1 });
+  assert.deepEqual(policyPatch({ stylists: null }, STORED).policy, { ...STORED, stylists: null });
+});
+
+test('policyPatch: a bad shape is an error, never a reset', () => {
+  for (const bad of [null, 'off', [], 5]) assert.ok(policyPatch(bad, STORED).error, JSON.stringify(bad));
+  assert.match(policyPatch({ fee: 3000 }, STORED).error, /fee/);
+  // Echoing the version back from the GET is harmless; it is worked out here.
+  assert.equal(policyPatch({ ...STORED, version: 99 }, STORED).policy.version, 3);
+});
+
+test('storedPolicyFrom: stylists must be a list of slugs or null', () => {
+  assert.match(storedPolicyFrom({ stylists: 'zz-a' }).error, /stylists/i);
+  assert.match(storedPolicyFrom({ stylists: { a: 1 } }).error, /stylists/i);
+  assert.match(storedPolicyFrom({ stylists: [5] }).error, /stylists/i);
+  assert.match(storedPolicyFrom({ stylists: [''] }).error, /stylists/i);
+  assert.deepEqual(storedPolicyFrom({ stylists: [' zz-a', 'zz-a'] }).policy.stylists, ['zz-a']);
+  assert.deepEqual(storedPolicyFrom({ stylists: [] }).policy.stylists, []);
 });
 
 test('consentText is the exact copy', () => {
@@ -55,6 +95,17 @@ test('paySettingsFrom defaults and falls back on bad values', () => {
   );
   assert.equal(paySettingsFrom({ disputeFeePayer: 'nobody', refundFeePayer: 'salon' }).disputeFeePayer, 'salon');
   assert.equal(paySettingsFrom({ refundFeePayer: 'salon' }).refundFeePayer, 'stylist');
+});
+
+test('paySettingsPatch refuses what it does not know instead of resetting it', () => {
+  assert.deepEqual(paySettingsPatch({ disputeFeePayer: 'platform' }).patch, { disputeFeePayer: 'platform' });
+  assert.deepEqual(paySettingsPatch({ rentCarryForward: false }).patch, { rentCarryForward: false });
+  assert.match(paySettingsPatch({ refundFeePayer: 'nobody' }).error, /refund/i);
+  assert.match(paySettingsPatch({ disputeFeePayer: 'Salon' }).error, /dispute/i);
+  assert.match(paySettingsPatch({ serviceFeePayer: 'platform' }).error, /service/i);
+  assert.match(paySettingsPatch({ rentCarryForward: 'yes' }).error, /carry/i);
+  assert.match(paySettingsPatch({ rentCarry: true }).error, /rentCarry/);
+  for (const bad of [null, 'x', [], 3]) assert.ok(paySettingsPatch(bad).error, JSON.stringify(bad));
 });
 
 test('arrangementFrom', () => {

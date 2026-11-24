@@ -1,7 +1,11 @@
 /**
  * The no-show policy and stylist pay settings, through the real handler:
- * only the owner saves; the version moves only when what a guest agrees to
- * changes; a stylist reads only their own chair. ZZ rows, removed after.
+ * only the owner saves; a partial save keeps what it leaves out; the version
+ * moves only when what a guest agrees to changes; a stylist reads only their
+ * own chair; rent never reaches back before the day it was set up.
+ *
+ * Runs on a tenant of its own (ZZ), created and removed here, so the real
+ * salon's settings are never touched.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -12,6 +16,8 @@ import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import money from '../api/staff/_routes/money.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
+const TENANT = 'zz-cof-money';
+const ZONE = 'America/New_York';
 
 function call(cookie, method, body) {
   return new Promise((resolve) => {
@@ -30,21 +36,28 @@ async function sessionFor(user) {
   return String(res.headers['set-cookie']).split(';')[0];
 }
 async function cleanup(db) {
-  await db.query("UPDATE stylists SET staff_user_id = NULL WHERE staff_user_id IN (SELECT id FROM staff_users WHERE email LIKE 'zz-cof-%')");
-  await db.query("DELETE FROM holdback_ledger WHERE stylist_id IN (SELECT id FROM stylists WHERE slug LIKE 'zz-cof-%')");
-  await db.query("DELETE FROM stylists WHERE slug LIKE 'zz-cof-%'");
-  await db.query("DELETE FROM staff_sessions WHERE user_id IN (SELECT id FROM staff_users WHERE email LIKE 'zz-cof-%')");
-  await db.query("DELETE FROM staff_users WHERE email LIKE 'zz-cof-%'");
+  const t = "(SELECT id FROM tenants WHERE slug = 'zz-cof-money')";
+  await db.query(`DELETE FROM holdback_ledger WHERE tenant_id IN ${t}`);
+  await db.query(`DELETE FROM stylists WHERE tenant_id IN ${t}`);
+  await db.query(`DELETE FROM staff_sessions WHERE user_id IN (SELECT id FROM staff_users WHERE tenant_id IN ${t})`);
+  await db.query(`DELETE FROM staff_users WHERE tenant_id IN ${t}`);
+  await db.query("DELETE FROM tenants WHERE slug = 'zz-cof-money'");
 }
 
-test('money settings: policy, version, pay settings and arrangements', { skip }, async () => {
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const daysBefore = (iso, n) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d) - n * 86400000).toISOString().slice(0, 10);
+};
+
+test('money settings: policy, pay settings and arrangements', { skip }, async () => {
   await ensureSchema();
   const db = pool();
   await cleanup(db);
-  const { rows: [t] } = await db.query("SELECT * FROM tenants WHERE slug = 'synergy'");
-  const before = await db.query('SELECT noshow_policy, pay_settings FROM tenants WHERE id = $1', [t.id]);
   try {
-    await db.query('UPDATE tenants SET noshow_policy = NULL, pay_settings = $2::jsonb WHERE id = $1', [t.id, '{}']);
+    const { rows: [t] } = await db.query(
+      'INSERT INTO tenants (slug, name, timezone) VALUES ($1::text, $2::text, $3::text) RETURNING *', [TENANT, 'ZZ COF Money', ZONE],
+    );
     const add = async (email, name, role) => (await db.query(
       `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at)
        VALUES ($1, $2, 'x', $3, $4, now()) RETURNING *`, [t.id, email, name, role],
@@ -58,6 +71,7 @@ test('money settings: policy, version, pay settings and arrangements', { skip },
     }
     const n = await sessionFor(nina);
     const o = await sessionFor(owner);
+    const policy = async () => (await call(o, 'GET')).body.policy;
 
     // Never set: off, no fee, defaults for the rest.
     let r = await call(o, 'GET');
@@ -86,26 +100,74 @@ test('money settings: policy, version, pay settings and arrangements', { skip },
     assert.deepEqual(r.body.policy, { ...p, stylists: null, version: 1 });
     assert.equal(r.body.policyActive, true);
 
-    // Same values, or switching off and on, keep the version; a changed fee moves it.
+    // Same values keep the version.
     await call(o, 'PATCH', { policy: p });
-    assert.equal((await call(o, 'GET')).body.policy.version, 1);
-    await call(o, 'PATCH', { policy: { ...p, on: false } });
-    await call(o, 'PATCH', { policy: { ...p, stylists: ['zz-cof-nina'] } });
-    assert.equal((await call(o, 'GET')).body.policy.version, 1);
-    await call(o, 'PATCH', { policy: { ...p, feeCents: 3000 } });
-    assert.equal((await call(o, 'GET')).body.policy.version, 2);
+    assert.equal((await policy()).version, 1);
 
-    // Pay settings merge; a bad value falls back to its default.
+    // Switching off is only that: the fee, the rest and the version stay.
+    r = await call(o, 'PATCH', { policy: { on: false } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await policy(), { ...p, on: false, stylists: null, version: 1 });
+    r = await call(o, 'PATCH', { policy: { on: true } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.policyActive, true);
+
+    // Narrowing the stylists keeps the version; a fee-only edit keeps the
+    // stylists, window and grace, and moves it.
+    await call(o, 'PATCH', { policy: { stylists: ['zz-cof-nina'] } });
+    assert.deepEqual(await policy(), { ...p, stylists: ['zz-cof-nina'], version: 1 });
+    await call(o, 'PATCH', { policy: { windowHours: 48, graceMin: 30 } });
+    r = await call(o, 'PATCH', { policy: { feeCents: 3000 } });
+    assert.equal(r.status, 200);
+    const saved = { on: true, feeCents: 3000, windowHours: 48, graceMin: 30, stylists: ['zz-cof-nina'], version: 3 };
+    assert.deepEqual(await policy(), saved);
+
+    // Stylists must be this salon's: anything else is refused, never read as "everyone".
+    for (const stylists of ['zz-cof-nina', { a: 1 }, [5], ['zz-cof-ghost'], ['tami']]) {
+      r = await call(o, 'PATCH', { policy: { stylists } });
+      assert.equal(r.status, 400, JSON.stringify(stylists));
+    }
+    for (const bad of [null, 'off', { fee: 1 }]) {
+      r = await call(o, 'PATCH', { policy: bad });
+      assert.equal(r.status, 400, JSON.stringify(bad));
+    }
+    assert.deepEqual(await policy(), saved);
+    r = await call(o, 'PATCH', { policy: { stylists: null } });
+    assert.equal((await policy()).stylists, null);
+
+    // One thing per save, so a mistake in one part cannot half-save another.
+    r = await call(o, 'PATCH', { policy: { feeCents: 4000 }, paySettings: { disputeFeePayer: 'platform' } });
+    assert.equal(r.status, 400);
+    r = await call(o, 'PATCH', { paySettings: { disputeFeePayer: 'platform' }, stylist: 'zz-cof-nina', arrangement: null });
+    assert.equal(r.status, 400);
+    assert.equal((await policy()).feeCents, 3000);
+    r = await call(o, 'PATCH', {});
+    assert.equal(r.status, 400);
+
+    // Pay settings merge; an unknown value is refused, not reset to the default.
     r = await call(o, 'PATCH', { paySettings: { disputeFeePayer: 'platform' } });
     assert.equal(r.body.paySettings.disputeFeePayer, 'platform');
-    r = await call(o, 'PATCH', { paySettings: { rentCarryForward: false, refundFeePayer: 'nobody' } });
-    assert.deepEqual(r.body.paySettings, { disputeFeePayer: 'platform', serviceFeePayer: 'stylist', refundFeePayer: 'stylist', rentCarryForward: false });
+    r = await call(o, 'PATCH', { paySettings: { refundFeePayer: 'platform' } });
+    assert.equal(r.status, 200);
+    for (const bad of [{ refundFeePayer: 'nobody' }, { disputeFeePayer: 'everyone' }, { rentCarryForward: 'no' }, { carry: true }, null]) {
+      r = await call(o, 'PATCH', { paySettings: bad });
+      assert.equal(r.status, 400, JSON.stringify(bad));
+    }
+    r = await call(o, 'PATCH', { paySettings: { rentCarryForward: false } });
+    assert.deepEqual(r.body.paySettings, { disputeFeePayer: 'platform', serviceFeePayer: 'stylist', refundFeePayer: 'platform', rentCarryForward: false });
 
-    // Arrangements.
+    // Arrangements. A start typed far in the past only fixes the weekday:
+    // rent is owed from the week holding today, not from 2024.
     r = await call(o, 'PATCH', { stylist: 'zz-cof-nina', arrangement: { payType: 'commission', stylistPct: 60 } });
     assert.equal(r.status, 200);
-    r = await call(o, 'PATCH', { stylist: 'zz-cof-other', arrangement: { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: '2026-11-02' } });
+    const renter = { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: '2024-03-01' };
+    r = await call(o, 'PATCH', { stylist: 'zz-cof-other', arrangement: renter });
     assert.equal(r.status, 200);
+    const from = async (slug) => (await db.query(
+      "SELECT to_char(rent_accrues_from, 'YYYY-MM-DD') AS d FROM stylists WHERE tenant_id = $1 AND slug = $2", [t.id, slug],
+    )).rows[0].d;
+    assert.equal(await from('zz-cof-other'), today());
+    assert.equal(await from('zz-cof-nina'), null);
     r = await call(o, 'PATCH', { stylist: 'zz-cof-nina', arrangement: { payType: 'commission', stylistPct: 160 } });
     assert.equal(r.status, 400);
     r = await call(o, 'PATCH', { stylist: 'zz-cof-nobody', arrangement: { payType: 'commission', stylistPct: 60 } });
@@ -114,21 +176,54 @@ test('money settings: policy, version, pay settings and arrangements', { skip },
     r = await call(o, 'GET');
     const byslug = Object.fromEntries(r.body.stylists.map((s) => [s.slug, s]));
     assert.deepEqual(byslug['zz-cof-nina'].arrangement, { payType: 'commission', stylistPct: 60 });
-    assert.deepEqual(byslug['zz-cof-other'].arrangement, { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: '2026-11-02' });
-    // Dues: carry-forward is off by now, so a renter owes the current period only.
+    assert.deepEqual(byslug['zz-cof-other'].arrangement, renter);
     assert.equal(byslug['zz-cof-other'].rentDueCents, 20000);
     assert.equal(byslug['zz-cof-other'].platformDueCents, 0);
     assert.equal(byslug['zz-cof-nina'].rentDueCents, 0);
-    const { rows: [oth] } = await db.query("SELECT id FROM stylists WHERE slug = 'zz-cof-other'");
+    assert.equal(byslug['zz-cof-nina'].hasStripeAccount, true);
+    assert.equal(byslug['zz-cof-other'].hasStripeAccount, false);
+    const { rows: [oth] } = await db.query("SELECT id FROM stylists WHERE tenant_id = $1 AND slug = 'zz-cof-other'", [t.id]);
+    const accrued = async (id) => (await db.query(
+      "SELECT amount_cents AS a FROM holdback_ledger WHERE stylist_id = $1 AND kind = 'accrual' ORDER BY period_start", [id],
+    )).rows.map((x) => x.a);
+    assert.deepEqual(await accrued(oth.id), [20000]);
+
+    // Carry-forward on: still only that one week, plus the platform debit.
     await db.query(
-      "INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents) VALUES ($1, $2, 'platform', 'refund_fee', '2026-11-02', 160)", [t.id, oth.id],
+      "INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents) VALUES ($1, $2, 'platform', 'refund_fee', $3::date, 160)", [t.id, oth.id, today()],
     );
     await call(o, 'PATCH', { paySettings: { rentCarryForward: true } });
     const wk = (await call(o, 'GET')).body.stylists.find((s) => s.slug === 'zz-cof-other');
     assert.equal(wk.platformDueCents, 160);
-    assert.ok(wk.rentDueCents >= 40000 && wk.rentDueCents % 20000 === 0, `carried rent ${wk.rentDueCents}`);
-    assert.equal(byslug['zz-cof-nina'].hasStripeAccount, true);
-    assert.equal(byslug['zz-cof-other'].hasStripeAccount, false);
+    assert.equal(wk.rentDueCents, 20000);
+
+    // Renter, commission, then renter again with the original start: the
+    // save stamps a new day, so the months on commission are never rent.
+    await db.query("UPDATE stylists SET rent_accrues_from = '2024-03-01' WHERE id = $1", [oth.id]);
+    await call(o, 'PATCH', { stylist: 'zz-cof-other', arrangement: { payType: 'commission', stylistPct: 50 } });
+    assert.equal(await from('zz-cof-other'), null);
+    await call(o, 'PATCH', { stylist: 'zz-cof-other', arrangement: renter });
+    assert.equal(await from('zz-cof-other'), today());
+    await call(o, 'GET');
+    assert.deepEqual(await accrued(oth.id), [20000]);
+
+    // A rent change prices the periods already begun at the rent in force:
+    // the save accrues them at the stored row first, then changes it.
+    const start = daysBefore(today(), 21);
+    const { rows: [third] } = await db.query(
+      `INSERT INTO stylists (tenant_id, slug, name, active, pay_type, rent_cents, rent_period, rent_starts_on, rent_accrues_from)
+       VALUES ($1, 'zz-cof-third', 'ZZ COF Third', true, 'booth_renter', 20000, 'week', $2::date, $2::date) RETURNING id`, [t.id, start],
+    );
+    const raised = { payType: 'booth_renter', rentCents: 30000, rentPeriod: 'week', rentStartsOn: start };
+    r = await call(o, 'PATCH', { stylist: 'zz-cof-third', arrangement: raised });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await accrued(third.id), [20000, 20000, 20000, 20000]);
+    assert.equal(await from('zz-cof-third'), today());
+    // Saving the same arrangement again changes nothing, the day included.
+    await db.query('UPDATE stylists SET rent_accrues_from = $2::date WHERE id = $1', [third.id, daysBefore(today(), 3)]);
+    await call(o, 'PATCH', { stylist: 'zz-cof-third', arrangement: raised });
+    assert.equal(await from('zz-cof-third'), daysBefore(today(), 3));
+    assert.deepEqual(await accrued(third.id), [20000, 20000, 20000, 20000]);
 
     // A stylist sees only their own chair.
     r = await call(n, 'GET');
@@ -136,15 +231,13 @@ test('money settings: policy, version, pay settings and arrangements', { skip },
     assert.deepEqual(r.body.stylists.map((s) => s.slug), ['zz-cof-nina']);
 
     // Clearing.
-    r = await call(o, 'PATCH', { stylist: 'zz-cof-nina', arrangement: null });
+    r = await call(o, 'PATCH', { stylist: 'zz-cof-third', arrangement: null });
     assert.equal(r.status, 200);
-    const { rows: [cleared] } = await db.query("SELECT pay_type, stylist_pct FROM stylists WHERE slug = 'zz-cof-nina'");
-    assert.equal(cleared.pay_type, null);
-    assert.equal(cleared.stylist_pct, null);
+    const { rows: [cleared] } = await db.query(
+      'SELECT pay_type, stylist_pct, rent_cents, rent_accrues_from FROM stylists WHERE id = $1', [third.id],
+    );
+    assert.deepEqual({ ...cleared }, { pay_type: null, stylist_pct: null, rent_cents: null, rent_accrues_from: null });
   } finally {
     await cleanup(db);
-    await db.query('UPDATE tenants SET noshow_policy = $2::jsonb, pay_settings = $3::jsonb WHERE id = $1', [
-      t.id, before.rows[0].noshow_policy == null ? null : JSON.stringify(before.rows[0].noshow_policy), JSON.stringify(before.rows[0].pay_settings ?? {}),
-    ]);
   }
 });
