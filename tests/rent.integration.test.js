@@ -112,6 +112,43 @@ test('rentStatement shows owed and withheld by period', { skip }, async () => {
   });
 });
 
+test('rent paid outside the app lowers rent due, carried forward or not', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    await row(c, s, 'salon', 'payment', '2026-11-16', -5000);
+    assert.equal((await ledgerDue(c, s.id, NOW, { carryForward: true })).rentCents, 55000);
+    assert.equal((await ledgerDue(c, s.id, NOW, { carryForward: false })).rentCents, 15000);
+  });
+});
+
+test('a negative adjustment lowers rent due, carried forward or not', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    await row(c, s, 'salon', 'adjustment', '2026-11-16', -3000);
+    assert.equal((await ledgerDue(c, s.id, NOW, { carryForward: true })).rentCents, 57000);
+    assert.equal((await ledgerDue(c, s.id, NOW, { carryForward: false })).rentCents, 17000);
+  });
+});
+
+test('rentStatement reconciles with the amount due after a payment and an adjustment', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    await row(c, s, 'salon', 'holdback', '2026-11-02', -9680);
+    await row(c, s, 'salon', 'payment', '2026-11-09', -5000);
+    await row(c, s, 'salon', 'adjustment', '2026-11-16', -3000);
+    await row(c, s, 'salon', 'adjustment', '2026-11-16', 700); // a correction upward
+    const st = await rentStatement(c, s.id, NOW, { carryForward: true });
+    assert.deepEqual(st.periods, [
+      { periodStart: '2026-11-16', owedCents: 20000, withheldCents: 2300 },
+      { periodStart: '2026-11-09', owedCents: 20000, withheldCents: 5000 },
+      { periodStart: '2026-11-02', owedCents: 20000, withheldCents: 9680 },
+    ]);
+    const owed = st.periods.reduce((n, p) => n + p.owedCents, 0);
+    const withheld = st.periods.reduce((n, p) => n + p.withheldCents, 0);
+    assert.equal(owed - withheld, st.dueCents);
+  });
+});
+
 const accruals = async (c, s) => (await c.query(
   "SELECT to_char(period_start, 'YYYY-MM-DD') AS p, to_char(period_end, 'YYYY-MM-DD') AS e FROM holdback_ledger WHERE stylist_id = $1 AND kind = 'accrual' ORDER BY period_start", [s.id],
 )).rows;

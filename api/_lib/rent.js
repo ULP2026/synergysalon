@@ -155,11 +155,16 @@ export async function ledgerDue(db, stylistId, now, { carryForward = true, timeZ
   return { rentCents: Math.max(0, rent.c), platformCents: Math.max(0, plat.c) };
 }
 
+/**
+ * Withheld is every non-accrual salon row of the period (holdbacks, restores,
+ * rent paid outside the app, adjustments), so owed less withheld across the
+ * periods is exactly what ledgerDue says is due with carry-forward on.
+ */
 export async function rentStatement(db, stylistId, now, { carryForward = true, timeZone = 'UTC' } = {}) {
   const { rows } = await db.query(
     `SELECT to_char(period_start, 'YYYY-MM-DD') AS p,
             coalesce(sum(amount_cents) FILTER (WHERE kind = 'accrual'), 0)::int AS owed,
-            coalesce(-sum(amount_cents) FILTER (WHERE kind IN ('holdback','restore')), 0)::int AS withheld
+            coalesce(-sum(amount_cents) FILTER (WHERE kind <> 'accrual'), 0)::int AS withheld
        FROM holdback_ledger
       WHERE stylist_id = $1::uuid AND owed_to = 'salon' AND period_start IS NOT NULL
       GROUP BY period_start
