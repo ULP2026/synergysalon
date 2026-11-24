@@ -21,7 +21,7 @@ import { DateTime } from 'luxon';
 import { availableSlots } from './_lib/availability.js';
 import { CARD_UNAVAILABLE, createBooking } from './_lib/booking.js';
 import {
-  cardStepUrl, publicOrigin, releaseExpiredHolds, releaseHold,
+  cardStepUrl, holdCooling, publicOrigin, releaseExpiredHolds, releaseHold,
 } from './_lib/card-hold.js';
 import { DEFAULT_TZ, ONLINE_BOOKING, shopFrom } from './_lib/config.js';
 import { previewAllowed } from './_lib/preview.js';
@@ -47,6 +47,7 @@ async function bookingByRef(tenantId, ref) {
     `SELECT a.id, a.ref, a.starts_at, a.duration_min, a.contact_id, a.manage_token, s.name AS stylist_name,
             -- 065: through to_jsonb, so this reads before the columns exist.
             to_jsonb(a) ->> 'hold_until' AS hold_until, to_jsonb(a) ->> 'card_pm_id' AS card_pm_id,
+            to_jsonb(a) ->> 'hold_session_id' AS hold_session_id,
             COALESCE((SELECT string_agg(x ->> 'name', ' + ')
                         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(to_jsonb(a) -> 'services') = 'array'
                                                        THEN to_jsonb(a) -> 'services' ELSE '[]'::jsonb END) x),
@@ -314,7 +315,9 @@ export default handler({
 
       // A booking held for a card whose time ran out is gone before we look
       // for this guest's live one, or it would be treated as still theirs.
-      await releaseExpiredHolds(client, tenant.id);
+      // Housekeeping, and the lead above is already saved: a failure here must
+      // not lose it (the release is under a savepoint, so the transaction lives).
+      try { await releaseExpiredHolds(client, tenant.id); } catch (err) { console.error('hold release failed', err.message); }
 
       // One person, one appointment. This endpoint is called on every
       // keystroke, so without this a guest typing their email address books
@@ -393,6 +396,12 @@ export default handler({
         }
       }
 
+      // A hold given back because the card step was unavailable is not made
+      // again for this session straight away.
+      if (await holdCooling(client, tenant.id, sessionId)) {
+        return { contactId, booked: null, bookingError: 'card_unavailable' };
+      }
+
       try {
         const appt = await createBooking(client, tenant, {
           serviceSlug,
@@ -406,6 +415,10 @@ export default handler({
           channel: 'online',
           contactId,
         });
+        // Whose hold it is: only this session is later handed the card step.
+        if (appt.hold_until && sessionId) {
+          await client.query('UPDATE appointments SET hold_session_id = $2::text WHERE id = $1::uuid', [appt.id, sessionId]);
+        }
         return { contactId, booked: appt };
       } catch (err) {
         // The lead is already saved and committed with this transaction. A slot
@@ -432,41 +445,49 @@ export default handler({
     let appt = result.booked
       || (result.already ? await bookingByRef(tenant.id, result.already).catch(() => null) : null);
 
-    // Under the no-show policy the guest finishes by saving a card. Asked of
-    // the appointment itself, so Book Me Now! finds the hold the typing made.
-    // The page learns only that a card is needed and where to go, never whether
-    // this person has one saved.
+    // Under the no-show policy the guest finishes by saving a card. The way to
+    // finish carries the booking's manage token, so it is given only to the
+    // session that made the hold: contacts are matched by email or phone, and
+    // anyone can type somebody else's. Everyone else is told to call, and is
+    // shown nothing of that booking. The address is the same whether or not
+    // this person has a card saved (card-hold.js), so it says nothing of that.
     let cardRequired = false;
     let cardUrl = null;
+    let bookingError = result.bookingError ?? null;
+    let someoneElses = false;
     if (appt?.hold_until && !appt.card_pm_id) {
       cardRequired = true;
-      if (body.complete) {
-        try {
-          if (!stripeReady()) throw new Error('Stripe is not set up');
-          cardUrl = await cardStepUrl({ query }, tenant, appt, { origin: publicOrigin(req, tenant) });
-        } catch (err) {
-          console.error('card step failed for', appt.ref, err.message);
-          // The guest is told to call, so the held time is given back.
-          await releaseHold({ query }, appt.id);
+      const mine = Boolean(result.booked)
+        || Boolean(sessionId && appt.hold_session_id && appt.hold_session_id === sessionId);
+      if (!mine) {
+        appt = null;
+        someoneElses = true;
+        bookingError = 'call_salon';
+      } else if (body.complete) {
+        if (!stripeReady()) {
+          // Stripe went away after the time was held: the guest is told to
+          // call, and the time is given back.
+          await releaseHold({ query }, appt.id, 'card unavailable');
           return json(res, 200, {
             saved: Boolean(result.contactId), contactId: result.contactId, ref: null, stylist: null,
             startsAt: null, calendar: null, bookingError: 'card_unavailable', cardRequired: false,
           });
         }
+        cardUrl = cardStepUrl({ query }, tenant, appt, { origin: publicOrigin(req, tenant) });
       }
     }
     return json(res, 200, {
       saved: Boolean(result.contactId),
       contactId: result.contactId,
-      ref: result.booked?.ref ?? result.already ?? null,
+      ref: someoneElses ? null : (result.booked?.ref ?? result.already ?? null),
       stylist: appt?.stylist_name ?? null,
       startsAt: appt?.starts_at ?? null,
       // Add to my Calendar on the website's confirmation (2026-11-07): the
       // confirmation email's own link, so the two never disagree on the time.
       calendar: appt ? calendarUrl(appt, shopFrom(tenant), tenant.timezone || DEFAULT_TZ) || null : null,
-      bookingError: result.bookingError ?? null,
+      bookingError,
       cardRequired,
-      ...(cardUrl ? { cardUrl } : {}),
+      ...(cardRequired ? { cardUrl } : {}),
     });
   },
 });

@@ -69,6 +69,8 @@ const line = (a, zone) => `${a.guest_name} · ${at(a.starts_at, zone).toFormat('
 /** Why an email of this kind would not go to this appointment, or null. */
 function emailBar(kind, a) {
   if (a.status !== 'booked') return `it is ${a.status.replace('_', '-')}`;
+  // Not confirmed until its card is saved, so no confirmation or reminder yet.
+  if (a.hold_until) return 'it is waiting for a card to be saved';
   if (new Date(a.starts_at) <= new Date()) return 'it has already started';
   if (!a.guest_email) return 'there is no email address on it';
   return null;

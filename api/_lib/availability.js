@@ -223,9 +223,7 @@ export async function availableSlots(client, tenant, {
   const zone = tenant.timezone;
   // A booking held for a card whose time ran out must not keep the time from
   // anyone: release it before the diary is read.
-  // Best effort: the release is housekeeping, and a failure to do it must not
-  // stop slots being offered (held rows still block their time meanwhile).
-  await releaseExpiredHolds(client, tenant.id).catch(() => {});
+  await releaseExpiredHolds(client, tenant.id);
   const service = await loadService(client, tenant.id, serviceSlug);
   // The other services of the same visit: the stylist has to offer every one
   // of them, and the slot has to fit them all.

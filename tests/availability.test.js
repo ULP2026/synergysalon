@@ -42,6 +42,9 @@ function stubClient({
 } = {}) {
   return {
     async query(sql) {
+      // Is there a hold_until column (065)? Not in this fixture, so there are
+      // no holds to release.
+      if (sql.includes('information_schema.columns')) return { rows: [] };
       if (sql.includes('FROM services')) {
         return {
           rows: [{

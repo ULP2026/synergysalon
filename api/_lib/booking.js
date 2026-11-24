@@ -16,7 +16,7 @@ import { stripeReady } from './stripe.js';
 export const SLOT_TAKEN = 'SLOT_TAKEN';
 // A booking the salon's no-show policy covers cannot be taken while Stripe is
 // not set up: it would be held for a card nobody can save.
-export const CARD_UNAVAILABLE = 'CARD_UNAVAILABLE';
+export const CARD_UNAVAILABLE = 'card_unavailable';
 
 /**
  * Insert one appointment, returning null if this stylist turned out to be

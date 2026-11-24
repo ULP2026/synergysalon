@@ -15,6 +15,7 @@ import test from 'node:test';
 import { DateTime } from 'luxon';
 
 import { pool } from '../api/_lib/db.js';
+import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import { confirm, dropProposal, propose } from '../api/_lib/karen-actions.js';
 import { deskReply } from '../api/_lib/karen-desk.js';
 import { tenantForUser } from '../api/_lib/tenant.js';
@@ -207,5 +208,26 @@ test('a booking request is handed to the booking steps', { skip }, async () => {
     await cleanup();
     await pool().end();
     globalThis.__synergyPool = undefined;
+  }
+});
+
+test('a booking waiting for its card gets no confirmation or reminder from Karen', { skip }, async () => {
+  await cleanup();
+  stubProvider();
+  sent.length = 0;
+  try {
+    await ensureSchema();
+    const { tenant, user } = await setup();
+    const ctx = { tenant, user };
+    await pool().query("UPDATE appointments SET hold_until = now() + interval '20 minutes' WHERE ref = 'ZZACT1'");
+    for (const kind of ['confirmation', 'reminder']) {
+      const p = await propose(ctx, { type: 'send_email', kind, refs: ['ZZACT1', 'ZZACT2'] });
+      assert.equal(p.proposal.lines.length, 1, `${kind}: only the confirmed booking is proposed`);
+      assert.deepEqual(p.skipped.map((x) => [x.ref, x.why]), [['ZZACT1', 'it is waiting for a card to be saved']]);
+      await dropProposal(ctx);
+    }
+    assert.equal(sent.length, 0);
+  } finally {
+    await cleanup();
   }
 });

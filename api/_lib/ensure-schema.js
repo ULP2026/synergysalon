@@ -607,6 +607,8 @@ END $$`,
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_saved_at timestamptz`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_source text CHECK (card_source IN ('new','saved_code','saved_link','saved_desk'))`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_confirmed_by uuid`,
+  // 065: the booking session that made a hold (only it is given the card step).
+  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_session_id text`,
   `CREATE TABLE IF NOT EXISTS card_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL,

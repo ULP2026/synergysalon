@@ -54,7 +54,7 @@ export default handler({
         cardUrl = await cardStepUrl({ query }, tenant, appointment, { origin: publicOrigin(req, tenant) });
       } catch (err) {
         console.error('card step failed for', appointment.ref, err.message);
-        await releaseHold({ query }, appointment.id);
+        await releaseHold({ query }, appointment.id, 'card unavailable');
         return json(res, 503, { error: 'Please call the salon to book.', code: 'card_unavailable' });
       }
       return json(res, 201, {

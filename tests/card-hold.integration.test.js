@@ -11,19 +11,22 @@ import test from 'node:test';
 import { DateTime } from 'luxon';
 
 import { availableSlots } from '../api/_lib/availability.js';
-import { releaseExpiredHolds, savedCardFor } from '../api/_lib/card-hold.js';
+import { releaseExpiredHolds, savedCardFor, startCardCheckout } from '../api/_lib/card-hold.js';
 import { pool } from '../api/_lib/db.js';
 import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
 import { StripeError, setStripeTransport } from '../api/_lib/stripe.js';
+import reminders from '../api/cron/reminders.js';
+import book from '../api/book.js';
 import enquiry from '../api/enquiry.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 const SLUG = 'zz-cof-a';
 const POLICY = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
+const MANAGE_CHOOSE = /\/appointment\?ref=[A-Z0-9]+&t=[^&]+&card=choose$/;
 const CHECKOUT_URL = 'https://checkout.stripe.test/c/pay/cs_zz_cof';
 
-function call(body) {
+function callRoute(route, url, body, method = 'POST') {
   return new Promise((resolve) => {
     const out = {
       statusCode: 200, headers: {},
@@ -31,9 +34,10 @@ function call(body) {
       setHeader(k, v) { this.headers[k.toLowerCase()] = v; return this; },
       end(text) { resolve({ status: this.statusCode, body: text ? JSON.parse(text) : null }); },
     };
-    enquiry({ method: 'POST', url: '/api/enquiry?salon=synergy', headers: { host: 'localhost', origin: 'http://localhost' }, body }, out);
+    route({ method, url, headers: { host: 'localhost', origin: 'http://localhost' }, body }, out);
   });
 }
+const call = (body) => callRoute(enquiry, '/api/enquiry?salon=synergy', body);
 
 async function cleanup(db) {
   await db.query("DELETE FROM message_sends WHERE to_email LIKE 'zz-cof-%'");
@@ -101,10 +105,10 @@ function mailbox() {
 }
 
 const appt = async (db, email) => (await db.query(
-  `SELECT id, ref, status, hold_until, card_pm_id, card_source, checkout_session_id, consent_at, policy, notes, starts_at
+  `SELECT id, ref, status, hold_until, hold_session_id, card_pm_id, card_source, checkout_session_id, consent_at, policy, notes, starts_at
      FROM appointments WHERE guest_email = $1 ORDER BY created_at DESC LIMIT 1`, [email])).rows[0];
 
-test('a booking under the policy is held, sends no confirmation, and replies with the card step', { skip }, async () => {
+test('a booking under the policy is held, sends no confirmation, and replies with the manage-page card step', { skip }, async () => {
   const db = pool();
   await cleanup(db);
   const box = mailbox();
@@ -117,7 +121,7 @@ test('a booking under the policy is held, sends no confirmation, and replies wit
     const r = await call(body);
     assert.equal(r.status, 200);
     assert.equal(r.body.cardRequired, true);
-    assert.equal(r.body.cardUrl, CHECKOUT_URL);
+    assert.match(r.body.cardUrl, MANAGE_CHOOSE);
     assert.ok(r.body.ref, 'the time is held under a reference');
 
     const a = await appt(db, 'zz-cof-held@example.com');
@@ -125,19 +129,14 @@ test('a booking under the policy is held, sends no confirmation, and replies wit
     const mins = (new Date(a.hold_until) - Date.now()) / 60000;
     assert.ok(mins > 33 && mins < 40, `held for about 35 minutes, was ${mins}`);
     assert.equal(a.card_pm_id, null);
-    assert.equal(a.checkout_session_id, 'cs_zz_cof');
-    assert.ok(a.consent_at, 'the moment the policy was shown is kept');
-    assert.equal(a.policy.feeCents, 2500, 'and what it said');
+    assert.equal(a.hold_session_id, 'zzcofsession01', 'the hold remembers whose it is');
     assert.equal(box.mails.filter((m) => JSON.stringify(m).includes('zz-cof-held')).length, 0, 'no confirmation yet');
+    assert.equal(calls.length, 0, 'the booking page does not call Stripe; the manage page does');
+    assert.ok(r.body.cardUrl.includes(`ref=${a.ref}`));
 
-    const session = calls.find((c) => c.path === '/checkout/sessions');
-    assert.match(session.params.success_url, /\/appointment\?ref=.+&t=.+&card=saved$/);
-    assert.match(session.params.cancel_url, /&card=cancelled$/);
-    assert.match(session.params.custom_text.submit.message, /\$25/);
-    assert.match(session.headers['Idempotency-Key'], new RegExp(`^cs-${a.id}-`));
-    assert.ok(calls.some((c) => c.path === '/customers'), 'the Stripe customer is made once');
-    const { rows: [c] } = await db.query("SELECT stripe_customer_id FROM contacts WHERE email = 'zz-cof-held@example.com'");
-    assert.equal(c.stripe_customer_id, 'cus_zz_cof');
+    // The same session coming back (Book Me Now! after the typing) is handed it again.
+    const again = await call(body);
+    assert.match(again.body.cardUrl, MANAGE_CHOOSE);
   } finally {
     setStripeTransport(null);
     box.restore();
@@ -146,7 +145,7 @@ test('a booking under the policy is held, sends no confirmation, and replies wit
   }
 });
 
-test('a returning client with a saved card is sent to the manage page, and learns nothing about the card', { skip }, async () => {
+test('startCardCheckout makes the Stripe customer once and a Checkout the hold outlives', { skip }, async () => {
   const db = pool();
   await cleanup(db);
   const calls = [];
@@ -154,24 +153,100 @@ test('a returning client with a saved card is sent to the manage page, and learn
   try {
     await setPolicy(db, tenant.id, POLICY);
     stripe(calls);
-    const nextYear = new Date().getUTCFullYear() + 2;
+    const { body } = survey({ email: 'zz-cof-checkout@example.com', session: 'zzcofsession13', hour: 10, tenant });
+    assert.ok((await call(body)).body.ref);
+    const a = await appt(db, 'zz-cof-checkout@example.com');
+    const t = { ...tenant, noshow_policy: POLICY };
+    const { url } = await startCardCheckout(db, t, a.id, { origin: 'https://zz.example' });
+    assert.equal(url, CHECKOUT_URL);
+    await startCardCheckout(db, t, a.id, { origin: 'https://zz.example' });
+    assert.equal(calls.filter((c) => c.path === '/customers').length, 1, 'the Stripe customer is made once');
+    const session = calls.find((c) => c.path === '/checkout/sessions');
+    assert.match(session.params.success_url, /^https:\/\/zz\.example\/appointment\?ref=.+&t=.+&card=saved$/);
+    assert.match(session.params.cancel_url, /&card=cancelled$/);
+    assert.match(session.params.custom_text.submit.message, /\$25/);
+    assert.match(session.headers['Idempotency-Key'], new RegExp(`^cs-${a.id}-`));
+    const after = await appt(db, 'zz-cof-checkout@example.com');
+    assert.equal(after.checkout_session_id, 'cs_zz_cof');
+    assert.ok(after.consent_at, 'the moment the policy was shown is kept');
+    assert.equal(after.policy.feeCents, 2500, 'and what it said');
+    const checkoutEnds = Date.now() + 31 * 60000;
+    assert.ok(new Date(after.hold_until).getTime() > checkoutEnds, 'the hold outlives the Checkout');
+  } finally {
+    setStripeTransport(null);
+    await setPolicy(db, tenant.id, tenant.noshow_policy);
+    await cleanup(db);
+  }
+});
+
+test('a returning client with a saved card and one without get the same reply, and learn nothing about the card', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const calls = [];
+  const { tenant } = await setup(db);
+  try {
+    await setPolicy(db, tenant.id, POLICY);
+    stripe(calls);
     await db.query(
       `INSERT INTO contacts (tenant_id, name, email, phone, source, status, card_pm_id, card_brand, card_last4,
                              card_exp_month, card_exp_year, card_saved_at)
        VALUES ($1, 'ZZ Cof Back', 'zz-cof-back@example.com', '8135550191', 'test', 'new', 'pm_zz_cof', 'visa', '4242', 12, $2, now())`,
-      [tenant.id, nextYear]);
-    const { body } = survey({ email: 'zz-cof-back@example.com', name: 'ZZ Cof Back', phone: '8135550191', session: 'zzcofsession02', hour: 11, tenant });
-    const r = await call(body);
-    assert.equal(r.body.cardRequired, true);
-    assert.match(r.body.cardUrl, /\/appointment\?ref=.+&t=.+&card=choose$/);
-    const text = JSON.stringify(r.body).toLowerCase();
-    for (const leak of ['visa', '4242', 'brand', 'last4', 'hascard', 'has_card', 'card=saved', 'pm_zz']) {
-      assert.ok(!text.includes(leak), `the reply does not say "${leak}"`);
+      [tenant.id, new Date().getUTCFullYear() + 2]);
+    const withCard = survey({ email: 'zz-cof-back@example.com', name: 'ZZ Cof Back', phone: '8135550191', session: 'zzcofsession02', hour: 11, tenant });
+    const without = survey({ email: 'zz-cof-new@example.com', name: 'ZZ Cof New', phone: '8135550194', session: 'zzcofsession14', hour: 14, tenant });
+    const a = await call(withCard.body);
+    const b = await call(without.body);
+    assert.match(a.body.cardUrl, MANAGE_CHOOSE);
+    assert.match(b.body.cardUrl, MANAGE_CHOOSE);
+    assert.deepEqual(Object.keys(a.body).sort(), Object.keys(b.body).sort(), 'the same keys either way');
+    for (const r of [a, b]) {
+      const text = JSON.stringify(r.body).toLowerCase();
+      for (const leak of ['visa', '4242', 'brand', 'last4', 'hascard', 'has_card', 'card=saved', 'pm_zz']) {
+        assert.ok(!text.includes(leak), `the reply does not say "${leak}"`);
+      }
     }
-    assert.ok(!calls.some((c) => c.path === '/checkout/sessions'), 'no Checkout is made for a card already saved');
-    const a = await appt(db, 'zz-cof-back@example.com');
-    assert.ok(a.hold_until, 'still held until the card is confirmed');
-    assert.equal(a.card_pm_id, null, 'choosing the card is a later step');
+    assert.equal(calls.length, 0, 'no Stripe call on the booking page');
+    const held = await appt(db, 'zz-cof-back@example.com');
+    assert.ok(held.hold_until, 'still held until the card is confirmed');
+    assert.equal(held.card_pm_id, null, 'choosing the card is a later step');
+  } finally {
+    setStripeTransport(null);
+    await setPolicy(db, tenant.id, tenant.noshow_policy);
+    await cleanup(db);
+  }
+});
+
+test("typing somebody else's email gets none of their booking: no token, no link, no change", { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const calls = [];
+  const { tenant } = await setup(db);
+  try {
+    await setPolicy(db, tenant.id, POLICY);
+    stripe(calls);
+    const mine = survey({ email: 'zz-cof-victim@example.com', name: 'ZZ Cof Victim', session: 'zzcofsession15', hour: 13, tenant });
+    const first = await call(mine.body);
+    assert.match(first.body.cardUrl, MANAGE_CHOOSE);
+    const before = await appt(db, 'zz-cof-victim@example.com');
+    const { rows: [{ manage_token: token }] } = await db.query('SELECT manage_token FROM appointments WHERE id = $1', [before.id]);
+
+    // Another session types the same address, for the same time.
+    const other = survey({ email: 'zz-cof-victim@example.com', name: 'ZZ Cof Attacker', phone: '8135550199', session: 'zzcofsession16', hour: 13, tenant });
+    for (const complete of [false, true]) {
+      const r = await call({ ...other.body, complete });
+      const text = JSON.stringify(r.body);
+      assert.ok(!text.includes(token), 'the manage token is not in the reply');
+      assert.ok(!text.includes('/appointment'), 'no link to the booking');
+      assert.ok(!text.includes(before.ref), 'not even its reference');
+      assert.equal(r.body.cardRequired, true);
+      assert.equal(r.body.cardUrl, null);
+      assert.equal(r.body.bookingError, 'call_salon');
+    }
+    const after = await appt(db, 'zz-cof-victim@example.com');
+    for (const k of ['status', 'hold_until', 'card_pm_id', 'card_source', 'checkout_session_id', 'consent_at', 'hold_session_id']) {
+      assert.deepEqual(after[k], before[k], `${k} is unchanged`);
+    }
+    assert.equal(calls.length, 0);
   } finally {
     setStripeTransport(null);
     await setPolicy(db, tenant.id, tenant.noshow_policy);
@@ -319,8 +394,8 @@ test('Stripe not set up: the guest is told to call, and nothing is held', { skip
     assert.equal(r.body.bookingError, 'card_unavailable');
     assert.equal(r.body.ref, null);
     const { rows } = await db.query(
-      "SELECT 1 FROM appointments WHERE guest_email = 'zz-cof-nostripe@example.com' AND status = 'booked'");
-    assert.equal(rows.length, 0, 'no active appointment is left');
+      "SELECT 1 FROM appointments WHERE guest_email = 'zz-cof-nostripe@example.com'");
+    assert.equal(rows.length, 0, 'no appointment row is created at all');
   } finally {
     if (savedKey !== undefined) process.env.STRIPE_SECRET_KEY = savedKey;
     await setPolicy(db, tenant.id, tenant.noshow_policy);
@@ -328,25 +403,42 @@ test('Stripe not set up: the guest is told to call, and nothing is held', { skip
   }
 });
 
-test('Stripe refusing the Checkout gives the held time back', { skip }, async () => {
+test('a card step that becomes unavailable gives the time back, and the session cannot re-hold at once', { skip }, async () => {
   const db = pool();
   await cleanup(db);
+  const savedKey = process.env.STRIPE_SECRET_KEY;
+  delete process.env.STRIPE_SECRET_KEY;
   const { tenant } = await setup(db);
   try {
     await setPolicy(db, tenant.id, POLICY);
-    setStripeTransport(async () => { throw new StripeError('Stripe is down.', { status: 500 }); });
+    stripe([]);
     const { body } = survey({ email: 'zz-cof-down@example.com', session: 'zzcofsession09', hour: 11, tenant });
-    // While typing the booking is held; Book Me Now! is where Stripe is asked.
+    // While typing the booking is held; Book Me Now! is where the step opens.
     const typing = await call({ ...body, complete: false });
     assert.equal(typing.body.cardRequired, true);
-    assert.equal(typing.body.cardUrl, undefined, 'Stripe is not asked on every keystroke');
+    assert.equal(typing.body.cardUrl, null, 'no card step while typing');
+
+    setStripeTransport(null);   // Stripe goes away
     const r = await call(body);
     assert.equal(r.body.bookingError, 'card_unavailable');
     assert.equal(r.body.ref, null);
     const a = await appt(db, 'zz-cof-down@example.com');
     assert.equal(a.status, 'cancelled');
+    assert.match(a.notes, /Released: card unavailable/);
+
+    // Stripe is back, but the same session is held off for a hold's length.
+    stripe([]);
+    const retry = await call(body);
+    assert.equal(retry.body.bookingError, 'card_unavailable');
+    const { rows } = await db.query("SELECT 1 FROM appointments WHERE guest_email = 'zz-cof-down@example.com'");
+    assert.equal(rows.length, 1, 'no new hold was made');
+
+    // A different session is not held off.
+    const fresh = await call({ ...body, sessionId: 'zzcofsession17' });
+    assert.ok(fresh.body.ref);
   } finally {
     setStripeTransport(null);
+    if (savedKey !== undefined) process.env.STRIPE_SECRET_KEY = savedKey;
     await setPolicy(db, tenant.id, tenant.noshow_policy);
     await cleanup(db);
   }
@@ -372,6 +464,101 @@ test('savedCardFor: none, valid, and expired this month or before', { skip }, as
     await set(12, 2025);
     assert.equal(await savedCardFor(db, c.id, now), null, 'last year is expired');
   } finally {
+    await cleanup(db);
+  }
+});
+
+test('an expired hold whose card is saved is not released', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const calls = [];
+  const { tenant } = await setup(db);
+  try {
+    await setPolicy(db, tenant.id, POLICY);
+    stripe(calls);
+    const { body } = survey({ email: 'zz-cof-paid@example.com', session: 'zzcofsession18', hour: 15, tenant });
+    assert.ok((await call(body)).body.ref);
+    await db.query(
+      "UPDATE appointments SET hold_until = now() - interval '1 minute', card_pm_id = 'pm_zz_cof' WHERE guest_email = 'zz-cof-paid@example.com'");
+    assert.equal(await releaseExpiredHolds(db, tenant.id), 0);
+    assert.equal((await appt(db, 'zz-cof-paid@example.com')).status, 'booked');
+    // Inside a transaction the same, and the savepoint leaves it usable.
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      assert.equal(await releaseExpiredHolds(client, tenant.id), 0);
+      await client.query('SELECT 1');
+      await client.query('ROLLBACK');
+    } finally { client.release(); }
+  } finally {
+    setStripeTransport(null);
+    await setPolicy(db, tenant.id, tenant.noshow_policy);
+    await cleanup(db);
+  }
+});
+
+test('POST /api/book holds too: no confirmation, the card step, and a refusal without Stripe', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const box = mailbox();
+  const savedKey = process.env.STRIPE_SECRET_KEY;
+  delete process.env.STRIPE_SECRET_KEY;
+  const { tenant } = await setup(db);
+  try {
+    await setPolicy(db, tenant.id, POLICY);
+    const day = DateTime.now().setZone(tenant.timezone).plus({ days: 13 }).set({ hour: 10, minute: 0, second: 0, millisecond: 0 });
+    const payload = (email) => ({
+      service: 'womens-cut', stylist: SLUG, start: day.toISO(), name: 'ZZ Cof Book', email, phone: '8135550195',
+    });
+    stripe([]);
+    const ok = await callRoute(book, '/api/book?salon=synergy', payload('zz-cof-book@example.com'));
+    assert.equal(ok.status, 201);
+    assert.equal(ok.body.cardRequired, true);
+    assert.match(ok.body.cardUrl, MANAGE_CHOOSE);
+    const a = await appt(db, 'zz-cof-book@example.com');
+    assert.ok(a.hold_until);
+    assert.equal(box.mails.filter((m) => JSON.stringify(m).includes('zz-cof-book')).length, 0, 'no confirmation yet');
+
+    setStripeTransport(null);
+    const refused = await callRoute(book, '/api/book?salon=synergy', { ...payload('zz-cof-book2@example.com'), start: day.plus({ hours: 2 }).toISO() });
+    assert.equal(refused.status, 503);
+    assert.equal(refused.body.code, 'card_unavailable');
+    const { rows } = await db.query("SELECT 1 FROM appointments WHERE guest_email = 'zz-cof-book2@example.com'");
+    assert.equal(rows.length, 0, 'no appointment row at all');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    if (savedKey !== undefined) process.env.STRIPE_SECRET_KEY = savedKey;
+    await setPolicy(db, tenant.id, tenant.noshow_policy);
+    await cleanup(db);
+  }
+});
+
+test('the reminder run skips a booking still waiting for its card', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const box = mailbox();
+  const { tenant, stylistId } = await setup(db);
+  try {
+    const soon = DateTime.now().plus({ hours: 10 }).startOf('minute');
+    const add = (ref, email, hold, plus = 0) => db.query(
+      `INSERT INTO appointments (tenant_id, ref, stylist_id, service_id, starts_at, duration_min, buffer_min, during,
+                                 guest_name, guest_email, guest_phone, manage_token, channel, status, hold_until)
+       SELECT $1, $2, $3, v.id, $4::timestamptz, 60, 0, tstzrange($4::timestamptz, $4::timestamptz + interval '60 minutes'),
+              'ZZ Cof Remind', $5, '8135550196', $6, 'online', 'booked', $7::timestamptz
+         FROM services v WHERE v.tenant_id = $1 AND v.slug = 'womens-cut'`,
+      [tenant.id, ref, stylistId, soon.plus({ hours: plus }).toISO(), email, `tok-${ref}`, hold]);
+    await add('ZZCOF1', 'zz-cof-held-r@example.com', DateTime.now().plus({ minutes: 20 }).toISO());
+    await add('ZZCOF2', 'zz-cof-plain-r@example.com', null, 2);
+    const r = await callRoute(reminders, '/api/cron/reminders', null, 'GET');
+    assert.equal(r.status, 200);
+    const to = (who) => box.mails.filter((m) => JSON.stringify(m).includes(who)).length;
+    assert.equal(to('zz-cof-plain-r'), 1, 'a confirmed booking is reminded');
+    assert.equal(to('zz-cof-held-r'), 0, 'a held one is not');
+    const { rows: [h] } = await db.query("SELECT reminder_sent_at FROM appointments WHERE ref = 'ZZCOF1'");
+    assert.equal(h.reminder_sent_at, null);
+  } finally {
+    box.restore();
     await cleanup(db);
   }
 });

@@ -53,22 +53,44 @@ export async function withPolicy(db, tenant) {
 
 /**
  * Cancel holds whose time ran out without a card, and say so on the booking.
- * Returns how many were released. A database that has not had 065 yet has
+ * Returns how many were released. A booking whose card is saved is never
+ * released, whatever its hold says. A database that has not had 065 yet has
  * none, and asking about the missing column would fail the caller's whole
  * transaction, so it is asked first.
+ *
+ * Inside a caller's transaction the update runs under a savepoint, so a
+ * failure here cannot leave that transaction aborted (the error still
+ * propagates). Outside one (a pool, or a client with no transaction open)
+ * there is nothing to protect, and Postgres says so, which is fine.
  */
 export async function releaseExpiredHolds(db, tenantId) {
   if (!await hasColumn('appointments', 'hold_until', db)) return 0;
-  const { rowCount } = await db.query(
-    `UPDATE appointments
-        SET status = 'cancelled', cancelled_at = now(), updated_at = now(),
-            notes = CASE WHEN COALESCE(notes, '') = '' THEN 'Released: no card saved'
-                         ELSE notes || E'\\n' || 'Released: no card saved' END
-      WHERE tenant_id = $1::uuid AND status = 'booked'
-        AND hold_until IS NOT NULL AND hold_until < now()`,
-    [tenantId],
-  );
-  return rowCount;
+  let guarded = false;
+  if (typeof db.release === 'function') {
+    try {
+      await db.query('SAVEPOINT release_holds');
+      guarded = true;
+    } catch (err) {
+      if (err.code !== '25P01') throw err;   // no transaction open: nothing to guard
+    }
+  }
+  try {
+    const { rowCount } = await db.query(
+      `UPDATE appointments
+          SET status = 'cancelled', cancelled_at = now(), updated_at = now(),
+              notes = CASE WHEN COALESCE(notes, '') = '' THEN 'Released: no card saved'
+                           ELSE notes || E'\n' || 'Released: no card saved' END
+        WHERE tenant_id = $1::uuid AND status = 'booked'
+          AND hold_until IS NOT NULL AND hold_until < now()
+          AND card_pm_id IS NULL`,
+      [tenantId],
+    );
+    if (guarded) await db.query('RELEASE SAVEPOINT release_holds');
+    return rowCount;
+  } catch (err) {
+    if (guarded) await db.query('ROLLBACK TO SAVEPOINT release_holds');
+    throw err;
+  }
 }
 
 /** The public address Stripe sends the guest back to: the salon's own site, else this request's host. */
@@ -82,17 +104,35 @@ export function publicOrigin(req, tenant) {
 
 /**
  * Give back one held time, for a guest who cannot finish (Stripe is down or not
- * set up) and has been told to call the salon.
+ * set up) and has been told to call the salon. The reason goes on the booking.
  */
-export async function releaseHold(db, appointmentId) {
+export async function releaseHold(db, appointmentId, reason = 'no card saved') {
   await db.query(
     `UPDATE appointments
         SET status = 'cancelled', cancelled_at = now(), updated_at = now(),
-            notes = CASE WHEN COALESCE(notes, '') = '' THEN 'Released: no card saved'
-                         ELSE notes || E'\n' || 'Released: no card saved' END
-      WHERE id = $1::uuid AND status = 'booked' AND hold_until IS NOT NULL`,
-    [appointmentId],
+            notes = CASE WHEN COALESCE(notes, '') = '' THEN 'Released: ' || $2::text
+                         ELSE notes || E'\n' || 'Released: ' || $2::text END
+      WHERE id = $1::uuid AND status = 'booked' AND hold_until IS NOT NULL AND card_pm_id IS NULL`,
+    [appointmentId, reason],
   );
+}
+
+/**
+ * Whether this booking session had a hold given back because the card step
+ * was unavailable, within the length of a hold. Without it, a guest (or a
+ * script) could re-hold the same time on every keystroke while Stripe is down.
+ */
+export async function holdCooling(db, tenantId, sessionId) {
+  if (!sessionId) return false;
+  const { rows } = await db.query(
+    `SELECT 1 FROM appointments a
+      WHERE a.tenant_id = $1::uuid AND to_jsonb(a) ->> 'hold_session_id' = $2::text
+        AND a.status = 'cancelled' AND a.notes LIKE '%Released: card unavailable%'
+        AND a.updated_at > now() - make_interval(mins => $3::int)
+      LIMIT 1`,
+    [tenantId, sessionId, HOLD_MIN.online],
+  );
+  return rows.length > 0;
 }
 
 /**
@@ -190,15 +230,11 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
 }
 
 /**
- * Where the guest goes to finish. A client with a saved card is sent to the
- * manage page to choose it (the card is then confirmed by a code or link, not
- * by this page); anyone else goes straight to Stripe. Nothing else about
- * whether a card exists leaves the server.
+ * Where the guest goes to finish: always the manage page, whatever this
+ * contact has saved, so the address says nothing about whether a card exists.
+ * The page offers "Add a card" (startCardCheckout) or, to a returning client,
+ * "Use my card on file" (confirmed by a code sent to the contact on record).
  */
-export async function cardStepUrl(db, tenant, appointment, { origin } = {}) {
-  if (await savedCardFor(db, appointment.contact_id)) {
-    return `${manageUrl({ site: origin }, appointment.ref, appointment.manage_token)}&card=choose`;
-  }
-  const { url } = await startCardCheckout(db, tenant, appointment.id, { origin, expiresMin: MIN_CHECKOUT_MIN });
-  return url;
+export function cardStepUrl(db, tenant, appointment, { origin } = {}) {
+  return `${manageUrl({ site: origin }, appointment.ref, appointment.manage_token)}&card=choose`;
 }
