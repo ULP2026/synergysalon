@@ -118,3 +118,19 @@ webhook built here are what it will reuse.
   tests, on the local branch with no Stripe calls and no push. The booking,
   desk and manager screens wait for Luis's answers. The sandbox invite waits
   for Luis.
+
+## Luis's answers, 2026-11-23 (card comment 1800200000033558)
+
+- Returning clients may reuse a saved card. It is tied to the client's own
+  record, never found by an email lookup alone, and the client sees the last 4
+  and confirms before it is used (design in card comment 1800200000034711: a
+  one-time code to the email/phone on record, or a card link sent there).
+- Desk and Karen-by-text bookings need a card on file before the booking is
+  confirmed (send card link; confirmed by the signed webhook).
+- If Stripe is unavailable, covered stylists show "call the salon".
+- A late reschedule is not a late cancel.
+- Each manager reviews fees for their own chair only.
+- No-show is marked only after a grace period; the minutes are a salon setting.
+- Refund fee: the stylist carries the Stripe fee kept on a refund, debited from
+  their next payout (Nov 23, 10:56 AM ET). Add a refund test case.
+- New due date: Fri Dec 4. Sandbox invite still held.

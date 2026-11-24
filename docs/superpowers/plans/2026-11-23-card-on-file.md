@@ -10,20 +10,17 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-23-card-on-file-spec.md` (from ClickUp 1k58pwrdap0). Read `CLAUDE.md` sections "Booking", "Staff console" (Tickets, Moving), and Payroll under "The round of 2026-11-05".
 
-## Status (Boss's review, 2026-11-23)
+## Status (updated 2026-11-24)
 
-- **Cleared now, local branch only, no Stripe calls, no push:** Tasks 1, 2 and 3 (data and settings, then the split and holdback ledger with every test case).
-- **Held until Luis's and Cindy's answers are posted on the card:** Tasks 4 to 11, meaning the Stripe calls, the booking hold, the website, flagging, manager review, settlement and the console. The sandbox run (Task 12) is held until Luis answers and Boss says the invite is coming.
-- **Settled by the review and Cindy's answers:**
-  - Commission X% is the stylist's share, less the Stripe fee, and the salon gets the rest.
-  - A booth renter gets 100%, less the Stripe fee, less any rent owed, which goes to the salon first.
-  - The window defaults to 24 hours in the setting.
-  - The salon is a **Standard** account connected through the existing Connect with Stripe button (`tenants.stripe_account_id`), in test and at go-live alike. Stylists are Express.
-  - The Stripe fee kept on a refund is a per-salon setting: (a) the stylist carries it as a debit on the holdback ledger, taken from their next payout (the default), or (b) the platform absorbs it.
+- **Done (local branch, reviewed):** Tasks 1, 2 and 3, commits a963d3d..00ddad6, sent to Boss as git log + diff.
+- **Next, cleared to plan (Boss, Nov 23):** Tasks 4 to 12. **Still held:** any Stripe call with a real key, and the sandbox run (Task 13) until Boss says Cindy's invite is coming.
+- **Luis's answers (Nov 23):** returning clients may reuse a saved card, matched to their client record and confirmed by a code or a card link sent to their own email/phone, last 4 shown first (Tasks 5, 7, 8); desk and Karen-by-text bookings need a card (Task 8); Stripe down shows "call the salon" (Tasks 5, 7); a late reschedule is not a late cancel (Task 9); managers review fees for their own chair only (Task 10); grace minutes are a setting (Task 2); the Stripe fee kept on a refund is always the stylist's, debited from their next payout (Task 11). Due date Fri Dec 4.
+- **Settled earlier (Boss, Cindy):** commission X% is the stylist's share, less the Stripe fee; booth renters get 100% less the Stripe fee less rent owed, rent to the salon first; window default 24h; the salon is a Standard account through Connect with Stripe, stylists Express via Account Links.
+- **Open with Luis:** can booth rent start before the day it is set up (built: no)? how is rent paid outside the app recorded (ledger kind `payment` exists, no screen yet)?
 
 ## Global Constraints
 
-- Test mode only. No Stripe call leaves the machine until RJ's own restricted TEST key is in his `.env` (Task 12). Every test uses `setStripeTransport` and resets it to `null` in `finally`.
+- Test mode only. No Stripe call leaves the machine until RJ's own restricted TEST key is in his `.env` (Task 13). Every test uses `setStripeTransport` and resets it to `null` in `finally`.
 - No key, secret or account id in code, comments, commits, ClickUp or chat. New env var: `STRIPE_WEBHOOK_SECRET`. Existing: `STRIPE_SECRET_KEY`.
 - Every amount and percentage is a stored setting. No default fee, rent or percentage in code: a salon starts with the policy **off** and no amount. Example values ($100, 60%, $200/week) appear only in tests.
 - Money is integer cents everywhere. Percentages are stored as numeric with two decimals and applied with `Math.round` on cents.
@@ -37,11 +34,11 @@
 
 ## Review Focus
 
-- **Someone books with another person's email.** The fee must be charged only to the card saved for *that* appointment (`appointments.card_pm_id`), never to a card found by the contact's email. Test in Task 5.
-- **The policy changes between booking and the no-show.** The fee charged is the one the guest agreed to (the snapshot on the appointment), not today's setting. Test in Task 8.
-- **A webhook arrives twice, late, or out of order** (setup completed after the hold expired; `payment_intent.succeeded` before the approve request returns). Each event acts once (`stripe_events`); a card saved after the hold was released does not resurrect the booking, and the guest is told the time was lost. Tests in Tasks 6 and 10.
-- **The Stripe fee is larger than the stylist's share** (a small fee on a low-percentage stylist). The stylist transfer floors at 0, the salon's share is reduced by the shortfall, and nothing negative is ever sent. Test in Task 3.
-- **Two managers press Approve together, or Approve twice.** One PaymentIntent (idempotency key `fee-<id>`), one charge. Test in Task 9.
+- **Someone books with another person's email or phone.** A saved card is reused only after a code sent to the contact's own email/phone on record, or a card link sent there (never to what was typed), and the last 4 appear only after that proof; every fee is charged only to the card attached to that appointment. Tests in Tasks 5 and 7.
+- **The policy changes between booking and the no-show.** The fee charged is the one the guest agreed to (the snapshot on the appointment), not today's setting. Test in Task 9.
+- **A webhook arrives twice, late, or out of order** (setup completed after the hold expired; `payment_intent.succeeded` before the approve request returns). Each event acts once (`stripe_events`); a card saved after the hold was released does not resurrect the booking, and the guest is told the time was lost. Tests in Tasks 6 and 11.
+- **The Stripe fee is larger than the stylist's share.** The stylist transfer floors at 0, the salon's share absorbs the shortfall, and nothing negative is ever sent; a fee larger than the charge is refused. Test in Task 3 (done).
+- **Two managers press Approve together, or a manager reaches another chair's fee.** One PaymentIntent per attempt; a fee outside the reviewer's chair is 404. Test in Task 10.
 
 ---
 
@@ -166,7 +163,7 @@
   - **Stylist onboarding (Express + Account Links):** `POST /api/staff/payroll {action: 'connect'}` (existing) creates the account once per login, with idempotency key `acct-${staffUserId}`, and stores `staff_users.stripe_account_id`. It returns `accountLink(id, { refreshUrl, returnUrl })` with `type=account_onboarding` and `collect=eventually_due`.
     - `refreshUrl` mints a fresh link. `returnUrl` is `/settings?tab=money&stripe=return`.
     - A stylist whose `accountState` is not ready gets "Continue setup", meaning a new Account Link.
-    - Money's Stylist pay card (Task 11) shows ready or not per stylist.
+    - Money's Stylist pay card (Task 12) shows ready or not per stylist.
     - The salon is never onboarded here: it connects its Standard account through `_routes/stripe.js` (Connect with Stripe), unchanged.
   - `verifyWebhook(rawBody: string|Buffer, sigHeader: string, secret: string, nowSec: int, toleranceSec = 300) -> event` throws `StripeError` with code `bad_signature`. It checks HMAC-SHA256 over `` `${t}.${raw}` ``, accepts any matching `v1`, compares with `timingSafeEqual`, and refuses when `|nowSec - t| > toleranceSec`.
 
@@ -182,33 +179,52 @@
 - [ ] **Step 4: Run** the stripe-client test, `tests/payroll.integration.test.js` and `tests/salon-stripe.integration.test.js`. Expected: PASS. The payroll test's fake asserts `createAccount` params, so update that assertion to the controller keys.
 - [ ] **Step 5: Commit** `Card on file: Stripe calls for setup, off-session charges, refunds and signed webhooks`.
 
-### Task 5: The hold on an online booking
+### Task 5: The hold, for every booking under the policy
 
 **Files:**
 - Create: `api/_lib/card-hold.js`
+- Modify: `db/migrations/065-card-on-file.sql` and `api/_lib/ensure-schema.js` (065 is still undeployed; idempotent statements, no `DO $$` in the .sql, `DROP_CLEAN_DOWNS_ONCE` stays last)
 - Modify: `api/enquiry.js` (booking at :292-410, reply at :419-429), `api/_lib/booking.js` (`createBooking`), `api/_lib/availability.js` (before reading appointments), `api/cron/reminders.js` (skip holds), and the daily `api/cron/sync.js` (release holds)
 - Test: `tests/card-hold.integration.test.js`
 
 **Interfaces:**
 - Consumes: `policyFor`, `consentText` (Task 2); `createCustomer`, `createSetupCheckout` (Task 4).
-- Produces:
-  - `HOLD_MIN = 35`. Stripe Checkout lasts at least 30 minutes, so the hold outlives it.
-  - `holdApplies(tenant, stylistSlug, channel) -> policy | null`. Only for `channel === 'online'`.
-  - `releaseExpiredHolds(db, tenantId) -> int`: cancels `status='booked' AND hold_until < now()`, sets `cancelled_at`, writes a note line "Released: no card saved". Called first in `availableSlots`, in `createBooking`'s transaction before the insert, in the diary GET and in the daily cron.
-  - `startCardCheckout(db, tenant, appointmentId, { origin }) -> { url }`. It creates the platform Customer once per contact (`contacts.stripe_customer_id`) and creates the session with `expiresAt = now + 31 min`. `successUrl` is `${origin}/appointment?ref=…&t=…&card=saved`; `cancelUrl` is the same page with `&card=cancelled`. It stores `checkout_session_id` and `consent_at` (the moment the guest pressed Book Me Now!) and writes `policy` (the snapshot).
-  - `/api/enquiry` reply gains `cardRequired: boolean` and `cardUrl: string | null`. With a policy, the appointment is inserted with `hold_until = now() + HOLD_MIN`, and **no confirmation email or text** is sent. `complete: true` with a policy runs `startCardCheckout`. If Stripe is not ready (`stripeReady()` false) or the call fails, the reply is `bookingError: 'card_unavailable'` and the hold is cancelled.
-  - The reminder cron and `sendConfirmation` callers skip `hold_until IS NOT NULL`.
+- Produces, schema:
+  - `contacts`: `card_pm_id text`, `card_brand text`, `card_last4 text`, `card_exp_month int`, `card_exp_year int`, `card_saved_at timestamptz`. This is the client's saved card, the one a returning client may reuse.
+  - `appointments`: `card_source text CHECK (card_source IN ('new','saved_code','saved_link','saved_desk'))` and `card_confirmed_by uuid`, the staff login that attached a saved card at the desk.
+  - `card_codes(id uuid pk, tenant_id uuid NOT NULL, contact_id uuid NOT NULL, appointment_id uuid NOT NULL, code_hash text NOT NULL, channel text NOT NULL CHECK (channel IN ('email','sms')), expires_at timestamptz NOT NULL, attempts int NOT NULL DEFAULT 0, used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())`.
+- Produces, code:
+  - `HOLD_MIN = { online: 35, staff: 1380, karen: 1380 }`. Online Checkout lasts at least 30 minutes, so the hold outlives it. A desk or Karen card link lasts 23 hours, inside Checkout's 24-hour maximum.
+  - `holdApplies(tenant, stylistSlug) -> policy | null`, for **every** channel: online, desk and Karen alike (Luis, Nov 23).
+  - `releaseExpiredHolds(db, tenantId) -> int`:
+    - Cancels any row with `status='booked' AND hold_until < now()`, sets `cancelled_at`, and writes the note line "Released: no card saved".
+    - Called first in `availableSlots`, in `createBooking`'s transaction before the insert, in the diary GET and in the daily cron.
+  - `savedCardFor(db, contactId, now) -> { brand, last4, expMonth, expYear } | null`. Returns `null` when the card has expired or none is saved.
+  - `startCardCheckout(db, tenant, appointmentId, { origin, expiresMin }) -> { url }`:
+    - Creates the platform Customer once per contact (`contacts.stripe_customer_id`).
+    - The session's `successUrl` is `${origin}/appointment?ref=…&t=…&card=saved`. Its `cancelUrl` is the same page with `&card=cancelled`.
+    - Stores `checkout_session_id` and `consent_at`, and writes `policy` (the snapshot).
+  - `cardStepUrl(db, tenant, appointment, { origin }) -> string`:
+    - Returns the manage page `…&card=choose` when `savedCardFor` finds a card.
+    - Otherwise it returns the Checkout URL.
+    - It never reveals whether a saved card exists in any other way.
+  - **`/api/enquiry`:**
+    - With a policy, the appointment is inserted with `hold_until = now() + HOLD_MIN.online`, and no confirmation email or text is sent.
+    - On `complete: true` the reply gains `cardRequired: true` and `cardUrl: cardStepUrl(...)`.
+    - If Stripe is not ready, or the call fails, the reply is `bookingError: 'card_unavailable'` and the hold is cancelled. The website then says "call the salon" (Luis).
+  - The reminder cron and every `sendConfirmation` caller skip `hold_until IS NOT NULL`.
 
-- [ ] **Step 1: Write `tests/card-hold.integration.test.js`** (the real `enquiry` handler, the stand-in Stripe and a ZZ stylist under a policy):
-  - A booking under the policy: is stored with `hold_until` set, sends no confirmation (the stand-in `sendMessage` records none), and on `complete: true` replies `cardRequired: true` with the stand-in Checkout URL.
-  - A booking without the policy: behaves as today, with `cardRequired: false`.
-  - An expired hold: is cancelled by `releaseExpiredHolds`, and that time is offered again by `availableSlots`.
-  - Stripe not ready: replies `card_unavailable` and leaves no active appointment.
-  - Same email, different person: a second session using the first guest's email gets its own Checkout and its own `card_pm_id` slot, and the first guest's saved card is never copied onto the new appointment.
+- [ ] **Step 1: Write `tests/card-hold.integration.test.js`** (the real `enquiry` handler, the stand-in Stripe, and a ZZ stylist under a policy):
+  - A booking under the policy is stored with `hold_until` set and sends no confirmation. On `complete: true` it replies `cardRequired: true` with the stand-in Checkout URL.
+  - A returning client with a saved card gets `cardUrl` pointing at the manage page with `card=choose`. The reply contains no brand, last 4 or "has card" flag.
+  - A booking without the policy behaves as today (`cardRequired: false`).
+  - An expired hold is cancelled by `releaseExpiredHolds`, and `availableSlots` offers that time again.
+  - Stripe not ready: the reply is `card_unavailable`, and no active appointment is left.
+  - Same email, different person: the new appointment's `card_pm_id` stays empty. A card attaches only through Task 6 (a new card), Task 7 (a code) or Task 8 (a link or the desk).
 - [ ] **Step 2: Run** the test. Expected: FAIL.
-- [ ] **Step 3: Implement** `card-hold.js` and the enquiry, booking, availability and cron changes.
-- [ ] **Step 4: Run** the new test, then `npm test`. Expected: PASS, and the existing booking tests are unchanged, since no policy is set for them.
-- [ ] **Step 5: Commit** `Card on file: online bookings under the policy are held until a card is saved`.
+- [ ] **Step 3: Implement** the schema additions, `card-hold.js`, and the enquiry, booking, availability and cron changes.
+- [ ] **Step 4: Run** the new test plus the schema, booking, lead-capture and synergy-calendar tests, with `--test-force-exit`. Expected: PASS, with the existing tests unchanged (no policy is set for them).
+- [ ] **Step 5: Commit** `Card on file: bookings under the policy are held until a card is saved`.
 
 ### Task 6: The Stripe webhook confirms the card
 
@@ -218,21 +234,29 @@
 - Test: `tests/stripe-hook.integration.test.js`
 
 **Interfaces:**
-- Consumes: `verifyWebhook` (Task 4); `settleFee` and `onRefund`/`onDispute` (Task 10). Until Task 10 they are no-ops, and Task 10 fills them in.
+- Consumes: `verifyWebhook` (Task 4); `settleFee` and `onRefund`/`onDispute` (Task 11). They are no-ops until Task 11 fills them in.
 - Produces:
-  - `export default async function stripeHook(req, res)` with no session.
-    - It reads the raw body from the stream **before anything touches `req.body`**, falling back to a string or Buffer `req.body` if Vercel already has one.
-    - It verifies the signature with `STRIPE_WEBHOOK_SECRET` and answers 400 on a bad signature, 503 when the secret is unset.
-    - It inserts `stripe_events(id)` with `ON CONFLICT DO NOTHING` and answers 200 without acting when the row already exists.
-    - It dispatches by `event.type`.
-  - `confirmCard(db, session) -> 'confirmed' | 'released' | 'ignored'`. It handles `checkout.session.completed` (mode setup), and `setup_intent.succeeded` as the fallback.
-    - Live hold: stores `card_pm_id`, brand, last 4 and `card_saved_at`, clears `hold_until`, sets `contacts.card_on_file = true`, then sends the confirmation (email, and a text where consent allows) through `sendConfirmation`.
-    - Hold already released: stores nothing on the appointment, emails the guest "Your time was released before your card was saved. Please book again", and returns `'released'`.
-  - Router check: `api/staff/[action].js` must not read `req.body` for `stripe-hook`. The test drives the router export, not only the route.
-  - Other events: `account.updated`, `transfer.created` and `transfer.reversed` are only recorded in `stripe_events` (readiness is read live by `accountState`). `payment_intent.payment_failed` and `payment_intent.requires_action` set the fee to `failed` / `requires_action` exactly as Task 9's synchronous path does, with one alert per fee.
+  - `export default async function stripeHook(req, res)`, with no session:
+    - Reads the raw body from the stream **before anything touches `req.body`**. Falls back to `req.body` when Vercel already holds it as a string or Buffer.
+    - Verifies the signature with `STRIPE_WEBHOOK_SECRET`. Answers 400 on a bad signature and 503 when the secret is unset.
+    - Inserts `stripe_events(id)` with `ON CONFLICT DO NOTHING`, and answers 200 without acting when the row already exists.
+    - Dispatches by `event.type`.
+  - `confirmCard(db, session) -> 'confirmed' | 'released' | 'ignored'`. Handles `checkout.session.completed` in setup mode, with `setup_intent.succeeded` as the fallback.
+    - **Live hold:**
+      - Stores `card_pm_id`, brand, last 4, `card_saved_at` and `card_source 'new'` on the appointment.
+      - Copies the card onto the contact (`contacts.card_*`, `card_on_file = true`), so the client can reuse it next time.
+      - Clears `hold_until` and sends the confirmation through `sendConfirmation`.
+    - **Hold already released:**
+      - Stores nothing on the appointment. The card is still saved to the contact, because the client chose to save it.
+      - Emails the client "Your time was released before your card was saved. Please book again".
+      - Returns `'released'`.
+  - Router check: `api/staff/[action].js` must not read `req.body` for `stripe-hook`. The test drives the router export, not just the route.
+  - Other events:
+    - `account.updated`, `transfer.created` and `transfer.reversed` are only recorded in `stripe_events`.
+    - `payment_intent.payment_failed` and `payment_intent.requires_action` set the fee as Task 10's synchronous path does, with one alert per fee.
 
 - [ ] **Step 1: Write the test.**
-  - A correctly signed `checkout.session.completed` confirms a ZZ hold and sends one confirmation.
+  - A correctly signed `checkout.session.completed` confirms a ZZ hold, copies the card to the contact, and sends one confirmation.
   - The same event sent again sends nothing more.
   - A bad signature gets 400.
   - A completed session for a released hold returns `released` and leaves the slot free.
@@ -240,100 +264,179 @@
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `Card on file: a signed Stripe webhook confirms the held booking`.
+- [ ] **Step 5: Commit** `Card on file: a signed Stripe webhook confirms the held booking and keeps the card`.
 
-### Task 7: The website and the guest's manage page
+### Task 7: The website, the manage page, and reusing a saved card with a code
 
 **Files:**
-- Modify: the booking adapter in the static head of all nine pages with the popup. `grep -l "ss-bk-confirm" *.html` lists them; `index.html` has it at :68-608, `ENDPOINT` at :73 and `send()` at :257-298. Apply one identical patch to each.
-- Modify: `appointment.html`; `api/appointment.js` (new `POST {action: 'card'}` and the `card=` states; DELETE warns about a late cancel)
-- Test: `tests/site-card-step.test.js` (static) and `tests/appointment-card.integration.test.js`
+- Modify: the booking adapter in the static head of all nine pages with the popup.
+  - `grep -l "ss-bk-confirm" *.html` lists them. In `index.html` the adapter is at :68-608, `ENDPOINT` at :73 and `send()` at :257-298.
+  - Apply one identical patch to each.
+- Modify: `appointment.html`; `api/appointment.js` (new POST actions and the `card=` states; DELETE warns about a late cancel)
+- Create: `api/_lib/card-codes.js`
+- Test: `tests/site-card-step.test.js` (static), `tests/appointment-card.integration.test.js`
 
 **Interfaces:**
-- Consumes: the `/api/enquiry` reply (Task 5); `startCardCheckout`, `isLateCancel` and `consentText` (Tasks 2 and 5).
+- Consumes: the `/api/enquiry` reply (Task 5); `startCardCheckout`, `savedCardFor`, `isLateCancel` and `consentText` (Tasks 2 and 5).
 - Produces:
-  - **Adapter.** When the reply has `cardUrl`, the adapter sets `window.location.href = cardUrl` and does not answer `ss-bk-result` (no confetti for an unconfirmed booking). When it has `bookingError: 'card_unavailable'`, it answers `{ok: false, error: 'Online booking is unavailable right now. Please call 813.654.2055.'}`.
-  - **Consent line.** `/api/services` gains `salon.cardPolicy: { consentText, stylists } | null`. The adapter puts the consent line (`<p id="ss-bk-consent">`) under step 6's button while the chosen stylist is covered. It is put back whenever missing, as `ss-bk-polish` is, because the template redraws.
-  - **Manage page.**
-    - `card=saved`: polls `GET /api/appointment` every 2 s for up to 30 s and shows "You're booked" once `cardSaved: true`. Otherwise it shows "We're confirming your card".
-    - `card=cancelled`: shows "Your time is held until <time>. Save a card to confirm it." with a button that POSTs `{action:'card'}` and follows the returned `url`.
-    - Before a cancel inside the window, it shows the fee from the appointment's snapshot.
-  - `GET /api/appointment` gains `cardSaved`, `holdUntil` and `lateCancelFeeCents | null`.
+  - **Adapter:**
+    - When the reply has `cardUrl`, sets `window.location.href = cardUrl` and does not answer `ss-bk-result` (no confetti for an unconfirmed booking).
+    - On `bookingError: 'card_unavailable'`, answers `{ok: false, error: 'Online booking is unavailable right now. Please call 813.654.2055.'}`.
+  - **Consent line:**
+    - `/api/services` gains `salon.cardPolicy: { consentText, stylists } | null`.
+    - The adapter puts the consent line (`<p id="ss-bk-consent">`) under step 6's button while the chosen stylist is covered.
+    - It puts the line back whenever it goes missing, as it does for `ss-bk-polish`, because the template redraws.
+  - **Codes** (`card-codes.js`):
+    - `sendCardCode(db, tenant, appointment) -> { channel, hint }`.
+      - Sends a 6-digit code to the email **on the contact's record**, or by text when there is no email and SMS consent is recorded. Never to anything the guest typed in this booking if it differs from the record.
+      - Stores only `sha256(code + appointment id)`.
+      - The code lasts 10 minutes. Sending is limited to 3 times per appointment per hour.
+      - `hint` is masked: `j•••@g•••.com` or `•••-0170`.
+    - `verifyCardCode(db, appointment, code) -> { brand, last4, expMonth, expYear }`.
+      - At most 5 attempts per code, compared with `timingSafeEqual`, and each code can be used once.
+      - A wrong code or a 6th attempt gets 400 "That code didn't match." No information about the card is returned until the code matches.
+  - **Card links** (desk and Karen, Task 8):
+    - `cardLinkToken(appointmentId, expiresAt)`: an HMAC with `SESSION_SECRET || TOKEN_KEY`, the same as `_routes/stripe.js`'s `makeState`.
+    - The manage page accepts it as `&c=`. Because the link was sent to the contact's own email or phone, opening it proves who they are without a code.
+  - **Manage page:**
+    - `card=choose`: "Use my card on file" or "Add a new card".
+      - Without `c=`, the first choice sends a code, asks for it, then shows "Visa •••• 4242, expires 08/28. Use this card?". Confirm runs `POST {action:'card-use'}`.
+      - With a valid `c=`, it shows that card directly with the same confirm button.
+      - "Add a new card" runs `POST {action:'card'}`, which returns the Checkout URL.
+    - `card-use`:
+      - Attaches the contact's saved card to this appointment (`card_source` `saved_code` or `saved_link`), clears the hold, and records the new `consent_at` and `policy`.
+      - Then sends the confirmation.
+      - Refused with 409 when the hold has already been released.
+    - `card=saved`: polls `GET /api/appointment` every 2 s for up to 30 s and shows "You're booked" once `cardSaved: true`.
+    - `card=cancelled`: "Your time is held until <time>. Save a card to confirm it."
+    - Before a cancel inside the window, shows the fee from the appointment's snapshot.
+  - `GET /api/appointment` gains `cardSaved`, `holdUntil`, `lateCancelFeeCents | null` and `canUseSavedCard: boolean`.
+    - With a valid `c=` it also gains the saved card's brand, last 4 and expiry.
+    - Without one it never returns them.
 
 - [ ] **Step 1: Write `tests/site-card-step.test.js`.**
-  - Each of the nine pages contains the same adapter block, so the patch is byte-identical across pages.
+  - All nine pages carry an identical adapter block.
   - The block contains `ss-bk-consent` and the redirect on `cardUrl`.
-  - No page's template contains `ss-bk-consent`, because a script in the template never runs.
+  - No page's template contains `ss-bk-consent`.
 - [ ] **Step 2: Write `tests/appointment-card.integration.test.js`.**
-  - `POST {action:'card'}` on a live hold returns a URL.
-  - It returns 409 on a released hold.
+  - `card` on a live hold returns a URL, and returns 409 on a released hold.
+  - `sendCardCode` goes to the address on the record, not to an email typed differently in the booking.
+  - A wrong code 5 times locks the code. The right code returns the brand and last 4, and the code cannot be used twice.
+  - Before a code is verified, neither `GET` nor any error message reveals the brand or last 4.
+  - A valid `c=` shows the card without a code. A tampered or expired `c=` is refused.
+  - `card-use` attaches the card with `card_source 'saved_code'`, clears the hold and sends one confirmation.
   - `GET` reports `lateCancelFeeCents` 23 hours before the visit and `null` 25 hours before.
 - [ ] **Step 3: Run both.** Expected: FAIL.
-- [ ] **Step 4: Implement.** Write the adapter change once in a scratch script that applies it to all nine pages, using string operations, never a regex (CLAUDE.md's `\u002F` gotcha).
+- [ ] **Step 4: Implement.** Write the adapter change once in a scratch script that applies it to all nine pages. Use string operations, never a regex (CLAUDE.md's `/` gotcha).
 - [ ] **Step 5: Run both, then `grep -c leadconnectorhq *.html`.** Expected: PASS, and 0 on every page.
-- [ ] **Step 6: Commit** `Card on file: the website sends covered guests to save a card; manage page states`.
+- [ ] **Step 6: Commit** `Card on file: website card step, manage page, and a saved card reused only after a code`.
 
-### Task 8: Flagging a no-show or a late cancel
+### Task 8: Desk and Karen bookings need a card too
+
+**Files:**
+- Modify: `api/staff/_routes/book.js` (the desk's New appointment), `api/staff/_routes/appointment.js` (ticket actions), `api/_lib/karen-sms.js` (`bookIt`, `deskBook`) and `api/_lib/karen-actions.js` (Karen in the app hands bookings to the steps; no change unless it books)
+- Test: `tests/desk-card.integration.test.js`
+
+**Interfaces:**
+- Consumes: `holdApplies`, `savedCardFor`, `HOLD_MIN` (Task 5); `cardLinkToken` (Task 7).
+- Produces:
+  - **Desk booking:** `POST /api/staff/book` takes `card: 'saved' | 'link'` when the stylist is covered. Without it, the request gets 400 "This stylist needs a card on file."
+    - `'saved'` needs `cardConfirmed: true`, meaning the client confirmed the last 4. It attaches the contact's saved card (`card_source 'saved_desk'`, `card_confirmed_by` = the staff login) and confirms the booking at once.
+    - `'link'` books with `hold_until = now() + HOLD_MIN.staff` and sends the card link: the manage page with `card=choose&c=…`, by email, or by text when consent is on record. The hold confirms through Task 6 or Task 7.
+  - **Ticket actions:** `POST /api/staff/appointment {action: 'card-link' | 'card-saved', cardConfirmed}` work for a held visit, the same way as above.
+  - **Karen by text:**
+    - For a covered stylist she never confirms on a plain YES.
+    - She books with the staff hold and texts the client the card link, "Tap to confirm your card: <link>". The link page shows their saved card to confirm, or lets them add one.
+    - This applies to her own client bookings and to `deskBook` by team members.
+    - A team member's desk booking by text tells them "Booked, waiting for the client's card."
+
+- [ ] **Step 1: Write the test.**
+  - A desk booking for a covered stylist without `card` returns 400.
+  - `'saved'` without `cardConfirmed` returns 400. With it, the booking is confirmed and `card_confirmed_by` is recorded.
+  - `'link'` creates a hold of 23 hours and sends one email containing a valid `c=` token.
+  - A Karen text booking for a covered stylist creates a hold and sends a text with the link. It does not book on YES.
+  - A stylist who is not covered books as today.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run.** Expected: PASS. Run the existing karen-sms and booking tests unchanged.
+- [ ] **Step 5: Commit** `Card on file: desk and Karen bookings for covered stylists wait for a card`.
+
+### Task 9: Flagging a no-show or a late cancel
 
 **Files:**
 - Create: `api/_lib/fees.js`
-- Modify: `api/staff/_routes/appointment.js` (`applyAppointmentAction`: `no_show` :168, `cancel` :171), `api/appointment.js` (guest DELETE :217-247), `api/_lib/karen-sms.js` (`cancelIt` :698)
+- Modify: `api/staff/_routes/appointment.js` (`applyAppointmentAction`: `no_show` :168, `cancel` :171, `delete` :196-204), `api/appointment.js` (guest DELETE :217-247), `api/_lib/karen-sms.js` (`cancelIt` :698)
 - Test: `tests/fee-flag.integration.test.js`
 
 **Interfaces:**
 - Consumes: `isLateCancel`, `noShowFlagOpen` (Task 2); `fee_charges` (Task 1).
 - Produces:
-  - `flagFee(db, tenant, appointmentRow, kind: 'no_show'|'late_cancel', { userId = null, via: 'staff'|'guest'|'karen' }) -> feeRow | null`. It flags only when the appointment has `card_pm_id` and a `policy` snapshot, and for a late cancel only when `isLateCancel` is true at the moment of cancelling. It inserts a `pending_review` row with `amount_cents` from the **snapshot** and `arrangement` from the stylist's row at that moment, `ON CONFLICT (appointment_id) DO NOTHING`. It runs inside the caller's transaction.
-  - A `no_show` before `noShowFlagOpen` throws `HttpError(409, 'A no-show can be marked <graceMin> minutes after the start.')`, but **only when the appointment has a card under a policy**. Visits without a card keep today's behaviour.
-  - The ticket reply (`ticketFor`, :116-119) `payment` becomes `{ status: 'not_tracked' | 'card_saved' | 'fee_pending' | 'fee_waived' | 'fee_paid' | 'fee_failed' | 'fee_refunded', card: { brand, last4 } | null, fee: { id, kind, amountCents, status, error } | null }`.
+  - `flagFee(db, tenant, appointmentRow, kind: 'no_show'|'late_cancel', { userId = null, via: 'staff'|'guest'|'karen' }) -> feeRow | null`.
+    - It flags only when the appointment has `card_pm_id` and a `policy` snapshot. For a late cancel it also needs `isLateCancel` to be true at the moment of cancelling.
+    - It inserts a `pending_review` row with `amount_cents` taken from the **snapshot** and `arrangement` from the stylist's row at that moment, `ON CONFLICT (appointment_id) DO NOTHING`.
+    - It runs inside the caller's transaction.
+  - **Moves never flag** (Luis: a late reschedule is not a late cancel). That covers every move path: the guest's, the desk's (including drag and drop) and Karen's.
+  - **Early no-show:** marking a `no_show` before `noShowFlagOpen` throws `HttpError(409, 'A no-show can be marked <graceMin> minutes after the start.')`. This applies only when the appointment has a card under a policy.
+  - **Delete with a fee row:** the request gets 409 "This visit has a no-show fee on it; waive or settle it first", checked **before** `removeGoogleCopies` runs. With `ON DELETE RESTRICT`, the Google copy would otherwise be lost while the appointment stayed.
+  - **Ticket payment:** `ticketFor` returns `payment` as `{ status: 'not_tracked' | 'awaiting_card' | 'card_saved' | 'fee_pending' | 'fee_waived' | 'fee_paid' | 'fee_failed' | 'fee_refunded', card: { brand, last4 } | null, fee: { id, kind, amountCents, status, error } | null }`.
 
 - [ ] **Step 1: Write the test** (stand-in Stripe, ZZ appointments with a saved card):
-  - Staff `no_show` 25 minutes after the start, `graceMin` 20: one `pending_review` row with the snapshot fee.
+  - Staff `no_show` 25 minutes after the start, with `graceMin` 20: one `pending_review` row at the snapshot fee.
   - `no_show` 10 minutes after the start: 409.
   - Staff cancel 2 hours before: a `late_cancel` row.
   - Cancel 30 hours before: no row.
+  - A move 2 hours before: no row.
   - Guest DELETE 3 hours before: a row with `flagged_via 'guest'`.
   - Karen `cancelIt` 3 hours before: a row with `flagged_via 'karen'`.
   - Policy changed after booking: the snapshot fee is still used.
-  - Appointment with no card: no row, and today's behaviour.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run, then `npm test`.** Expected: PASS.
-- [ ] **Step 5: Commit** `Card on file: no-shows and late cancels go to review, at the fee the guest agreed`.
-
-### Task 9: Manager review, the off-session charge, and Try again
-
-**Files:**
-- Modify: `api/_lib/fees.js`, `api/staff/_routes/money.js` (the review queue lives with the money settings)
-- Test: `tests/fee-review.integration.test.js`
-
-**Interfaces:**
-- Consumes: `chargeOffSession` (Task 4).
-- Produces:
-  - `REVIEWERS = ['owner', 'admin', 'manager']`. A manager sees the **whole salon's** queue, though managers see only their own chair elsewhere (proposed; on the card for Luis). A stylist may flag but never approve.
-  - `GET /api/staff/money?fees=pending|recent` returns `[{ id, ref, client, stylist, kind, amountCents, status, flaggedAt, flaggedBy, error }]`.
-  - `PATCH /api/staff/money {fee: id, action: 'approve'|'waive'|'retry'}`.
-  - `approveFee(tenant, user, feeId) -> feeRow`:
-    1. In a transaction, `SELECT … FOR UPDATE`, which must find `pending_review`, or `failed`/`requires_action` for a retry. It sets `charging`, `decided_by` and `decided_at`.
-    2. After the commit, `chargeOffSession` with `idempotencyKey` `fee-${id}` (`fee-${id}-r${n}` for a retry), `group` `booking_${appointmentId}` and metadata `{fee, booking, stylist, tenant}`.
-    3. Then it stores `payment_intent_id`. Status `succeeded` waits for the webhook (Task 10).
-    4. On a card error it sets `failed` with Stripe's message, or `requires_action` for `authentication_required`, and emails the salon's reply-to inbox once (`sendKarenAlert` style, no card details). There is no automatic retry.
-  - `waiveFee(tenant, user, feeId)` works only from `pending_review`, `failed` or `requires_action`.
-
-- [ ] **Step 1: Write the test.**
-  - A stylist PATCH approve returns 403.
-  - A manager approve calls the stand-in once with `off_session=true`, the snapshot amount and `transfer_group booking_<id>`.
-  - Two approves at the same time (`Promise.all`) make one stand-in call.
-  - A decline sets `failed` with the message and sends one alert.
-  - Retry after a failure uses a new idempotency key and succeeds.
-  - Waive from `pending_review` sets `waived` and never calls Stripe.
-  - This is spec case 7 up to the charge.
+  - Delete with a fee row: 409, and the Google copy is untouched.
+  - No card on the appointment: no row, and today's behaviour.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `Card on file: a manager approves or waives each fee; one charge, Try again on failure`.
+- [ ] **Step 5: Commit** `Card on file: no-shows and late cancels go to review, at the fee the guest agreed`.
 
-### Task 10: Settling a fee, refunds and disputes
+### Task 10: Manager review, the off-session charge, and Try again
+
+**Files:**
+- Modify: `api/_lib/fees.js`, `api/staff/_routes/money.js`
+- Test: `tests/fee-review.integration.test.js`
+
+**Interfaces:**
+- Consumes: `chargeOffSession` (Task 4); `seesAll`, `chairOf` (`api/_lib/scope.js`).
+- Produces:
+  - **Who reviews:**
+    - Owners and admins (`seesAll`) review every fee.
+    - A **manager reviews only fees on their own chair** (`chairOf`), per Luis on Nov 23. A manager with no chair sees none.
+    - A stylist can flag a fee but never approve one.
+  - `GET /api/staff/money?fees=pending|recent` returns `[{ id, ref, client, stylist, kind, amountCents, status, flaggedAt, flaggedBy, error }]`, within that scope.
+  - `PATCH /api/staff/money {fee: id, action: 'approve'|'waive'|'retry'}`. A fee outside the reviewer's scope returns 404.
+  - `approveFee(tenant, user, feeId) -> feeRow`:
+    1. In a transaction, runs `SELECT … FOR UPDATE`. The fee must be `pending_review`, or `failed`/`requires_action` for a retry. Sets `charging`, `decided_by` and `decided_at`, and increments `attempts`.
+    2. After the commit, calls `chargeOffSession` with:
+       - `idempotencyKey` `fee-${id}-a${attempts}`
+       - `group` `booking_${appointmentId}`
+       - metadata `{fee, booking, stylist, tenant}`
+    3. Stores `payment_intent_id`. `succeeded` waits for the webhook (Task 11).
+    4. On a card error, sets `failed` with Stripe's message, or `requires_action` for `authentication_required`. Emails the salon's reply-to inbox once, with no card details. There is no automatic retry.
+  - `waiveFee(tenant, user, feeId)` works only from `pending_review`, `failed` or `requires_action`.
+
+- [ ] **Step 1: Write the test.**
+  - A stylist PATCH approve gets 403.
+  - A manager can see and approve a fee on their own chair. A fee on another chair returns 404 and is not in their list.
+  - An owner sees every fee.
+  - An approve calls the stand-in once, with `off_session=true`, the snapshot amount and `transfer_group booking_<id>`.
+  - Two approves at the same time make one stand-in call.
+  - A decline sets `failed` and sends one alert.
+  - A retry after a failure uses a new idempotency key and succeeds.
+  - A waive from `pending_review` never calls Stripe.
+  - Together these cover spec case 7 up to the charge.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run.** Expected: PASS.
+- [ ] **Step 5: Commit** `Card on file: managers approve or waive fees on their own chair; one charge, Try again on failure`.
+
+### Task 11: Settling a fee, refunds and disputes
 
 **Files:**
 - Modify: `api/_lib/fees.js`, `api/staff/_routes/stripe-hook.js`
@@ -343,88 +446,120 @@
 - Consumes: `splitCharge`, `reversalsFor`, `accrueRent`, `ledgerDue` (Task 3); `getCharge`, `createTransfer`, `refundCharge`, `reverseTransfer` (Task 4).
 - Produces:
   - `settleFee(db, paymentIntent) -> void` handles `payment_intent.succeeded`:
-    1. Finds the fee by `payment_intent_id`, or by `metadata.fee` if the webhook beat the approve reply.
+    1. Finds the fee by `payment_intent_id`, or by `metadata.fee` if the webhook arrived before the approve reply.
     2. Takes the Stripe fee from `getCharge(latest_charge).balance_transaction.fee`.
-    3. Uses `arrangement` from the fee row, so a switch between booth renter and commission affects new fees only (spec case 6).
-    4. Runs `ledgerDue` with `paySettings.rentCarryForward` (after `accrueRent` for booth renters) and passes `rentCents` and `platformCents` to `splitCharge`. The platform's part stays on the platform, with no transfer, and a negative `refund_fee` row pays it off.
-    5. Calls `splitCharge` and writes `fee_transfers` rows before calling Stripe. Each `createTransfer` uses `sourceTransaction`, the group, `idempotencyKey` `fee-${id}-${kind}`, and `metadata[type]=booth_rent` for rent. Zero amounts are skipped.
-    6. Writes a `holdback` ledger row for the rent and sets the fee to `succeeded`.
-    7. Destinations: the stylist is `staff_users.stripe_account_id` through `stylists.staff_user_id`; the salon is `tenants.stripe_account_id`. If either is missing, the share stays on the platform, unsent, and the fee shows `error: 'payout_pending'`.
+    3. Uses `arrangement` from the fee row (spec case 6).
+    4. Runs `ledgerDue` with `paySettings.rentCarryForward`, after `accrueRent` for booth renters, and passes `rentCents` and `platformCents` to `splitCharge`.
+       - The platform's part stays on the platform with no transfer, and a negative `refund_fee` row pays it off.
+    5. **Tags every ledger row it writes with the accrual whose `[period_start, period_end)` holds the charge time.** If no accrual holds it, uses the latest accrual. It does not use `periodStartFor`, which can name a period with no accrual right after a schedule change.
+    6. Writes `fee_transfers` rows before calling Stripe. A missing destination is stored as null.
+       - Each `createTransfer` uses `sourceTransaction`, the group, and `idempotencyKey` `fee-${id}-${kind}`. Rent transfers carry `metadata[type]=booth_rent`.
+       - Zero amounts are skipped.
+    7. Writes a `holdback` row for the rent, unique per fee, and sets the fee to `succeeded`.
+    8. Destinations:
+       - The stylist is `staff_users.stripe_account_id`, reached through `stylists.staff_user_id`.
+       - The salon is `tenants.stripe_account_id`, its Standard account.
+       - If either is missing, that share stays unsent and the fee shows `error: 'payout_pending'`.
   - `refundFee(tenant, user, feeId, amountCents)` (owner/admin, `PATCH {fee, action:'refund', amountCents}`):
     1. Calls `refundCharge`.
     2. Runs `reverseTransfer` for each `reversalsFor` line.
-    3. Writes a `restore` ledger row for the reversed rent and sets `refunded_cents`. When `paySettings.refundFeePayer` is `'stylist'`, it also writes a `refund_fee` row (`owed_to 'platform'`) for the Stripe fee kept on the refunded part, `Math.round(stripe_fee_cents * refundCents / amount_cents)`; when it is `'platform'`, nothing is written.
-    4. Sets `refunded` once the whole fee is refunded.
-    5. `charge.refunded` from the webhook reconciles a refund made in Stripe's dashboard the same way.
+    3. Writes a `restore` row for the reversed rent, plus a matching row that restores the refunded share of any **platform-kept** amount (`reversalsFor` covers transfers only).
+    4. Sets `refunded_cents`.
+    5. **Always** writes a `refund_fee` row (`owed_to 'platform'`) for the Stripe fee kept on the refunded part, `Math.round(stripe_fee_cents * refundCents / amount_cents)`. Luis settled this on Nov 23: the stylist carries it, debited from their next payout.
+    6. Sets `refunded` once the whole fee is refunded.
+    7. A `charge.refunded` webhook reconciles a refund made in Stripe's dashboard the same way.
   - `onDispute(db, event)`:
-    - On `charge.dispute.created`, sets `disputed`, and no further transfers are made for that fee.
-    - On `charge.dispute.closed` with status `lost`, reverses both transfers in full, restores the rent, sets `dispute_lost`, and records who absorbs the dispute fee per `paySettings.disputeFeePayer`. If that is the stylist or salon, the amount is held as a ledger line on the next settlement.
-    - On `won`, goes back to `succeeded`.
+    - `created`: sets `disputed`. No further transfers happen.
+    - `closed` with `lost`: reverses both transfers in full and restores the rent. Sets `dispute_lost`. Records the dispute fee per `paySettings.disputeFeePayer` as a `dispute_fee` ledger row when the stylist carries it.
+    - `won`: sets the fee back to `succeeded`.
 
-- [ ] **Step 1: Write the test**, with one test per spec case driven end to end from a signed `payment_intent.succeeded`:
-  - case 1: commission 60% produces two transfers, 5680 and 4000;
-  - case 2: booth renter, no rent, produces one transfer, 9680, and no salon transfer;
-  - cases 3 and 4: rent at $200/week, then two more fees, gives rent cleared first and the statement figures;
-  - case 5: the same on a monthly schedule;
-  - case 6: switching after the flag keeps the arrangement snapshot;
-  - case 7: completes the Task 9 flow;
-  - case 8: a half refund reverses both transfers by half and restores rent;
-  - a refund with `refundFeePayer 'stylist'` writes a `refund_fee` row for half the Stripe fee, and the stylist's next fee withholds it on the platform; with `'platform'` it writes no row;
-  - the webhook arriving twice makes no second transfer;
-  - with no salon account, the result is `payout_pending` and nothing is sent;
-  - a lost dispute reverses both transfers.
+- [ ] **Step 1: Write the test**, one test per spec case, each driven end to end from a signed `payment_intent.succeeded`:
+  - **Cases 1–7:**
+    - Case 1: 5680 and 4000.
+    - Case 2: one transfer of 9680.
+    - Cases 3 and 4: rent cleared first, and the statement figures.
+    - Case 5: monthly.
+    - Case 6: the arrangement snapshot is used.
+    - Case 7: completes Task 10's flow.
+  - **Case 8 and refunds:**
+    - Case 8: a half refund reverses both transfers by half and restores the rent.
+    - **Luis's refund case:** a half refund writes a `refund_fee` row for half the Stripe fee, and the stylist's next fee withholds it on the platform.
+  - **Ledger tagging:** after a schedule change, a holdback is tagged with an accrual that exists.
+  - **Webhooks and payouts:** a webhook sent twice makes no second transfer, and a salon with no account gets `payout_pending`.
+  - **Disputes:** a lost dispute reverses both transfers.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run, then `npm test`.** Expected: PASS.
+- [ ] **Step 4: Run.** Expected: PASS.
 - [ ] **Step 5: Commit** `Card on file: fees split by arrangement, booth rent withheld, refunds and disputes reversed`.
 
-### Task 11: The console
+### Task 12: The console
 
 **Files:**
 - Modify: `staff/index.html`:
-  - Settings, Money pane `#set-payment` :4831, `renderFinance()` :7811;
-  - the ticket's `ticketPayment(a)` :10018-10023;
-  - the ticket buttons :10070-10085;
+  - the Money pane (`#set-payment` :4831, `renderFinance()` :7811);
+  - New appointment's client step (`BOOK_STEPS`, `bookGo`);
+  - the ticket's `ticketPayment(a)` :10018-10023 and the ticket buttons :10070-10085;
   - Appt. Book cards;
   - `I18N_ES` entries for every new phrase.
 - Modify: `api/_lib/karen-knowledge.js` (`APP_GUIDE`), `CLAUDE.md` (a "Card on file" section in Booking), `documentation.html` (Money)
 - Test: `tests/card-on-file-ui.test.js` (static, like `tests/staff-profile-ui.test.js`)
 
 **Interfaces:**
-- Consumes: `GET`/`PATCH /api/staff/money` (Tasks 2, 9 and 10), and the ticket's `payment` (Task 8).
+- Consumes: `GET`/`PATCH /api/staff/money` (Tasks 2, 10 and 11), the desk card choices (Task 8), and the ticket's `payment` (Task 9).
 - Produces, on Money:
-  - **No-show policy card** (`#nsCard`, owner/admin edit, everyone reads): on/off, fee, window in hours, no-show after (minutes), which stylists, and the consent text as guests will see it.
-  - **Stylist pay card** (`#payCard`, owner/admin): each stylist's Commission or Booth renter, their %, or their rent amount, period and start. It also shows rent owed, and whether their Stripe is ready.
-  - **Fees to review card** (`#feeCard`, owner/admin/manager): Approve, Waive and Try again on each row, and Refund on paid ones.
-- Produces, on the ticket and Appt. Book:
-  - The Payment line reads "Card saved · Visa •••• 4242", "No-show fee awaiting review", "Fee paid", "Fee failed: <reason>" or "Waived".
-  - A held visit shows "Awaiting card · until 3:45 PM" on its Appt. Book card.
+  - **No-show policy card** (`#nsCard`). The owner and admins edit it; everyone can read it.
+    - It holds on/off, the fee, the window in hours, the grace minutes, which stylists are covered, and the consent text as guests will see it.
+    - It **sends only the fields that changed**, so a deactivated stylist left in the stored list never blocks a save. An empty stylist list is refused ("Choose at least one stylist, or switch the policy off").
+  - **Stylist pay card** (`#payCard`, owner and admin). Commission or booth renter for each stylist, with their %, or their rent amount, period and start. It shows the rent owed and the platform debit, and whether each stylist has a Stripe account.
+  - **Fees to review card** (`#feeCard`). The owner and admins see every fee; a manager sees only their own chair.
+    - Each row has Approve, Waive and Try again. Paid fees also have Refund.
+- Produces, on desk booking, the ticket and Appt. Book:
+  - **Client step:** New appointment's client step for a covered stylist shows "Card on file: Visa •••• 4242". It offers a "Client confirmed the last 4" tick, or **Send card link**.
+  - **Payment line:** the ticket's Payment line reads one of:
+    - "Awaiting card · until 3:45 PM"
+    - "Card saved · Visa •••• 4242"
+    - "No-show fee awaiting review"
+    - "Fee paid"
+    - "Fee failed: <reason>"
+    - "Waived"
+
+    A held visit also offers Send card link and Use saved card.
+  - **Appt. Book:** a held visit's card reads "Awaiting card".
 
 - [ ] **Step 1: Write the static test.**
   - The three card ids exist.
-  - `ticketPayment` handles every `payment.status` from Task 8.
+  - `ticketPayment` handles every `payment.status` from Task 9.
+  - The client step contains the confirm tick and Send card link.
   - Every new English phrase has an `I18N_ES` entry.
-  - `APP_GUIDE` mentions "No-show policy" and "Fees to review".
+  - `APP_GUIDE` mentions "No-show policy", "Fees to review" and "card link".
 - [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Then check at 1440, 1024, 768, 390 and 360px, with the console running against a test database, that nothing overflows.
-- [ ] **Step 4: Run, then `npm test`.** Expected: PASS.
-- [ ] **Step 5: Commit** `Card on file: Money settings, the review queue, and the ticket's payment line`.
+- [ ] **Step 3: Implement.** Then, with the console running against a test database, check at 1440, 1024, 768, 390 and 360px that nothing overflows.
+- [ ] **Step 4: Run.** Expected: PASS.
+- [ ] **Step 5: Commit** `Card on file: Money settings, the review queue, desk card choices and the ticket's payment line`.
 
-### Task 12: Test-mode run against SynergyApp's sandbox (gated)
+### Task 13: Test-mode run against SynergyApp's sandbox (gated)
 
-Starts only when Boss confirms RJ has his own restricted TEST key and webhook secret in his `.env`. They must never be pasted into chat, the card or a commit.
+Starts only when Boss confirms that RJ has his own restricted TEST key and webhook secret in his `.env`. Neither is ever pasted into chat, the card or a commit.
 
 **Files:** none changed. The output is evidence on ClickUp 1k58pwrdap0.
 
-- [ ] **Step 1: Check the environment.** Confirm `STRIPE_SECRET_KEY` starts with `rk_test_` or `sk_test_` by printing the prefix only, and that `STRIPE_WEBHOOK_SECRET` is set by printing its length only.
-- [ ] **Step 2: Create test accounts.** In the sandbox, create two Express stylist accounts and one salon stand-in with Stripe's test onboarding, and set them on ZZ rows only.
+- [ ] **Step 1: Check the environment.** Print only the prefix of `STRIPE_SECRET_KEY` to confirm it starts with `rk_test_` or `sk_test_`. Print only the length of `STRIPE_WEBHOOK_SECRET` to confirm it is set.
+- [ ] **Step 2: Create test accounts.** In the sandbox:
+  - Two Express stylist accounts, through Stripe's test onboarding.
+  - The salon's Standard test account, connected through Connect with Stripe.
+
+  Put them on ZZ rows only.
 - [ ] **Step 3: Forward events.** Run `stripe listen --forward-to localhost:<port>/api/staff/stripe-hook` against a local `vercel dev` and a test database.
 - [ ] **Step 4: Run each scenario with test cards.**
-  - `4242 4242 4242 4242` saved at an online booking: $0 charged and the booking confirmed.
-  - Late cancel: approved, the fee charged, and the split done.
-  - On-time cancel: no charge.
-  - `4000 0000 0000 0341` (attaches, then declines): Failed, then Try again.
-  - `4000 0027 6000 3184` (authentication required): Requires action.
-  - A refund, and a test dispute (`4000 0000 0000 0259`).
-- [ ] **Step 5: Collect evidence for spec cases 1 to 8 and Chief's three checks.** Take Stripe test dashboard screenshots, with account ids cropped, and the app's ticket and Money screenshots.
-- [ ] **Step 6: Remove all ZZ data and draft the card comment.** Show the draft to RJ before posting. Send git log and diff to Boss. No push.
+  - **Online booking with `4242 4242 4242 4242`:** $0 is charged and the booking is confirmed.
+  - **A returning client:** the code arrives, the last 4 are shown, the card is reused and the booking is confirmed.
+  - **Desk and Karen:** a desk booking by card link, a desk booking with a saved card after the confirm tick, and a Karen-by-text booking by link.
+  - **Cancels:** a late cancel is approved, the fee is charged and split; an on-time cancel charges nothing; a late reschedule charges nothing.
+  - **Problem cards:**
+    - `4000 0000 0000 0341` attaches, then declines. The fee shows Failed, then Try again works.
+    - `4000 0027 6000 3184` needs authentication and shows Requires action.
+  - **Refunds and disputes:** a refund, including the refund-fee debit, and a test dispute with `4000 0000 0000 0259`.
+- [ ] **Step 5: Collect evidence** for spec cases 1 to 9, Luis's refund case and Chief's three checks:
+  - Stripe test dashboard screenshots, with account IDs cropped.
+  - The app's ticket and Money screens.
+- [ ] **Step 6: Remove all ZZ data and draft the card comment.** Show the draft to RJ before posting. Send the git log and diff to Boss. No push.
