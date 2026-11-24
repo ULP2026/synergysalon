@@ -78,3 +78,22 @@ test('reversalsFor: half refund, and never more than is left', () => {
   t[0].reversed_cents = 5000;
   assert.deepEqual(reversalsFor(t, 5000, 10000), [{ kind: 'stylist', cents: 680 }, { kind: 'salon', cents: 2000 }]);
 });
+
+test('an exact half-cent of commission goes to the stylist', () => {
+  // 750 at 33.8% is 253.5: the stylist's share rounds up to 254, the salon keeps 496.
+  const r = splitCharge({ grossCents: 750, stripeFeeCents: 0, arrangement: { payType: 'commission', stylistPct: 33.8 } });
+  assert.equal(r.salonCents, 496);
+  assert.equal(r.stylistCents, 254);
+});
+test('a whole-cent commission is exact', () => {
+  const r = splitCharge({ grossCents: 10000, stripeFeeCents: 0, arrangement: com60 });
+  assert.equal(r.salonCents, 4000);
+  assert.equal(r.stylistCents, 6000);
+});
+test('a reversal that is an exact half-cent rounds up', () => {
+  // Half of a 1-cent transfer is 0.5, and 253 of 750 refunded by 375 is 126.5: both round up.
+  const out = reversalsFor([{ kind: 'stylist', amount_cents: 1 }], 1, 2);
+  assert.equal(out[0].cents, 1);
+  const out2 = reversalsFor([{ kind: 'stylist', amount_cents: 253 }, { kind: 'salon', amount_cents: 497 }], 375, 750);
+  assert.deepEqual(out2.map((x) => x.cents), [127, 249]);
+});

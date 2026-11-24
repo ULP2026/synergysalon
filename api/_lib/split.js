@@ -21,7 +21,12 @@ export function splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCe
     throw new Error("Set the stylist's pay arrangement first.");
   }
   const renter = arrangement.payType === 'booth_renter';
-  let salonCents = renter ? 0 : grossCents - Math.round(grossCents * Number(arrangement.stylistPct) / 100);
+  // Basis points keep the arithmetic whole: a float percentage times cents
+  // lands a hair under an exact half-cent and rounds the wrong way. A half
+  // cent goes to the stylist.
+  const bp = Math.round(Number(arrangement.stylistPct) * 100);
+  const commissionCents = renter ? 0 : Math.floor((grossCents * bp + 5000) / 10000);
+  let salonCents = renter ? 0 : grossCents - commissionCents;
   let stylistCents = grossCents - salonCents - stripeFeeCents;
   // A fee bigger than the stylist's share is the salon's loss to bear, not a negative payout.
   if (stylistCents < 0) { salonCents += stylistCents; stylistCents = 0; }
@@ -35,7 +40,7 @@ export function splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCe
 /** Proportional reversal per transfer, never more than is left on it. */
 export function reversalsFor(transfers, refundCents, grossCents) {
   return transfers.map((t) => {
-    const share = grossCents > 0 ? Math.round(t.amount_cents * refundCents / grossCents) : 0;
+    const share = grossCents > 0 ? Math.floor((t.amount_cents * refundCents * 2 + grossCents) / (2 * grossCents)) : 0;
     const left = t.amount_cents - (t.reversed_cents || 0);
     return { kind: t.kind, cents: Math.max(0, Math.min(share, left)) };
   });
