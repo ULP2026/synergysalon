@@ -43,6 +43,9 @@ export default handler({
          JOIN tenants t ON t.id = a.tenant_id
         WHERE a.status = 'booked'
           AND a.reminder_sent_at IS NULL
+          -- A booking still waiting for its card is not confirmed yet. Through
+          -- to_jsonb so this runs before 065.
+          AND (to_jsonb(a) ->> 'hold_until') IS NULL
           AND a.starts_at > now()
           AND a.starts_at <= now() + make_interval(hours => $1::int)
           -- Emailed, or texted to a client who agreed (sms-notify.js): a

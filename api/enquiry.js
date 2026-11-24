@@ -19,9 +19,13 @@
 import { DateTime } from 'luxon';
 
 import { availableSlots } from './_lib/availability.js';
-import { createBooking } from './_lib/booking.js';
+import { CARD_UNAVAILABLE, createBooking } from './_lib/booking.js';
+import {
+  cardStepUrl, publicOrigin, releaseExpiredHolds, releaseHold,
+} from './_lib/card-hold.js';
 import { DEFAULT_TZ, ONLINE_BOOKING, shopFrom } from './_lib/config.js';
 import { previewAllowed } from './_lib/preview.js';
+import { stripeReady } from './_lib/stripe.js';
 import { hasColumn, query, transaction } from './_lib/db.js';
 import { saveContactMessage, sendOptInConfirmation } from './_lib/contact-form.js';
 import { calendarUrl, sendConfirmation, sendContactNotice } from './_lib/email.js';
@@ -40,7 +44,9 @@ import { tenantForRequest } from './_lib/tenant.js';
  */
 async function bookingByRef(tenantId, ref) {
   const { rows } = await query(
-    `SELECT a.ref, a.starts_at, a.duration_min, s.name AS stylist_name,
+    `SELECT a.id, a.ref, a.starts_at, a.duration_min, a.contact_id, a.manage_token, s.name AS stylist_name,
+            -- 065: through to_jsonb, so this reads before the columns exist.
+            to_jsonb(a) ->> 'hold_until' AS hold_until, to_jsonb(a) ->> 'card_pm_id' AS card_pm_id,
             COALESCE((SELECT string_agg(x ->> 'name', ' + ')
                         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(to_jsonb(a) -> 'services') = 'array'
                                                        THEN to_jsonb(a) -> 'services' ELSE '[]'::jsonb END) x),
@@ -306,6 +312,10 @@ export default handler({
         return { contactId, booked: null };
       }
 
+      // A booking held for a card whose time ran out is gone before we look
+      // for this guest's live one, or it would be treated as still theirs.
+      await releaseExpiredHolds(client, tenant.id);
+
       // One person, one appointment. This endpoint is called on every
       // keystroke, so without this a guest typing their email address books
       // themselves in once per character -- which is exactly what happened:
@@ -401,11 +411,16 @@ export default handler({
         // The lead is already saved and committed with this transaction. A slot
         // that has gone in the meantime is worth reporting, not worth losing
         // the enquiry over.
-        return { contactId, booked: null, bookingError: err.message };
+        return {
+          contactId, booked: null,
+          bookingError: err.code === CARD_UNAVAILABLE ? 'card_unavailable' : err.message,
+        };
       }
     });
 
-    if (result.booked) {
+    // A booking held for a card is not confirmed yet: no email or text until
+    // the card is saved.
+    if (result.booked && !result.booked.hold_until) {
       try {
         await sendConfirmation(result.booked, tenant);
       } catch (err) {
@@ -414,8 +429,32 @@ export default handler({
     }
     await mirrorToGoogle().catch((err) => console.error('google mirror deferred', err));
 
-    const appt = result.booked
+    let appt = result.booked
       || (result.already ? await bookingByRef(tenant.id, result.already).catch(() => null) : null);
+
+    // Under the no-show policy the guest finishes by saving a card. Asked of
+    // the appointment itself, so Book Me Now! finds the hold the typing made.
+    // The page learns only that a card is needed and where to go, never whether
+    // this person has one saved.
+    let cardRequired = false;
+    let cardUrl = null;
+    if (appt?.hold_until && !appt.card_pm_id) {
+      cardRequired = true;
+      if (body.complete) {
+        try {
+          if (!stripeReady()) throw new Error('Stripe is not set up');
+          cardUrl = await cardStepUrl({ query }, tenant, appt, { origin: publicOrigin(req, tenant) });
+        } catch (err) {
+          console.error('card step failed for', appt.ref, err.message);
+          // The guest is told to call, so the held time is given back.
+          await releaseHold({ query }, appt.id);
+          return json(res, 200, {
+            saved: Boolean(result.contactId), contactId: result.contactId, ref: null, stylist: null,
+            startsAt: null, calendar: null, bookingError: 'card_unavailable', cardRequired: false,
+          });
+        }
+      }
+    }
     return json(res, 200, {
       saved: Boolean(result.contactId),
       contactId: result.contactId,
@@ -426,6 +465,8 @@ export default handler({
       // confirmation email's own link, so the two never disagree on the time.
       calendar: appt ? calendarUrl(appt, shopFrom(tenant), tenant.timezone || DEFAULT_TZ) || null : null,
       bookingError: result.bookingError ?? null,
+      cardRequired,
+      ...(cardUrl ? { cardUrl } : {}),
     });
   },
 });

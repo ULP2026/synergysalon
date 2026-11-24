@@ -8,10 +8,15 @@
 import { DateTime } from 'luxon';
 
 import { availableSlots, chooseStylist } from './availability.js';
+import { HOLD_MIN, holdApplies, withPolicy } from './card-hold.js';
 import { EXCLUSION_VIOLATION, UNIQUE_VIOLATION, hasColumn } from './db.js';
 import { HttpError, newRef, newToken } from './http.js';
+import { stripeReady } from './stripe.js';
 
 export const SLOT_TAKEN = 'SLOT_TAKEN';
+// A booking the salon's no-show policy covers cannot be taken while Stripe is
+// not set up: it would be held for a card nobody can save.
+export const CARD_UNAVAILABLE = 'CARD_UNAVAILABLE';
 
 /**
  * Insert one appointment, returning null if this stylist turned out to be
@@ -21,8 +26,10 @@ export const SLOT_TAKEN = 'SLOT_TAKEN';
 async function insertFor(client, stylistId, ctx) {
   const {
     tenant, service, visits, startsAt, guestName, guestEmail, guestPhone, notes,
-    channel, bookedBy, contactId, via,
+    channel, bookedBy, contactId, via, holds,
   } = ctx;
+  // Minutes this booking is held for a card, or null when it is not held.
+  const holdMin = holds?.get(stylistId) ?? null;
 
   // How long it is depends on who does it (timing.js), so each stylist tried
   // is booked at their own length, with their own processing breaks.
@@ -60,6 +67,20 @@ async function insertFor(client, stylistId, ctx) {
       );
       await client.query('RELEASE SAVEPOINT try_slot');
 
+      // Held for a card (065). A separate statement, like the columns below, so
+      // a booking with no hold is the same insert it always was and a database
+      // that has not had 065 books as before. The time is already protected by
+      // the constraint from the insert above.
+      let hold_until = null;
+      if (holdMin != null) {
+        const { rows: held } = await client.query(
+          `UPDATE appointments SET hold_until = now() + make_interval(mins => $2::int)
+            WHERE id = $1::uuid RETURNING hold_until`,
+          [rows[0].id, holdMin],
+        );
+        hold_until = held[0].hold_until;
+      }
+
       // Booked by Karen rather than a person (036). Asked first, like the
       // services below, so a database without the column books as before.
       if (via && await hasColumn('appointments', 'booked_via', client)) {
@@ -84,7 +105,7 @@ async function insertFor(client, stylistId, ctx) {
       // the database keeps the itemized list (031).
       const lines = visit.lines?.length ? visit.lines : null;
       return {
-        ...rows[0], ...named[0], stylist_id: stylistId, service_id: service.id,
+        ...rows[0], ...named[0], stylist_id: stylistId, service_id: service.id, hold_until,
         ...(lines ? { service_name: lines.map((l) => l.name).join(' + '), lines } : {}),
       };
     } catch (err) {
@@ -193,12 +214,26 @@ export async function createBooking(client, tenant, {
     contactId, guestName, guestEmail, guestPhone, channel,
   });
 
+  // Online guests of a stylist the no-show policy covers are held until a card
+  // is saved. Karen's online bookings (via) and the desk are wired separately;
+  // until then they book without a hold, as before.
+  const holds = new Map();
+  if (channel === 'online' && !via) {
+    const withIt = await withPolicy(client, tenant);
+    const { rows: named } = await client.query('SELECT id, slug FROM stylists WHERE id = ANY($1::uuid[])', [order]);
+    for (const st of named) if (holdApplies(withIt, st.slug)) holds.set(st.id, HOLD_MIN.online);
+  }
+
   const ctx = {
     tenant, service, visits, startsAt, guestName, guestEmail, guestPhone, notes,
-    channel, bookedBy, contactId: contact, via,
+    channel, bookedBy, contactId: contact, via, holds,
   };
 
+  let cardBlocked = false;
   for (const stylistId of order) {
+    // Without Stripe a held booking could never be finished; try the next
+    // stylist, who may not be covered, and say why if nobody else is free.
+    if (holds.has(stylistId) && !stripeReady()) { cardBlocked = true; continue; }
     const booked = await insertFor(client, stylistId, ctx);
     if (booked) {
       if (contact) {
@@ -220,5 +255,6 @@ export async function createBooking(client, tenant, {
     // Someone took this stylist mid-request; fall through to the next.
   }
 
+  if (cardBlocked) throw new HttpError(503, 'Please call the salon to book.', CARD_UNAVAILABLE);
   throw new HttpError(409, 'That time has just been taken. Please pick another.', SLOT_TAKEN);
 }

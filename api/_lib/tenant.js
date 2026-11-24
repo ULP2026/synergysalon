@@ -33,6 +33,9 @@ async function bySlug(slug) {
             to_jsonb(tenants) ->> 'review_url' AS review_url,
             -- 055: the salon's Hours of Operation; null until set (hours.js).
             to_jsonb(tenants) -> 'hours' AS hours,
+            -- 065: the no-show policy, null until the salon sets it; policyFor
+            -- refuses a tenant read without it.
+            to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
             ghl_location_id, ghl_calendar_id
        FROM tenants WHERE slug = $1 AND active`,
     [slug],
@@ -58,6 +61,9 @@ async function byHost(host) {
             to_jsonb(tenants) ->> 'review_url' AS review_url,
             -- 055: the salon's Hours of Operation; null until set (hours.js).
             to_jsonb(tenants) -> 'hours' AS hours,
+            -- 065: the no-show policy, null until the salon sets it; policyFor
+            -- refuses a tenant read without it.
+            to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
             ghl_location_id, ghl_calendar_id
        FROM tenants WHERE (host = $1 OR app_host = $1) AND active`,
     [host],
@@ -108,6 +114,9 @@ export async function tenantForUser(user) {
             to_jsonb(tenants) ->> 'review_url' AS review_url,
             -- 055: the salon's Hours of Operation; null until set (hours.js).
             to_jsonb(tenants) -> 'hours' AS hours,
+            -- 065: the no-show policy, null until the salon sets it; policyFor
+            -- refuses a tenant read without it.
+            to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
             -- Karen's number, shown under Call Karen in the console; through
             -- to_jsonb so it reads as null before the column exists.
             to_jsonb(tenants) ->> 'karen_phone' AS karen_phone,

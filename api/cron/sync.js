@@ -13,6 +13,7 @@
  * writes to it or reads its pending rows. The path keeps its name so the
  * schedule in vercel.json is untouched.
  */
+import { releaseExpiredHolds } from '../_lib/card-hold.js';
 import { query } from '../_lib/db.js';
 import { mergeIntoMain } from '../_lib/google.js';
 import { mirrorToGoogle } from '../_lib/google-mirror.js';
@@ -36,6 +37,12 @@ export default handler({
     ).catch(() => ({ rows: [] }));
     for (const u of apart) {
       await mergeIntoMain(u.id).catch((err) => console.error('merge into main calendar failed', err.message));
+    }
+    // Holds that ran out without a card, every salon: the time is freed even
+    // where nobody has asked for slots since.
+    const { rows: salons } = await query('SELECT id FROM tenants WHERE active');
+    for (const t of salons) {
+      await releaseExpiredHolds({ query }, t.id).catch((err) => console.error('hold release failed', err.message));
     }
     const copied = await mirrorToGoogle({ limit: DAILY_LIMIT });
     // A count only: the response is public when CRON_SECRET is unset.

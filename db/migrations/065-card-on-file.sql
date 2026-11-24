@@ -96,3 +96,30 @@ CREATE TABLE IF NOT EXISTS stripe_events (
   type text,
   received_at timestamptz DEFAULT now()
 );
+-- The client's saved card, which a returning client may reuse (a code or a
+-- link proves it is them; the card itself never leaves Stripe).
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_pm_id text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_brand text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_last4 text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_exp_month integer;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_exp_year integer;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_saved_at timestamptz;
+-- How an appointment got its card, and who at the desk attached a saved one.
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_source text CHECK (card_source IN ('new','saved_code','saved_link','saved_desk'));
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_confirmed_by uuid;
+-- One-time codes that let a returning client reuse their saved card.
+CREATE TABLE IF NOT EXISTS card_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL,
+  contact_id uuid NOT NULL,
+  appointment_id uuid NOT NULL,
+  code_hash text NOT NULL,
+  channel text NOT NULL CHECK (channel IN ('email','sms')),
+  expires_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS card_codes_appointment_idx ON card_codes (appointment_id);
+-- Finds the holds to release without scanning every appointment.
+CREATE INDEX IF NOT EXISTS appointments_hold_until_idx ON appointments (hold_until) WHERE hold_until IS NOT NULL;

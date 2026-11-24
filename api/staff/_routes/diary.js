@@ -27,6 +27,7 @@ import { waitUntil } from '@vercel/functions';
 import { DateTime } from 'luxon';
 
 import { assertSameOrigin, canManageTeam, notAgencySql, requireStaff } from '../../_lib/auth.js';
+import { releaseExpiredHolds } from '../../_lib/card-hold.js';
 import { query } from '../../_lib/db.js';
 import {
   busyBetween, calendarProblem, dropBlock, googleConfigured, pushBlock,
@@ -176,6 +177,8 @@ export default handler({
   async GET(req, res) {
     const user = await requireStaff(req);
     const tenant = await tenantForUser(user);
+    // A hold that ran out is gone from the book as it is opened.
+    await releaseExpiredHolds({ query }, tenant.id).catch((err) => console.error('hold release failed', err.message));
 
     const url = new URL(req.url, 'http://localhost');
     const date = url.searchParams.get('date')

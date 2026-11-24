@@ -248,8 +248,27 @@ export function createCustomer({ name, email, phone, tenantId, contactId }) {
   }, { idempotencyKey: `cus-${contactId}` });
 }
 
-/** Stripe's hosted page that saves a card without charging it. */
-export function createSetupCheckout({ customer, successUrl, cancelUrl, expiresAt, consentText, metadata }) {
+// Stripe refuses custom_text longer than this, which would fail the whole
+// checkout and so leave the guest unable to book.
+export const CONSENT_MAX = 1200;
+// Counted in UTF-16 units, which is never fewer than characters, so the limit
+// holds however Stripe counts. A cut never leaves half a surrogate pair.
+const capConsent = (text) => {
+  const t = String(text ?? '');
+  if (t.length <= CONSENT_MAX) return t;
+  let cut = t.slice(0, CONSENT_MAX - 1);
+  if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
+  return `${cut}…`;
+};
+
+/**
+ * Stripe's hosted page that saves a card without charging it. The key makes a
+ * retry of the same request the same session; a request with different
+ * parameters must carry a different key (Stripe refuses a reused one).
+ */
+export function createSetupCheckout({
+  customer, successUrl, cancelUrl, expiresAt, consentText, metadata, idempotencyKey = null,
+}) {
   return call('POST', '/checkout/sessions', {
     mode: 'setup',
     customer,
@@ -259,10 +278,10 @@ export function createSetupCheckout({ customer, successUrl, cancelUrl, expiresAt
     cancel_url: cancelUrl,
     expires_at: expiresAt,
     // The guest sees the fee policy beside the button they press.
-    custom_text: { submit: { message: consentText } },
+    custom_text: { submit: { message: capConsent(consentText) } },
     setup_intent_data: { metadata },
     metadata,
-  });
+  }, { idempotencyKey });
 }
 
 /** The finished session with the saved card, which is how the webhook learns its id. */

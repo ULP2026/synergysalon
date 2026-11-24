@@ -50,6 +50,20 @@ test('createSetupCheckout is a card-only setup session that shows the consent te
   });
 });
 
+test('createSetupCheckout carries an idempotency key and caps the consent text at 1200 characters', async () => {
+  await recording(async (calls) => {
+    const base = { customer: 'cus_zz', successUrl: 'https://x/ok', cancelUrl: 'https://x/no', expiresAt: 1, metadata: {} };
+    await createSetupCheckout({ ...base, consentText: 'short', idempotencyKey: 'cs-a1-1' });
+    assert.equal(calls[0].headers['Idempotency-Key'], 'cs-a1-1');
+    await createSetupCheckout({ ...base, consentText: 'x'.repeat(1200) });
+    assert.equal(calls[1].params.custom_text.submit.message.length, 1200, 'exactly the limit is kept whole');
+    await createSetupCheckout({ ...base, consentText: `${'x'.repeat(1198)}\u{1F600}\u{1F600}\u{1F600}` });
+    const cut = calls[2].params.custom_text.submit.message;
+    assert.ok(cut.length <= 1200 && cut.endsWith('…'), 'longer is truncated with an ellipsis, within 1200 either way of counting');
+    assert.ok(!/[\ud800-\udbff]$/.test(cut.slice(0, -1)), 'never cut inside a surrogate pair');
+  });
+});
+
 test('getCheckoutSession expands the saved card', async () => {
   await recording(async (calls) => {
     await getCheckoutSession('cs_zz');

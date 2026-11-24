@@ -6,12 +6,14 @@
  * where the confirmation goes, and that the normal minimum lead time applies.
  */
 import { createBooking } from './_lib/booking.js';
+import { cardStepUrl, publicOrigin, releaseHold } from './_lib/card-hold.js';
 import { ONLINE_BOOKING } from './_lib/config.js';
 import { previewAllowed } from './_lib/preview.js';
 import { query, transaction } from './_lib/db.js';
 import { sendConfirmation } from './_lib/email.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
 import { at, enqueue } from './_lib/scheduled.js';
+import { stripeReady } from './_lib/stripe.js';
 import {
   handler, json, optionalPhone, readJson, requireEmail, requireId, requireString,
 } from './_lib/http.js';
@@ -41,6 +43,31 @@ export default handler({
       notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 1000) : '',
       channel: 'online',
     }));
+
+    // Under the no-show policy the booking is held until a card is saved: no
+    // confirmation yet, and the guest is sent to finish. Without Stripe they
+    // are told to call, and the time goes back.
+    if (appointment.hold_until) {
+      let cardUrl;
+      try {
+        if (!stripeReady()) throw new Error('Stripe is not set up');
+        cardUrl = await cardStepUrl({ query }, tenant, appointment, { origin: publicOrigin(req, tenant) });
+      } catch (err) {
+        console.error('card step failed for', appointment.ref, err.message);
+        await releaseHold({ query }, appointment.id);
+        return json(res, 503, { error: 'Please call the salon to book.', code: 'card_unavailable' });
+      }
+      return json(res, 201, {
+        ref: appointment.ref,
+        manageToken: appointment.manage_token,
+        startsAt: appointment.starts_at,
+        service: appointment.service_name,
+        stylist: appointment.stylist_name,
+        durationMin: appointment.duration_min,
+        cardRequired: true,
+        cardUrl,
+      });
+    }
 
     // The appointment exists. Everything after this point is a courtesy on
     // top of it, never a reason to tell the guest their booking failed.
