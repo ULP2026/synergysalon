@@ -524,14 +524,15 @@ END $$`,
   charge_id text,
   stripe_fee_cents integer,
   refunded_cents integer NOT NULL DEFAULT 0,
-  error text
+  error text,
+  attempts integer NOT NULL DEFAULT 0
 )`,
   `CREATE INDEX IF NOT EXISTS fee_charges_tenant_status_idx ON fee_charges (tenant_id, status)`,
   `CREATE TABLE IF NOT EXISTS fee_transfers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   fee_charge_id uuid NOT NULL REFERENCES fee_charges(id),
   kind text NOT NULL CHECK (kind IN ('stylist','salon','booth_rent')),
-  destination text NOT NULL,
+  destination text,
   amount_cents integer NOT NULL CHECK (amount_cents > 0),
   transfer_id text,
   reversed_cents integer NOT NULL DEFAULT 0,
@@ -542,17 +543,55 @@ END $$`,
   tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   stylist_id uuid NOT NULL REFERENCES stylists(id),
   owed_to text NOT NULL CHECK (owed_to IN ('salon','platform')),
-  kind text NOT NULL CHECK (kind IN ('accrual','holdback','restore','refund_fee')),
+  kind text NOT NULL,
   period_start date,
   period_end date,
   amount_cents integer NOT NULL,
   fee_charge_id uuid REFERENCES fee_charges(id),
-  created_at timestamptz DEFAULT now()
+  created_at timestamptz DEFAULT now(),
+  CONSTRAINT holdback_ledger_kind_check CHECK (kind IN ('accrual','holdback','restore','refund_fee','payment','adjustment','dispute_fee')),
+  CONSTRAINT holdback_ledger_accrual_period_check CHECK (kind <> 'accrual' OR (period_start IS NOT NULL AND period_end IS NOT NULL)),
+  CONSTRAINT holdback_ledger_sign_check CHECK ((kind <> 'payment' OR (amount_cents < 0 AND owed_to = 'salon')) AND (kind <> 'dispute_fee' OR amount_cents > 0))
 )`,
   // 065: an accrual's exclusive end, so a changed schedule never charges a day twice.
   `ALTER TABLE holdback_ledger ADD COLUMN IF NOT EXISTS period_end date`,
   `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_accrual_once ON holdback_ledger (stylist_id, period_start) WHERE kind = 'accrual'`,
   `CREATE INDEX IF NOT EXISTS holdback_ledger_stylist_period_idx ON holdback_ledger (stylist_id, period_start)`,
+  // 065: rent accrues only from the day its arrangement was saved, so a past
+  // start date never creates back rent (rent_starts_on fixes the weekday).
+  `ALTER TABLE stylists ADD COLUMN IF NOT EXISTS rent_accrues_from date`,
+  // 065: how many times a fee has been tried, so a retry can be capped.
+  `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0`,
+  // 065: a share is decided before it is sent; the destination comes when it goes.
+  `ALTER TABLE fee_transfers ALTER COLUMN destination DROP NOT NULL`,
+  // 065: more ledger kinds (rent paid outside the app, a signed correction, a
+  // dispute fee) and the rules they keep. Guarded here, unlike in the .sql,
+  // so a cold start does not drop and re-check them every time; each block is
+  // atomic, so the table is never left without its kind check.
+  `DO $$ BEGIN
+     IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                     WHERE conrelid = 'holdback_ledger'::regclass AND conname = 'holdback_ledger_kind_check'
+                       AND pg_get_constraintdef(oid) LIKE '%dispute_fee%') THEN
+       ALTER TABLE holdback_ledger DROP CONSTRAINT IF EXISTS holdback_ledger_kind_check;
+       ALTER TABLE holdback_ledger ADD CONSTRAINT holdback_ledger_kind_check CHECK (kind IN ('accrual','holdback','restore','refund_fee','payment','adjustment','dispute_fee'));
+     END IF;
+   END $$`,
+  `DO $$ BEGIN
+     IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                     WHERE conrelid = 'holdback_ledger'::regclass AND conname = 'holdback_ledger_accrual_period_check') THEN
+       ALTER TABLE holdback_ledger ADD CONSTRAINT holdback_ledger_accrual_period_check CHECK (kind <> 'accrual' OR (period_start IS NOT NULL AND period_end IS NOT NULL));
+     END IF;
+   END $$`,
+  `DO $$ BEGIN
+     IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                     WHERE conrelid = 'holdback_ledger'::regclass AND conname = 'holdback_ledger_sign_check') THEN
+       ALTER TABLE holdback_ledger ADD CONSTRAINT holdback_ledger_sign_check CHECK ((kind <> 'payment' OR (amount_cents < 0 AND owed_to = 'salon')) AND (kind <> 'dispute_fee' OR amount_cents > 0));
+     END IF;
+   END $$`,
+  // 065: one holdback per fee (a retried webhook must not withhold twice), and
+  // one fee per Stripe payment (so a webhook finds exactly one row).
+  `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_holdback_once ON holdback_ledger (fee_charge_id) WHERE kind = 'holdback'`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS fee_charges_payment_intent_once ON fee_charges (payment_intent_id) WHERE payment_intent_id IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS stripe_events (
   id text PRIMARY KEY,
   type text,

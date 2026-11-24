@@ -37,14 +37,15 @@ CREATE TABLE IF NOT EXISTS fee_charges (
   charge_id text,
   stripe_fee_cents integer,
   refunded_cents integer NOT NULL DEFAULT 0,
-  error text
+  error text,
+  attempts integer NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS fee_charges_tenant_status_idx ON fee_charges (tenant_id, status);
 CREATE TABLE IF NOT EXISTS fee_transfers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   fee_charge_id uuid NOT NULL REFERENCES fee_charges(id),
   kind text NOT NULL CHECK (kind IN ('stylist','salon','booth_rent')),
-  destination text NOT NULL,
+  destination text,
   amount_cents integer NOT NULL CHECK (amount_cents > 0),
   transfer_id text,
   reversed_cents integer NOT NULL DEFAULT 0,
@@ -55,16 +56,41 @@ CREATE TABLE IF NOT EXISTS holdback_ledger (
   tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   stylist_id uuid NOT NULL REFERENCES stylists(id),
   owed_to text NOT NULL CHECK (owed_to IN ('salon','platform')),
-  kind text NOT NULL CHECK (kind IN ('accrual','holdback','restore','refund_fee')),
+  kind text NOT NULL,
   period_start date,
   period_end date,
   amount_cents integer NOT NULL,
   fee_charge_id uuid REFERENCES fee_charges(id),
-  created_at timestamptz DEFAULT now()
+  created_at timestamptz DEFAULT now(),
+  CONSTRAINT holdback_ledger_kind_check CHECK (kind IN ('accrual','holdback','restore','refund_fee','payment','adjustment','dispute_fee')),
+  CONSTRAINT holdback_ledger_accrual_period_check CHECK (kind <> 'accrual' OR (period_start IS NOT NULL AND period_end IS NOT NULL)),
+  CONSTRAINT holdback_ledger_sign_check CHECK ((kind <> 'payment' OR (amount_cents < 0 AND owed_to = 'salon')) AND (kind <> 'dispute_fee' OR amount_cents > 0))
 );
 ALTER TABLE holdback_ledger ADD COLUMN IF NOT EXISTS period_end date;
 CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_accrual_once ON holdback_ledger (stylist_id, period_start) WHERE kind = 'accrual';
 CREATE INDEX IF NOT EXISTS holdback_ledger_stylist_period_idx ON holdback_ledger (stylist_id, period_start);
+-- The first day rent may accrue from. Set to the day a rent arrangement is
+-- saved or changed, so typing a start date in the past never creates back
+-- rent, and a renter who was on commission in between is not charged rent for
+-- those months. rent_starts_on then only fixes the weekday or day of month.
+ALTER TABLE stylists ADD COLUMN IF NOT EXISTS rent_accrues_from date;
+-- How many times a fee has been tried, so a retry can be capped.
+ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+-- A share is decided before it is sent: the destination is filled in when it goes.
+ALTER TABLE fee_transfers ALTER COLUMN destination DROP NOT NULL;
+-- More ledger kinds: rent paid outside the app (cash, a bank transfer) as a
+-- negative payment owed to the salon, a signed correction, and a dispute fee.
+ALTER TABLE holdback_ledger DROP CONSTRAINT IF EXISTS holdback_ledger_kind_check;
+ALTER TABLE holdback_ledger ADD CONSTRAINT holdback_ledger_kind_check CHECK (kind IN ('accrual','holdback','restore','refund_fee','payment','adjustment','dispute_fee'));
+-- An accrual's end is what keeps a schedule change from charging a day twice.
+ALTER TABLE holdback_ledger DROP CONSTRAINT IF EXISTS holdback_ledger_accrual_period_check;
+ALTER TABLE holdback_ledger ADD CONSTRAINT holdback_ledger_accrual_period_check CHECK (kind <> 'accrual' OR (period_start IS NOT NULL AND period_end IS NOT NULL));
+ALTER TABLE holdback_ledger DROP CONSTRAINT IF EXISTS holdback_ledger_sign_check;
+ALTER TABLE holdback_ledger ADD CONSTRAINT holdback_ledger_sign_check CHECK ((kind <> 'payment' OR (amount_cents < 0 AND owed_to = 'salon')) AND (kind <> 'dispute_fee' OR amount_cents > 0));
+-- A retried webhook or a double tap must not withhold twice for one fee.
+CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_holdback_once ON holdback_ledger (fee_charge_id) WHERE kind = 'holdback';
+-- One Stripe payment belongs to one fee, so a webhook finds exactly one row.
+CREATE UNIQUE INDEX IF NOT EXISTS fee_charges_payment_intent_once ON fee_charges (payment_intent_id) WHERE payment_intent_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS stripe_events (
   id text PRIMARY KEY,
   type text,
