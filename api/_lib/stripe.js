@@ -13,6 +13,8 @@
  * check the guarantees (idempotency, verification, refusals) without
  * touching Stripe.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
 const API = 'https://api.stripe.com/v1';
 // Stripe Connect's sign-in ("Connect with Stripe", as Centro does it): the
 // salon's own, existing Stripe account is linked to the app's platform
@@ -108,7 +110,15 @@ async function call(method, path, params = null, { idempotencyKey = null, connec
 export function createAccount({ email, name, staffUserId, tenantId }) {
   const [first, ...rest] = String(name || '').trim().split(/\s+/);
   return call('POST', '/accounts', {
-    type: 'express',
+    // Controller keys in place of `type=express`: the platform carries fees
+    // and losses (so a no-show fee can be split), Stripe collects what the
+    // stylist owes it, and the stylist still gets the Express dashboard.
+    controller: {
+      stripe_dashboard: { type: 'express' },
+      fees: { payer: 'application' },
+      losses: { payments: 'application' },
+      requirement_collection: 'stripe',
+    },
     country: 'US',
     email: email || undefined,
     business_type: 'individual',
@@ -126,6 +136,9 @@ export function getAccount(id) {
 export function accountLink(id, { refreshUrl, returnUrl }) {
   return call('POST', '/account_links', {
     account: id, refresh_url: refreshUrl, return_url: returnUrl, type: 'account_onboarding',
+    // Everything Stripe will ever need, up front, so a stylist is not sent
+    // back later when a threshold is crossed.
+    collect: 'eventually_due',
   });
 }
 
@@ -139,9 +152,11 @@ export function loginLink(id) {
  * cash out's own id: sent twice (a retry, a timeout), Stripe returns the
  * same transfer instead of paying twice.
  */
-export function createTransfer({ amountCents, destination, idempotencyKey, group, description, metadata }) {
+export function createTransfer({ amountCents, destination, idempotencyKey, group, description, metadata, sourceTransaction }) {
   return call('POST', '/transfers', {
     amount: amountCents, currency: 'usd', destination, transfer_group: group, description, metadata,
+    // Ties a split to the charge it came from, so it waits for those funds.
+    source_transaction: sourceTransaction,
   }, { idempotencyKey });
 }
 
@@ -222,4 +237,96 @@ export function salonAccountState(acct) {
     chargesEnabled: Boolean(acct.charges_enabled),
     detailsSubmitted: Boolean(acct.details_submitted),
   };
+}
+
+// ── Card on file ─────────────────────────────────────────────────────────
+
+/** The guest as a Stripe customer; one per contact, however often it is asked. */
+export function createCustomer({ name, email, phone, tenantId, contactId }) {
+  return call('POST', '/customers', {
+    name, email, phone, metadata: { tenant_id: tenantId, contact_id: contactId },
+  }, { idempotencyKey: `cus-${contactId}` });
+}
+
+/** Stripe's hosted page that saves a card without charging it. */
+export function createSetupCheckout({ customer, successUrl, cancelUrl, expiresAt, consentText, metadata }) {
+  return call('POST', '/checkout/sessions', {
+    mode: 'setup',
+    customer,
+    currency: 'usd',
+    payment_method_types: ['card'],
+    success_url: successUrl,
+    cancel_url: cancelUrl,
+    expires_at: expiresAt,
+    // The guest sees the fee policy beside the button they press.
+    custom_text: { submit: { message: consentText } },
+    setup_intent_data: { metadata },
+    metadata,
+  });
+}
+
+/** The finished session with the saved card, which is how the webhook learns its id. */
+export function getCheckoutSession(id) {
+  return call('GET', `/checkout/sessions/${encodeURIComponent(id)}`, { expand: ['setup_intent.payment_method'] });
+}
+
+/** A charge with the guest absent (a no-show fee). The key makes a retry the same charge. */
+export function chargeOffSession({ customer, paymentMethod, amountCents, group, metadata, idempotencyKey }) {
+  return call('POST', '/payment_intents', {
+    amount: amountCents,
+    currency: 'usd',
+    customer,
+    payment_method: paymentMethod,
+    confirm: true,
+    off_session: true,
+    transfer_group: group,
+    metadata,
+  }, { idempotencyKey });
+}
+
+/** A charge with its balance transaction, for the fee Stripe took. */
+export function getCharge(id) {
+  return call('GET', `/charges/${encodeURIComponent(id)}`, { expand: ['balance_transaction'] });
+}
+
+export function refundCharge({ charge, amountCents, idempotencyKey }) {
+  return call('POST', '/refunds', { charge, amount: amountCents }, { idempotencyKey });
+}
+
+/** Takes back part or all of a split sent to a stylist. */
+export function reverseTransfer({ transfer, amountCents, idempotencyKey }) {
+  return call('POST', `/transfers/${encodeURIComponent(transfer)}/reversals`, { amount: amountCents }, { idempotencyKey });
+}
+
+/**
+ * Proves a webhook came from Stripe: HMAC-SHA256 of `${t}.${raw body}` with
+ * the endpoint's secret, against any v1 in the header, within a few minutes
+ * (a captured request cannot be replayed later). Throws `bad_signature`.
+ * `raw` must be the bytes as received; a re-serialised body never matches.
+ */
+export function verifyWebhook(raw, sigHeader, secret, nowSec, toleranceSec = 300) {
+  const fail = (why) => new StripeError(`Webhook signature not accepted (${why}).`, { code: 'bad_signature' });
+  if (!secret) throw fail('no secret');
+  let t = null;
+  const sigs = [];
+  for (const part of String(sigHeader || '').split(',')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    const v = part.slice(i + 1).trim();
+    if (k === 't') t = v;
+    else if (k === 'v1') sigs.push(v);
+  }
+  if (!t || !/^\d+$/.test(t)) throw fail('no timestamp');
+  if (!sigs.length) throw fail('no v1 signature');
+  if (Math.abs(nowSec - Number(t)) > toleranceSec) throw fail('too old');
+  const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
+  const want = createHmac('sha256', secret).update(`${t}.${text}`).digest();
+  // timingSafeEqual throws on unequal lengths, so a short one is a plain miss.
+  const ok = sigs.some((s) => {
+    const got = Buffer.from(s, 'hex');
+    return got.length === want.length && timingSafeEqual(got, want);
+  });
+  if (!ok) throw fail('mismatch');
+  try { return JSON.parse(text); } catch { throw fail('not json'); }
 }

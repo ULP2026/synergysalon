@@ -161,6 +161,19 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
     const acct = stored.stripe_account_id;
     r = await call(n, 'POST', { action: 'connect' });
     assert.equal(stripe.accounts.size, 1, 'connecting again reuses her account');
+    // Controller keys, not `type`, and a key per login so a double tap makes one account.
+    const made = stripe.calls.filter((x) => x.method === 'POST' && x.path === '/accounts');
+    assert.equal(made.length, 1);
+    assert.equal(made[0].params.type, undefined);
+    assert.equal(made[0].params.controller.stripe_dashboard.type, 'express');
+    assert.equal(made[0].params.controller.fees.payer, 'application');
+    assert.equal(made[0].params.controller.losses.payments, 'application');
+    assert.equal(made[0].params.controller.requirement_collection, 'stripe');
+    assert.equal(made[0].headers['Idempotency-Key'], `acct-${nina.id}`);
+    const links = stripe.calls.filter((x) => x.path === '/account_links');
+    assert.equal(links.length, 2, 'two connects, two fresh links');
+    assert.ok(links.every((l) => l.params.type === 'account_onboarding' && l.params.collect === 'eventually_due'));
+    assert.match(links[0].params.return_url, /\/settings\?tab=money&stripe=return$/);
 
     // Set up but not yet payable: still nothing moves.
     r = await call(n, 'POST', { action: 'cashout' });
