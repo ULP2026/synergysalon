@@ -50,6 +50,11 @@ test('commission ignores rent due; bad input throws', () => {
   assert.throws(() => splitCharge({ ...base, grossCents: 1.5, arrangement: com60 }), TypeError);
   assert.throws(() => splitCharge({ ...base, grossCents: -1, arrangement: com60 }), TypeError);
 });
+test('a Stripe fee bigger than the charge is refused, not booked as a salon loss', () => {
+  assert.throws(() => splitCharge({ grossCents: 300, stripeFeeCents: 301, arrangement: com60 }), RangeError);
+  assert.deepEqual(splitCharge({ grossCents: 300, stripeFeeCents: 300, arrangement: com60 }),
+    { salonCents: 0, stylistCents: 0, rentCents: 0, platformCents: 0 });
+});
 test('the invariant holds for 200 seeded inputs', () => {
   let s = 12345;
   const rnd = (max) => { s = (s * 1103515245 + 12345) % 2147483648; return s % (max + 1); };
@@ -58,7 +63,9 @@ test('the invariant holds for 200 seeded inputs', () => {
     const arrangement = i % 2 ? { payType: 'commission', stylistPct: rnd(100) } : rent;
     const input = {
       grossCents, stripeFeeCents: rnd(grossCents), arrangement,
-      rentDueCents: rnd(2 * grossCents), platformDueCents: rnd(2 * grossCents),
+      // Up to half the charge, so most draws leave the stylist something and
+      // the partial-withholding branches are exercised, not only "takes all".
+      rentDueCents: rnd(Math.floor(grossCents / 2)), platformDueCents: rnd(Math.floor(grossCents / 2)),
     };
     const r = splitCharge(input);
     for (const v of Object.values(r)) assert.ok(Number.isInteger(v) && v >= 0, JSON.stringify([input, r]));

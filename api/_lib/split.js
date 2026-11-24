@@ -13,6 +13,10 @@ export function splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCe
   for (const n of [grossCents, stripeFeeCents, rentDueCents, platformDueCents]) {
     if (!cents(n)) throw new TypeError('Amounts must be whole cents, zero or more.');
   }
+  // Stripe never takes more than it charged; a fee above the gross means the
+  // figures are mixed up (another charge's fee, dollars for cents), and
+  // splitting them would quietly book the difference as the salon's loss.
+  if (stripeFeeCents > grossCents) throw new RangeError('The Stripe fee cannot be more than the charge.');
   if (!arrangement || (arrangement.payType !== 'commission' && arrangement.payType !== 'booth_renter')) {
     throw new Error("Set the stylist's pay arrangement first.");
   }
