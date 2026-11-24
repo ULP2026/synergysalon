@@ -88,21 +88,22 @@ test('isLateCancel and noShowFlagOpen', () => {
 });
 
 test('paySettingsFrom defaults and falls back on bad values', () => {
-  assert.deepEqual(paySettingsFrom(null), { disputeFeePayer: 'salon', serviceFeePayer: 'stylist', refundFeePayer: 'stylist', rentCarryForward: true });
+  assert.deepEqual(paySettingsFrom(null), { disputeFeePayer: 'salon', rentCarryForward: true });
   assert.deepEqual(
-    paySettingsFrom({ disputeFeePayer: 'platform', serviceFeePayer: 'salon', refundFeePayer: 'platform', rentCarryForward: false }),
-    { disputeFeePayer: 'platform', serviceFeePayer: 'salon', refundFeePayer: 'platform', rentCarryForward: false },
+    paySettingsFrom({ disputeFeePayer: 'platform', rentCarryForward: false }),
+    { disputeFeePayer: 'platform', rentCarryForward: false },
   );
-  assert.equal(paySettingsFrom({ disputeFeePayer: 'nobody', refundFeePayer: 'salon' }).disputeFeePayer, 'salon');
-  assert.equal(paySettingsFrom({ refundFeePayer: 'salon' }).refundFeePayer, 'stylist');
+  assert.equal(paySettingsFrom({ disputeFeePayer: 'nobody' }).disputeFeePayer, 'salon');
+  // Decided, not configurable: a stored value for either is ignored.
+  assert.deepEqual(paySettingsFrom({ serviceFeePayer: 'salon', refundFeePayer: 'platform' }), { disputeFeePayer: 'salon', rentCarryForward: true });
 });
 
 test('paySettingsPatch refuses what it does not know instead of resetting it', () => {
   assert.deepEqual(paySettingsPatch({ disputeFeePayer: 'platform' }).patch, { disputeFeePayer: 'platform' });
   assert.deepEqual(paySettingsPatch({ rentCarryForward: false }).patch, { rentCarryForward: false });
-  assert.match(paySettingsPatch({ refundFeePayer: 'nobody' }).error, /refund/i);
+  assert.match(paySettingsPatch({ refundFeePayer: 'platform' }).error, /Unknown pay setting: refundFeePayer/);
   assert.match(paySettingsPatch({ disputeFeePayer: 'Salon' }).error, /dispute/i);
-  assert.match(paySettingsPatch({ serviceFeePayer: 'platform' }).error, /service/i);
+  assert.match(paySettingsPatch({ serviceFeePayer: 'salon' }).error, /Unknown pay setting: serviceFeePayer/);
   assert.match(paySettingsPatch({ rentCarryForward: 'yes' }).error, /carry/i);
   assert.match(paySettingsPatch({ rentCarry: true }).error, /rentCarry/);
   for (const bad of [null, 'x', [], 3]) assert.ok(paySettingsPatch(bad).error, JSON.stringify(bad));

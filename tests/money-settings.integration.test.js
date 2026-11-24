@@ -78,7 +78,7 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.policy, { on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
     assert.equal(r.body.policyActive, false);
-    assert.deepEqual(r.body.paySettings, { disputeFeePayer: 'salon', serviceFeePayer: 'stylist', refundFeePayer: 'stylist', rentCarryForward: true });
+    assert.deepEqual(r.body.paySettings, { disputeFeePayer: 'salon', rentCarryForward: true });
 
     // A stylist cannot change anything.
     r = await call(n, 'PATCH', { policy: { on: true, feeCents: 2500, windowHours: 24, graceMin: 20 } });
@@ -147,14 +147,12 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     // Pay settings merge; an unknown value is refused, not reset to the default.
     r = await call(o, 'PATCH', { paySettings: { disputeFeePayer: 'platform' } });
     assert.equal(r.body.paySettings.disputeFeePayer, 'platform');
-    r = await call(o, 'PATCH', { paySettings: { refundFeePayer: 'platform' } });
-    assert.equal(r.status, 200);
-    for (const bad of [{ refundFeePayer: 'nobody' }, { disputeFeePayer: 'everyone' }, { rentCarryForward: 'no' }, { carry: true }, null]) {
+    for (const bad of [{ refundFeePayer: 'platform' }, { serviceFeePayer: 'salon' }, { refundFeePayer: 'nobody' }, { disputeFeePayer: 'everyone' }, { rentCarryForward: 'no' }, { carry: true }, null]) {
       r = await call(o, 'PATCH', { paySettings: bad });
       assert.equal(r.status, 400, JSON.stringify(bad));
     }
     r = await call(o, 'PATCH', { paySettings: { rentCarryForward: false } });
-    assert.deepEqual(r.body.paySettings, { disputeFeePayer: 'platform', serviceFeePayer: 'stylist', refundFeePayer: 'platform', rentCarryForward: false });
+    assert.deepEqual(r.body.paySettings, { disputeFeePayer: 'platform', rentCarryForward: false });
 
     // Arrangements. A start typed far in the past only fixes the weekday:
     // rent is owed from the week holding today, not from 2024.

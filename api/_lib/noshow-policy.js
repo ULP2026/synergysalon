@@ -113,8 +113,6 @@ const oneOf = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
 
 const PAYERS = {
   disputeFeePayer: { allowed: ['salon', 'stylist', 'platform'], label: 'dispute fee' },
-  serviceFeePayer: { allowed: ['stylist', 'salon'], label: 'service fee' },
-  refundFeePayer: { allowed: ['stylist', 'platform'], label: 'refund fee' },
 };
 
 /**
@@ -139,13 +137,15 @@ export function paySettingsPatch(raw) {
   return { patch };
 }
 
-/** Who bears each Stripe cost, as read back; a stored value it does not know reads as the default. */
+/**
+ * Who bears each Stripe cost that is still a choice, as read back. The service
+ * fee and the refund fee are not: the stylist always carries both, so there is
+ * no setting to store and a stored one is ignored.
+ *  a stored value it does not know reads as the default. */
 export function paySettingsFrom(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
     disputeFeePayer: oneOf(r.disputeFeePayer, ['salon', 'stylist', 'platform'], 'salon'),
-    serviceFeePayer: oneOf(r.serviceFeePayer, ['stylist', 'salon'], 'stylist'),
-    refundFeePayer: oneOf(r.refundFeePayer, ['stylist', 'platform'], 'stylist'),
     rentCarryForward: typeof r.rentCarryForward === 'boolean' ? r.rentCarryForward : true,
   };
 }
