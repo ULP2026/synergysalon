@@ -90,10 +90,19 @@ test('a whole-cent commission is exact', () => {
   assert.equal(r.salonCents, 4000);
   assert.equal(r.stylistCents, 6000);
 });
-test('a reversal that is an exact half-cent rounds up', () => {
-  // Half of a 1-cent transfer is 0.5, and 253 of 750 refunded by 375 is 126.5: both round up.
-  const out = reversalsFor([{ kind: 'stylist', amount_cents: 1 }], 1, 2);
-  assert.equal(out[0].cents, 1);
-  const out2 = reversalsFor([{ kind: 'stylist', amount_cents: 253 }, { kind: 'salon', amount_cents: 497 }], 375, 750);
-  assert.deepEqual(out2.map((x) => x.cents), [127, 249]);
+const total = (xs) => xs.reduce((n, x) => n + x.cents, 0);
+test('reversals never add up to more than the refund', () => {
+  // Two 1-cent transfers on a 2-cent charge, 1 refunded: rounding each half up would reverse 2.
+  const a = reversalsFor([{ kind: 'stylist', amount_cents: 1 }, { kind: 'salon', amount_cents: 1 }], 1, 2);
+  assert.equal(total(a), 1);
+  // 253 + 497 of 750, 375 refunded: 126.5 and 248.5; the spare cent goes to the larger transfer.
+  const b = reversalsFor([{ kind: 'stylist', amount_cents: 253 }, { kind: 'salon', amount_cents: 497 }], 375, 750);
+  assert.deepEqual(b.map((x) => x.cents), [126, 249]);
+  assert.equal(total(b), 375);
+});
+test('reversals are capped at what is left on each transfer, and huge amounts do not overflow', () => {
+  const a = reversalsFor([{ kind: 'stylist', amount_cents: 100, reversed_cents: 90 }, { kind: 'salon', amount_cents: 100 }], 100, 200);
+  assert.deepEqual(a.map((x) => x.cents), [10, 50]);
+  const big = reversalsFor([{ kind: 'stylist', amount_cents: 9e15 }], 9e15, 9e15);
+  assert.equal(big[0].cents, 9e15);
 });

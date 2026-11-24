@@ -130,6 +130,11 @@ test('a negative adjustment lowers rent due, carried forward or not', { skip }, 
   });
 });
 
+const sums = (st) => ({
+  owed: st.periods.reduce((n, p) => n + p.owedCents, 0),
+  withheld: st.periods.reduce((n, p) => n + p.withheldCents, 0),
+});
+
 test('rentStatement reconciles with the amount due after a payment and an adjustment', { skip }, async () => {
   await withStylist('week', '2026-11-02', async (c, s) => {
     await accrueRent(c, s, NOW);
@@ -143,9 +148,47 @@ test('rentStatement reconciles with the amount due after a payment and an adjust
       { periodStart: '2026-11-09', owedCents: 20000, withheldCents: 5000 },
       { periodStart: '2026-11-02', owedCents: 20000, withheldCents: 9680 },
     ]);
-    const owed = st.periods.reduce((n, p) => n + p.owedCents, 0);
-    const withheld = st.periods.reduce((n, p) => n + p.withheldCents, 0);
-    assert.equal(owed - withheld, st.dueCents);
+    const { owed, withheld } = sums(st);
+    assert.equal(st.otherCents, 0);
+    assert.equal(Math.max(0, owed - withheld + st.otherCents), st.dueCents);
+    assert.equal(st.dueCents, 60000 - 9680 - 5000 - 2300);
+  });
+});
+
+test('a payment with no period is in otherCents and the statement still reconciles', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    await row(c, s, 'salon', 'payment', null, -7000);
+    await row(c, s, 'salon', 'payment', '2026-11-09', -1000);
+    const st = await rentStatement(c, s.id, NOW, { carryForward: true });
+    assert.equal(st.otherCents, -7000);
+    const { owed, withheld } = sums(st);
+    assert.equal(Math.max(0, owed - withheld + st.otherCents), st.dueCents);
+    assert.equal(st.dueCents, 52000);
+    assert.equal(st.balanceCents, 52000);
+  });
+});
+
+test('an overpayment is a negative balance and nothing due', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    await row(c, s, 'salon', 'payment', '2026-11-16', -65000);
+    const st = await rentStatement(c, s.id, NOW, { carryForward: true });
+    assert.equal(st.balanceCents, -5000);
+    assert.equal(st.dueCents, 0);
+  });
+});
+
+test('carry forward off: the statement names the current period and reconciles with it', { skip }, async () => {
+  await withStylist('week', '2026-11-02', async (c, s) => {
+    await accrueRent(c, s, NOW);
+    await row(c, s, 'salon', 'payment', '2026-11-09', -5000);
+    await row(c, s, 'salon', 'payment', '2026-11-16', -4000);
+    const st = await rentStatement(c, s.id, NOW, { carryForward: false });
+    assert.equal(st.currentPeriodStart, '2026-11-16');
+    const cur = st.periods.find((p) => p.periodStart === st.currentPeriodStart);
+    assert.equal(Math.max(0, cur.owedCents - cur.withheldCents), st.dueCents);
+    assert.equal(st.dueCents, 16000);
   });
 });
 

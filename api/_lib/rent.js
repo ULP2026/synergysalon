@@ -156,9 +156,14 @@ export async function ledgerDue(db, stylistId, now, { carryForward = true, timeZ
 }
 
 /**
- * Withheld is every non-accrual salon row of the period (holdbacks, restores,
- * rent paid outside the app, adjustments), so owed less withheld across the
- * periods is exactly what ledgerDue says is due with carry-forward on.
+ * Withheld is every non-accrual salon row inside a period that has an accrual
+ * (holdbacks, restores, rent paid outside the app, adjustments). Rows outside
+ * any such period (no period_start, or one nobody accrued) come back as
+ * otherCents, so with carry-forward on
+ * max(0, sum(owed - withheld) + otherCents) is dueCents. balanceCents is the
+ * signed salon total before clamping (negative is an overpayment).
+ * With carry-forward off, dueCents is the current period's owed less withheld
+ * (floored at 0), and currentPeriodStart names it.
  */
 export async function rentStatement(db, stylistId, now, { carryForward = true, timeZone = 'UTC' } = {}) {
   const { rows } = await db.query(
@@ -172,9 +177,23 @@ export async function rentStatement(db, stylistId, now, { carryForward = true, t
       ORDER BY period_start DESC`,
     [stylistId],
   );
+  const { rows: [tot] } = await db.query(
+    `SELECT coalesce(sum(amount_cents), 0)::int AS balance,
+            coalesce(sum(amount_cents) FILTER (WHERE kind <> 'accrual' AND (period_start IS NULL OR period_start NOT IN (
+              SELECT period_start FROM holdback_ledger
+               WHERE stylist_id = $1::uuid AND owed_to = 'salon' AND kind = 'accrual'))), 0)::int AS other
+       FROM holdback_ledger WHERE stylist_id = $1::uuid AND owed_to = 'salon'`,
+    [stylistId],
+  );
+  const sched = await scheduleOf(db, stylistId);
+  const currentPeriodStart = sched.rent_period && sched.rent_starts_on
+    ? periodStarts(sched.rent_period, sched.rent_starts_on, now, { timeZone }).at(-1) || null : null;
   const { rentCents } = await ledgerDue(db, stylistId, now, { carryForward, timeZone });
   return {
     periods: rows.map((r) => ({ periodStart: r.p, owedCents: r.owed, withheldCents: r.withheld })),
+    otherCents: tot.other,
+    balanceCents: tot.balance,
+    currentPeriodStart,
     dueCents: rentCents,
   };
 }

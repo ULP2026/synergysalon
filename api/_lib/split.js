@@ -37,11 +37,38 @@ export function splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCe
   return { salonCents, stylistCents, rentCents, platformCents };
 }
 
-/** Proportional reversal per transfer, never more than is left on it. */
+/**
+ * Proportional reversal per transfer, never more than is left on it. The total
+ * is the refund's share of what was transferred, rounded half up once; it is
+ * then split by largest remainder, so the parts add up to exactly the total
+ * (rounding each transfer on its own can reverse more than was refunded).
+ * Ties go to the larger transfer, then to input order. BigInt keeps the
+ * products exact at any size.
+ */
 export function reversalsFor(transfers, refundCents, grossCents) {
-  return transfers.map((t) => {
-    const share = grossCents > 0 ? Math.floor((t.amount_cents * refundCents * 2 + grossCents) / (2 * grossCents)) : 0;
+  const gross = BigInt(grossCents);
+  const refund = BigInt(refundCents);
+  const amounts = transfers.map((t) => BigInt(t.amount_cents));
+  const sum = amounts.reduce((n, a) => n + a, 0n);
+  const shares = amounts.map(() => 0n);
+  if (gross > 0n) {
+    const totalToReverse = (sum * refund * 2n + gross) / (2n * gross);
+    const parts = amounts.map((a, i) => ({ i, a, floor: (a * refund) / gross, rem: (a * refund) % gross }));
+    let spare = totalToReverse - parts.reduce((n, p) => n + p.floor, 0n);
+    for (const p of parts) shares[p.i] = p.floor;
+    const order = [...parts].sort((x, y) => {
+      if (x.rem !== y.rem) return x.rem > y.rem ? -1 : 1;
+      if (x.a !== y.a) return x.a > y.a ? -1 : 1;
+      return x.i - y.i;
+    });
+    for (const p of order) {
+      if (spare <= 0n) break;
+      shares[p.i] += 1n;
+      spare -= 1n;
+    }
+  }
+  return transfers.map((t, i) => {
     const left = t.amount_cents - (t.reversed_cents || 0);
-    return { kind: t.kind, cents: Math.max(0, Math.min(share, left)) };
+    return { kind: t.kind, cents: Math.max(0, Math.min(Number(shares[i]), left)) };
   });
 }
