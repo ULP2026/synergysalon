@@ -15,8 +15,9 @@
  *          `canReview` saying whether they may act. Outside it is 404.
  *   PATCH  {fee: id, action: 'approve'|'waive'|'retry'}: the owner, admins,
  *          and a manager on their own chair; anyone else 403.
- *   PATCH  {fee: id, action: 'refund', amountCents}: the owner and admins
- *          only (settlement.js); a manager is 403.
+ *   PATCH  {fee: id, action: 'refund', amountCents} and {fee: id, action:
+ *          'resend'} (a paid fee's unsent shares sent again): the owner and
+ *          admins only (settlement.js); a manager is 403.
  *
  * Every PATCH reads what it changes under SELECT ... FOR UPDATE in one
  * transaction: two owners saving at once must not each merge onto the same
@@ -35,7 +36,7 @@ import {
 } from '../../_lib/noshow-policy.js';
 import { accrueRent, ledgerDue, salonToday } from '../../_lib/rent.js';
 import { chairOf, seesAll } from '../../_lib/scope.js';
-import { refundFee } from '../../_lib/settlement.js';
+import { refundFee, resendFee } from '../../_lib/settlement.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 
 const STYLIST_ROW = `s.id, s.tenant_id, s.slug, s.name, s.pay_type, s.stylist_pct, s.rent_cents, s.rent_period,
@@ -146,9 +147,10 @@ export default handler({
         waive: (t, u, id) => waiveFee(t, u, id),
         // A number of cents as sent: refundFee refuses anything but a whole one.
         refund: (t, u, id) => refundFee(t, u, id, body.amountCents),
+        resend: (t, u, id) => resendFee(t, u, id),
       };
       // Own keys only: "constructor" is on every object.
-      if (!Object.hasOwn(actions, String(body.action))) throw new HttpError(400, 'Choose approve, waive, retry or refund.');
+      if (!Object.hasOwn(actions, String(body.action))) throw new HttpError(400, 'Choose approve, waive, retry, refund or resend.');
       const decide = actions[body.action];
       const tenant = await tenantForUser(user);
       await ensureSchema();

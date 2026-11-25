@@ -46,6 +46,7 @@ const STYLIST_ACCT = 'acct_zz_cof_settle_stylist';
 const PM = 'pm_zz_cof_settle';
 const CUS = 'cus_zz_cof_settle';
 const SECRET = 'whsec_test_zz';
+const INBOX = 'zz-cof-settle-inbox@example.com';
 const SENDERS = ['RESEND_API_KEY', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET', 'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'ANTHROPIC_API_KEY'];
 
@@ -58,6 +59,15 @@ function quietEnv() {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   };
+}
+
+/** Every email the app tries to send is kept here; the client is a stand-in, so nothing leaves. */
+function mailbox() {
+  const mails = [];
+  const savedClient = globalThis.__synergyResend;
+  process.env.RESEND_API_KEY = 're_test_zz';
+  globalThis.__synergyResend = { emails: { send: async (m) => { mails.push(m); return { data: { id: 'zz' }, error: null }; } } };
+  return { mails, restore() { globalThis.__synergyResend = savedClient; } };
 }
 
 function respond(resolve) {
@@ -121,10 +131,10 @@ const day = (n) => today().plus({ days: n }).toISODate();
 async function setup(db, { salonAccount = SALON_ACCT, paySettings = {} } = {}) {
   await ensureSchema();
   const { rows: [t] } = await db.query(
-    `INSERT INTO tenants (slug, name, timezone, stripe_account_id, noshow_policy, pay_settings)
-     VALUES ($1::text, 'ZZ Cof Settle Salon', $2::text, $3::text, $4::jsonb, $5::jsonb)
+    `INSERT INTO tenants (slug, name, timezone, stripe_account_id, noshow_policy, pay_settings, reply_to)
+     VALUES ($1::text, 'ZZ Cof Settle Salon', $2::text, $3::text, $4::jsonb, $5::jsonb, $6::text)
      RETURNING id, slug, name, timezone`,
-    [TENANT, TZ, salonAccount, JSON.stringify(POLICY), JSON.stringify(paySettings)],
+    [TENANT, TZ, salonAccount, JSON.stringify(POLICY), JSON.stringify(paySettings), INBOX],
   );
   const person = async (key, role, account = null) => (await db.query(
     `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at, stripe_account_id)
@@ -223,7 +233,7 @@ const succeeded = (f, { fee, pi, charge }, { attempt = fee.attempts, id = eventI
  */
 function stripe(state) {
   Object.assign(state, {
-    calls: [], charges: {}, transfers: new Map(), reversals: new Map(), refunds: new Map(), disputes: {},
+    calls: [], charges: {}, transfers: new Map(), reversals: new Map(), refunds: new Map(), disputes: {}, intents: {},
   });
   setStripeTransport(async (method, path, params, headers) => {
     const key = headers['Idempotency-Key'] || null;
@@ -237,6 +247,16 @@ function stripe(state) {
     }
     if (method === 'GET' && path.startsWith('/disputes/')) return state.disputes[decodeURIComponent(path.slice(10))];
     if (method === 'POST' && path === '/payment_intents') return state.paymentIntent(params);
+    const intent = path.match(/^\/payment_intents\/([^/]+)(\/cancel)?$/);
+    if (intent) {
+      if (state.intentsDown) throw new TypeError('fetch failed');
+      const id = decodeURIComponent(intent[1]);
+      if (!state.intents[id]) throw new StripeError('No such payment_intent', { status: 404, code: 'resource_missing' });
+      if (method === 'POST' && intent[2]) state.intents[id].status = 'canceled';
+      return state.intents[id];
+    }
+    // A share Stripe refuses for good, before it makes anything.
+    if (state.refuse?.(call)) throw new StripeError('This account cannot receive transfers.', { status: 400, type: 'invalid_request_error' });
     if (method === 'POST' && path === '/transfers') {
       if (!state.transfers.has(key)) state.transfers.set(key, { id: `tr_zz_cof_${state.transfers.size + 1}`, ...params });
       lose();
@@ -249,7 +269,10 @@ function stripe(state) {
       return state.reversals.get(key);
     }
     if (method === 'POST' && path === '/refunds') {
-      if (!state.refunds.has(key)) state.refunds.set(key, { id: `re_zz_cof_${state.refunds.size + 1}`, ...params });
+      if (!state.refunds.has(key)) {
+        state.refunds.set(key, { id: `re_zz_cof_${state.refunds.size + 1}`, ...params });
+        if (state.charges[params.charge]) state.charges[params.charge].amount_refunded += params.amount;
+      }
       lose();
       return state.refunds.get(key);
     }
@@ -258,17 +281,17 @@ function stripe(state) {
 }
 
 /** Stripe's record of the fee's charge, with what it took (its balance transaction). */
-const charged = (state, { charge, pi }, stripeFee = STRIPE_FEE) => {
+const charged = (state, { charge, pi }, { stripeFee = STRIPE_FEE, at = new Date() } = {}) => {
   state.charges[charge] = {
-    id: charge, object: 'charge', amount: FEE, currency: 'usd', payment_intent: pi,
-    created: Math.floor(Date.now() / 1000), balance_transaction: { id: `txn_${charge}`, fee: stripeFee },
+    id: charge, object: 'charge', amount: FEE, amount_refunded: 0, currency: 'usd', payment_intent: pi,
+    created: Math.floor(at.getTime() / 1000), balance_transaction: { id: `txn_${charge}`, fee: stripeFee },
   };
 };
 
 const posts = (state, path) => state.calls.filter((c) => c.method === 'POST' && c.path === path);
 const reversalCalls = (state) => state.calls.filter((c) => c.method === 'POST' && /\/reversals$/.test(c.path));
 const feeRow = async (db, id) => (await db.query('SELECT * FROM fee_charges WHERE id = $1::uuid', [id])).rows[0];
-/** The fee's shares by kind: [amount, destination, sent?, reversed]. */
+/** The fee's shares by kind. */
 async function shares(db, feeId) {
   const { rows } = await db.query('SELECT * FROM fee_transfers WHERE fee_charge_id = $1::uuid ORDER BY kind', [feeId]);
   return Object.fromEntries(rows.map((r) => [r.kind, {
@@ -292,7 +315,8 @@ async function withFixtures(opts, body) {
   const db = pool();
   await cleanup(db);
   const restoreEnv = quietEnv();
-  const state = {};
+  const box = mailbox();
+  const state = { box };
   setGoogleReaderForTests(async () => []);
   setGooglePushForTests(async () => ({ id: 'zz' }));
   try {
@@ -301,6 +325,7 @@ async function withFixtures(opts, body) {
     await body(db, f, state);
   } finally {
     setStripeTransport(null);
+    box.restore();
     setGoogleReaderForTests(null);
     setGooglePushForTests(null);
     restoreEnv();
@@ -524,11 +549,16 @@ test('a success whose approve reply was lost is found by its attempt; a stale on
     charged(state, stale);
     const r1 = await hook(succeeded(f, stale, { attempt: 1 }));
     assert.equal(r1.status, 200, JSON.stringify(r1.body));
-    assert.equal(r1.body.result, 'ignored');
+    assert.equal(r1.body.result, 'stale_attempt_paid');
     let row = await feeRow(db, c.fee.id);
     assert.equal(row.status, 'charging', 'an earlier attempt never settles a later one');
     assert.equal(row.payment_intent_id, null);
+    assert.equal(row.error, 'stale_attempt_paid', 'the guest paid twice: a person must look');
     assert.equal(state.calls.length, 0, 'not even read from Stripe');
+    assert.equal(state.box.mails.length, 1, 'the salon is told');
+    assert.ok(state.box.mails[0].text.includes('An earlier try at this fee went through'));
+    assert.equal((await hook(succeeded(f, stale, { attempt: 1 }))).status, 200);
+    assert.equal(state.box.mails.length, 1, 'once');
 
     // Metadata that is not the app's own finds nothing.
     const forged = succeeded(f, c);
@@ -539,6 +569,7 @@ test('a success whose approve reply was lost is found by its attempt; a stale on
     row = await feeRow(db, c.fee.id);
     assert.equal(row.status, 'succeeded');
     assert.equal(row.payment_intent_id, c.pi, 'the PaymentIntent is kept from then on');
+    assert.equal(row.error, 'stale_attempt_paid', 'kept until a person acts');
     assert.equal((await shares(db, c.fee.id)).stylist.amount, 5680);
   });
 });
@@ -712,7 +743,7 @@ test('Luis\'s refund case: a half refund charges the stylist half the Stripe fee
   });
 });
 
-test('a refund that fails half way is the same refund when tried again, and Stripe makes it once', { skip }, async () => {
+test('a refund that fails half way is booked by the next try, which refunds nothing more', { skip }, async () => {
   await withFixtures({}, async (db, f, state) => {
     await arrange(db, f, commission);
     const c = await chargingFee(db, f);
@@ -724,13 +755,242 @@ test('a refund that fails half way is the same refund when tried again, and Stri
     assert.equal(r1.status, 502, JSON.stringify(r1.body));
     assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 0, 'rolled back');
 
+    assert.equal((await feeRow(db, c.fee.id)).refund_target_cents, 5000, 'the app remembers it asked');
+
     const r2 = await refund(f, 'owner', c.fee.id, 5000);
-    assert.equal(r2.status, 200, JSON.stringify(r2.body));
+    assert.equal(r2.status, 409, JSON.stringify(r2.body));
+    assert.equal(r2.body.error, 'That refund already went through.');
     assert.equal(state.refunds.size, 1, 'one refund at Stripe');
+    assert.equal(posts(state, '/refunds').length, 1, 'not even asked for again');
     assert.equal(state.reversals.size, 2, 'one reversal of each share');
-    assert.deepEqual(new Set(posts(state, '/refunds').map((x) => x.key)), new Set([`fee-${c.fee.id}-refund-5000`]));
-    assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 5000);
+    const row = await feeRow(db, c.fee.id);
+    assert.equal(row.refunded_cents, 5000, 'booked by the second try');
+    assert.equal(row.refund_target_cents, null);
     assert.equal((await ledger(db, f, "kind = 'refund_fee'")).length, 1);
+  });
+});
+
+// ── Fix round 1 ──────────────────────────────────────────────────────────
+
+const refundedEvent = (c, amountRefunded) => ({
+  id: eventId(), type: 'charge.refunded',
+  data: { object: { id: c.charge, object: 'charge', amount: FEE, amount_refunded: amountRefunded, payment_intent: c.pi } },
+});
+
+test('a refund whose answer was lost, then booked by its webhook, is not made again; another salon\'s fee is not found', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    // Stripe refunds, and the answer never arrives.
+    state.cutOff = (call) => call.path === '/refunds';
+    const r1 = await refund(f, 'owner', c.fee.id, 5000);
+    assert.equal(r1.status, 502, JSON.stringify(r1.body));
+    let row = await feeRow(db, c.fee.id);
+    assert.deepEqual([row.refunded_cents, row.refund_target_cents], [0, 5000]);
+
+    // Stripe's webhook for it arrives first and books it.
+    const w = await hook(refundedEvent(c, 5000));
+    assert.equal(w.status, 200, JSON.stringify(w.body));
+    assert.equal(w.body.result, 'refund');
+    assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 5000);
+
+    // The owner presses Refund again.
+    const r2 = await refund(f, 'owner', c.fee.id, 5000);
+    assert.equal(r2.status, 409, JSON.stringify(r2.body));
+    assert.equal(r2.body.error, 'That refund already went through.');
+    assert.equal(state.refunds.size, 1, 'no second refund at Stripe');
+    assert.equal(posts(state, '/refunds').length, 1);
+    assert.equal(reversalCalls(state).length, 2, 'reversed once');
+    row = await feeRow(db, c.fee.id);
+    assert.deepEqual([row.refunded_cents, row.refund_target_cents], [5000, null]);
+
+    // A real second half, asked for after that, goes.
+    const r3 = await refund(f, 'owner', c.fee.id, 5000);
+    assert.equal(r3.status, 200, JSON.stringify(r3.body));
+    assert.equal(state.refunds.size, 2);
+    assert.equal(r3.body.fee.status, 'refunded');
+
+    // Another salon's owner cannot reach this fee at all.
+    const { rows: [tb] } = await db.query(
+      `INSERT INTO tenants (slug, name, timezone) VALUES ('${TENANT}-b', 'ZZ Cof Settle B', $1::text) RETURNING id`, [TZ]);
+    const { rows: [ob] } = await db.query(
+      `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at)
+       VALUES ($1::uuid, $2::text, 'x', 'ZZ Cof Settle B owner', 'owner', now()) RETURNING *`, [tb.id, `${TENANT}-b-owner@example.com`]);
+    const other = await callRoute(moneyRoute, '/api/staff/money', { fee: c.fee.id, action: 'refund', amountCents: 100 },
+      'PATCH', await sessionFor(ob));
+    assert.equal(other.status, 404, JSON.stringify(other.body));
+    assert.equal(state.refunds.size, 2);
+  });
+});
+
+test('a refund made in Stripe\'s dashboard, its webhook not heard yet, is booked when the console asks, and not made again', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    state.charges[c.charge].amount_refunded = 3000;
+    const r = await refund(f, 'owner', c.fee.id, 3000);
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error, 'That refund already went through.');
+    assert.equal(posts(state, '/refunds').length, 0);
+    assert.deepEqual(reversalCalls(state).map((x) => x.params.amount), [1200, 1704], 'booked: salon and stylist by 30%');
+    assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 3000);
+    assert.equal((await hook(refundedEvent(c, 3000))).body.result, 'already');
+  });
+});
+
+test('a guest charged on a waived fee: the fee says so, the salon is told once, and a dashboard refund on it is left alone', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await db.query("UPDATE fee_charges SET status = 'waived' WHERE id = $1::uuid", [c.fee.id]);
+    charged(state, c);
+    const r = await hook(succeeded(f, c));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.result, 'paid_after_waive');
+    let row = await feeRow(db, c.fee.id);
+    assert.deepEqual([row.status, row.error, row.stripe_fee_cents], ['waived', 'paid_after_waive', null]);
+    assert.equal(posts(state, '/transfers').length, 0, 'nothing paid out');
+    assert.equal(state.box.mails.length, 1);
+    const [mail] = state.box.mails;
+    assert.equal(mail.to, INBOX);
+    assert.ok(mail.subject.includes(c.appt.ref));
+    assert.ok(mail.text.includes('The fee had been waived'));
+    assert.equal(`${mail.subject}\n${mail.text}\n${mail.html}`.includes('4242'), false, 'no card details');
+
+    assert.equal((await hook(succeeded(f, c))).status, 200, 'sent again under a new id');
+    assert.equal(state.box.mails.length, 1, 'told once');
+
+    const w = await hook(refundedEvent(c, FEE));
+    assert.equal(w.status, 200, 'never a 500 that Stripe would retry for days');
+    assert.equal(w.body.result, 'ignored');
+    row = await feeRow(db, c.fee.id);
+    assert.equal(row.refunded_cents, 0);
+  });
+});
+
+test('Try again cancels the old payment still waiting on the guest; a waive does too; a cancel that fails blocks neither', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await db.query("UPDATE fee_charges SET status = 'requires_action' WHERE id = $1::uuid", [c.fee.id]);
+    state.intents[c.pi] = { id: c.pi, object: 'payment_intent', status: 'requires_action' };
+    state.paymentIntent = (params) => ({ id: 'pi_zz_cof_settle_retry', object: 'payment_intent', status: 'processing', metadata: params.metadata });
+    const r = await money(f, 'owner', { fee: c.fee.id, action: 'retry' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(state.calls.map((x) => `${x.method} ${x.path}`),
+      [`GET /payment_intents/${c.pi}`, `POST /payment_intents/${c.pi}/cancel`, 'POST /payment_intents'],
+      'the old one is cancelled before the new charge');
+    assert.equal(state.intents[c.pi].status, 'canceled');
+    assert.equal((await feeRow(db, c.fee.id)).payment_intent_id, 'pi_zz_cof_settle_retry');
+
+    const w = await chargingFee(db, f);
+    await db.query("UPDATE fee_charges SET status = 'failed' WHERE id = $1::uuid", [w.fee.id]);
+    state.intents[w.pi] = { id: w.pi, object: 'payment_intent', status: 'requires_payment_method' };
+    assert.equal((await money(f, 'owner', { fee: w.fee.id, action: 'waive' })).status, 200);
+    assert.equal(state.intents[w.pi].status, 'canceled');
+
+    // One that has gone through is never cancelled.
+    const paid = await chargingFee(db, f);
+    await db.query("UPDATE fee_charges SET status = 'failed' WHERE id = $1::uuid", [paid.fee.id]);
+    state.intents[paid.pi] = { id: paid.pi, object: 'payment_intent', status: 'succeeded' };
+    assert.equal((await money(f, 'owner', { fee: paid.fee.id, action: 'waive' })).status, 200);
+    assert.equal(state.calls.filter((x) => x.path === `/payment_intents/${paid.pi}/cancel`).length, 0);
+
+    const x = await chargingFee(db, f);
+    await db.query("UPDATE fee_charges SET status = 'failed' WHERE id = $1::uuid", [x.fee.id]);
+    state.intentsDown = true;
+    const down = await money(f, 'owner', { fee: x.fee.id, action: 'waive' });
+    assert.equal(down.status, 200, JSON.stringify(down.body));
+    assert.equal((await feeRow(db, x.fee.id)).status, 'waived');
+  });
+});
+
+test('a share Stripe refuses for good does not hold up a refund; Resend sends what is still owed once, after the stylist fixes it', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    state.refuse = (call) => call.path === '/transfers' && call.params.destination === STYLIST_ACCT;
+    const r = await settle(f, state, c);
+    assert.equal(r.body.result, 'settled', 'a refusal is not retried by Stripe for days');
+    let s = await shares(db, c.fee.id);
+    assert.deepEqual([s.salon.transferId, s.stylist.transferId], ['tr_zz_cof_1', null]);
+    const { rows: [st] } = await db.query("SELECT send_error FROM fee_transfers WHERE fee_charge_id = $1::uuid AND kind = 'stylist'", [c.fee.id]);
+    assert.match(st.send_error, /cannot receive/);
+    assert.equal((await feeRow(db, c.fee.id)).error, 'payout_failed');
+
+    const back = await refund(f, 'owner', c.fee.id, 5000);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount]), [['/transfers/tr_zz_cof_1/reversals', 2000]],
+      'only the share that went is reversed at Stripe');
+    s = await shares(db, c.fee.id);
+    assert.deepEqual([s.stylist.amount, s.stylist.reversed], [5680, 2840], 'the unsent share is owed for less');
+
+    state.refuse = null;
+    assert.equal((await money(f, 'manager', { fee: c.fee.id, action: 'resend' })).status, 403);
+    const again = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.fee.error, null);
+    const toStylist = posts(state, '/transfers').filter((t) => t.key === `fee-${c.fee.id}-stylist`);
+    assert.deepEqual(toStylist.map((t) => [t.params.amount, t.params.destination]), [[5680, STYLIST_ACCT], [2840, STYLIST_ACCT]],
+      'refused once, then sent at what is still owed');
+    assert.equal(state.transfers.size, 2);
+    s = await shares(db, c.fee.id);
+    assert.equal(s.stylist.transferId, 'tr_zz_cof_2');
+    // 5680 + 4000 decided, 2840 + 2000 refunded: 2840 + 2000 paid out in all.
+    assert.equal(s.stylist.amount - s.stylist.reversed + s.salon.amount - s.salon.reversed, 9680 - 4840);
+
+    assert.equal((await money(f, 'owner', { fee: c.fee.id, action: 'resend' })).status, 200);
+    assert.equal(posts(state, '/transfers').length, 3, 'nothing sent twice');
+  });
+});
+
+test('Resend pays a share that was waiting for an account, once there is one', { skip }, async () => {
+  await withFixtures({ salonAccount: null }, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    assert.equal((await feeRow(db, c.fee.id)).error, 'payout_pending');
+    const early = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
+    assert.equal(early.status, 200, JSON.stringify(early.body));
+    assert.equal(early.body.fee.error, 'payout_pending', 'still nowhere to send it');
+    assert.equal(posts(state, '/transfers').length, 1);
+
+    await db.query('UPDATE tenants SET stripe_account_id = $2::text WHERE id = $1::uuid', [f.t.id, SALON_ACCT]);
+    const r = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.fee.error, null);
+    const toSalon = posts(state, '/transfers').filter((t) => t.key === `fee-${c.fee.id}-salon`);
+    assert.deepEqual(toSalon.map((t) => [t.params.amount, t.params.destination]), [[4000, SALON_ACCT]]);
+    assert.equal((await shares(db, c.fee.id)).salon.destination, SALON_ACCT);
+    assert.equal((await money(f, 'owner', { fee: c.fee.id, action: 'resend' })).status, 200);
+    assert.equal(posts(state, '/transfers').length, 2, 'sent once');
+  });
+});
+
+test('carry-forward off: a charge late in one period, settled in the next, withholds that period\'s rent once', { skip }, async () => {
+  await withFixtures({ paySettings: { rentCarryForward: false } }, async (db, f, state) => {
+    // Last week (P) and this week (P+1), both accrued; P was part paid at the desk.
+    await arrange(db, f, renter(20000, 'week', day(-7)));
+    await accrueRent(db, await stylistRow(db, f), new Date(), { timeZone: TZ });
+    await db.query(
+      `INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents)
+       VALUES ($1::uuid, $2::uuid, 'salon', 'payment', $3::date, -15000)`, [f.t.id, f.stylistId, day(-7)]);
+    const c = await chargingFee(db, f);
+    // Charged yesterday at noon (in P); its success is only processed now (in P+1).
+    charged(state, c, { at: DateTime.fromISO(`${day(-1)}T12:00:00`, { zone: TZ }).toJSDate() });
+    const r = await hook(succeeded(f, c));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const s = await shares(db, c.fee.id);
+    assert.deepEqual([s.booth_rent.amount, s.stylist.amount], [5000, 4680], "P's 5000 still owed, then the stylist");
+    assert.deepEqual((await ledger(db, f, "kind = 'holdback'")).map((x) => [x.amount_cents, x.p]), [[-5000, day(-7)]]);
+    const st = await rentStatement(db, f.stylistId, new Date(), { carryForward: false, timeZone: TZ });
+    assert.deepEqual(st.periods, [
+      { periodStart: day(0), owedCents: 20000, withheldCents: 0 },
+      { periodStart: day(-7), owedCents: 20000, withheldCents: 20000 },
+    ], 'P withheld once, in full');
+    assert.equal(st.dueCents, 20000, "P+1's rent untouched");
   });
 });
 

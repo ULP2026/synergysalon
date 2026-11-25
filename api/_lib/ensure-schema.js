@@ -645,6 +645,13 @@ END $$`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_cents integer CHECK (dispute_fee_cents >= 0)`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_payer text CHECK (dispute_fee_payer IN ('salon','stylist','platform'))`,
   `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_payoff_once ON holdback_ledger (fee_charge_id) WHERE kind = 'refund_fee' AND amount_cents < 0`,
+  // 065: a share Stripe refused for good (no longer read as on its way), the
+  // refunded total a console refund asked for when its answer was lost (so a
+  // retry never refunds twice), and the PaymentIntent the salon was alerted
+  // about when a guest was charged and nothing could be paid out.
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_error text`,
+  `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS refund_target_cents integer`,
+  `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS paid_alert_pi text`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

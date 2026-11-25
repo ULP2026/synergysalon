@@ -192,13 +192,19 @@ const feeRow = async (db, id) => (await db.query('SELECT * FROM fee_charges WHER
 
 /**
  * A stand-in Stripe that answers PaymentIntent creation with `answer(call)`,
- * where call = { params, headers, n }; a slow answer lets two requests race.
+ * where call = { params, headers, n } and n counts creations only; a slow
+ * answer lets two requests race. Try again and a waive look up the earlier
+ * attempt's PaymentIntent and cancel it if it still waits on the guest
+ * (fee-settle tests that); here it is always one the card refused.
  */
 function stripe(state, answer) {
   setStripeTransport(async (method, path, params, headers) => {
-    const call = { method, path, params, headers, n: state.calls.length + 1 };
+    const n = state.calls.filter((c) => c.method === 'POST' && c.path === '/payment_intents').length + 1;
+    const call = { method, path, params, headers, n };
     state.calls.push(call);
     if (method === 'POST' && path === '/payment_intents') return answer(call);
+    const old = path.match(/^\/payment_intents\/([^/]+)(\/cancel)?$/);
+    if (old) return { id: old[1], object: 'payment_intent', status: old[2] ? 'canceled' : 'requires_payment_method' };
     throw new Error(`unexpected Stripe call ${method} ${path}`);
   });
 }

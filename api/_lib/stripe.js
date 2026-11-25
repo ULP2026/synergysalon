@@ -330,6 +330,19 @@ export function getCharge(id) {
   return call('GET', `/charges/${encodeURIComponent(id)}`, { expand: ['balance_transaction'] });
 }
 
+export function getPaymentIntent(id) {
+  return call('GET', `/payment_intents/${encodeURIComponent(id)}`);
+}
+
+/**
+ * Cancels a PaymentIntent that is waiting on the guest (requires_action or
+ * requires_payment_method), so a fee tried again or waived cannot also be
+ * paid on its old attempt.
+ */
+export function cancelPaymentIntent(id) {
+  return call('POST', `/payment_intents/${encodeURIComponent(id)}/cancel`, {});
+}
+
 export function refundCharge({ charge, amountCents, idempotencyKey }) {
   return call('POST', '/refunds', { charge, amount: amountCents }, { idempotencyKey });
 }

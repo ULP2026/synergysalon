@@ -3,7 +3,7 @@
  * succeeded is split by the stylist's arrangement and paid out, booth rent
  * first; a refund or a lost dispute takes the split back. Stripe's webhook
  * calls settleFee, onRefund and onDispute for their events, and the console's
- * Refund calls refundFee. This file is their one home.
+ * Refund and Resend call refundFee and resendFee. This file is their one home.
  *
  * Exactly once, however often Stripe sends an event:
  *   - The split is decided and written in one transaction that holds the fee
@@ -30,8 +30,11 @@
  * it can name a period nobody accrued, and the statement would then show
  * the rent as withheld from no period at all.
  */
-import { transaction } from './db.js';
-import { UUID, feeForIntent, getFee } from './fees.js';
+import { query, transaction } from './db.js';
+import { sendFeePaidAlert } from './email.js';
+import {
+  UUID, definiteRefusal, feeForIntent, getFee, intentMetadata,
+} from './fees.js';
 import { HttpError } from './http.js';
 import { paySettingsFrom } from './noshow-policy.js';
 import { accrueRent, ledgerDue, salonToday } from './rent.js';
@@ -40,6 +43,7 @@ import { reversalsFor, splitCharge } from './split.js';
 import {
   StripeError, createTransfer, getCharge, getDispute, refundCharge, reverseTransfer,
 } from './stripe.js';
+import { tenantById } from './tenant.js';
 
 // While the bank looks at a charge, or once it has taken the money back,
 // nothing more is paid out of it.
@@ -48,8 +52,13 @@ const FROZEN = ['disputed', 'dispute_lost'];
 // succeeded: a refused card can still be approved by the guest's bank later,
 // on the same PaymentIntent.
 const PAYING = ['charging', 'failed', 'requires_action'];
-// The error codes this file owns on a fee, which it may replace; any other
-// (a charge that did not match, no arrangement) is a person's to clear.
+// A guest was charged and nothing can be paid out of it without a person:
+// the fee had been waived (or never approved), the money came on an attempt
+// that is no longer the one in play, or the charge does not match the fee.
+// The salon is alerted once, and the code stays on the fee until a person
+// acts, whatever the split writes later.
+const NEEDS_PERSON = ['paid_after_waive', 'stale_attempt_paid', 'charge_mismatch'];
+// The error codes the payouts own on a fee, which they may replace.
 const PAYOUT_ERRORS = [null, 'payout_pending', 'payout_failed'];
 
 const SHARE_WORDS = { stylist: "stylist's share", salon: "salon's share", booth_rent: 'booth rent' };
@@ -116,14 +125,75 @@ async function platformKept(c, feeId) {
   return { kept: r.kept, restored: r.restored };
 }
 
-// A share decided and meant to go, not yet confirmed by Stripe: it may be on
-// its way, so its amount cannot be changed under it.
-const inFlight = (t) => Boolean(t.destination) && !t.transfer_id && t.amount_cents > t.reversed_cents;
+// A share decided and meant to go, not confirmed by Stripe and not refused
+// by it: it may be on its way, so its amount cannot be changed under it. A
+// share Stripe refused for good (send_error) is not on its way, and a refund
+// simply lowers what is owed on it.
+const inFlight = (t) => Boolean(t.destination) && !t.transfer_id && !t.send_error && t.amount_cents > t.reversed_cents;
 const stillSending = () => new HttpError(409,
   'A payout from this fee is still on its way. Try the refund again in a few minutes.', 'PAYOUT_IN_FLIGHT');
 
 const lockFeeRow = async (c, where, params) => (await c.query(
   `SELECT * FROM fee_charges WHERE ${where} ORDER BY id LIMIT 1 FOR UPDATE`, params)).rows[0] || null;
+
+// ── A guest charged with nothing to pay out ──────────────────────────────
+
+/**
+ * Marks the fee with what went wrong (in the caller's transaction) and
+ * returns the alert to send once it commits.
+ */
+async function flagPaid(c, fee, pi, code) {
+  console.error('fee paid with nothing to pay out', fee.id, pi.id, code);
+  await c.query('UPDATE fee_charges SET error = $2::text WHERE id = $1::uuid', [fee.id, code]);
+  return { result: code, alert: { feeId: fee.id, pi: pi.id, code } };
+}
+
+/**
+ * Tells the salon's inbox, once for each PaymentIntent, whoever hears of it
+ * first: the claim is one guarded UPDATE (alertFeeFailed's pattern), and a
+ * send that fails gives it back. Never throws: the webhook must not fail
+ * over an email.
+ */
+export async function alertFeePaid(feeId, piId, code) {
+  let claimed = false;
+  try {
+    const { rows: [f] } = await query(
+      `UPDATE fee_charges SET paid_alert_pi = $2::text
+        WHERE id = $1::uuid AND paid_alert_pi IS DISTINCT FROM $2::text
+        RETURNING tenant_id, appointment_id, kind, amount_cents`,
+      [feeId, piId],
+    );
+    if (!f) return false;
+    claimed = true;
+    const { rows: [d] } = await query(
+      `SELECT a.ref, COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist
+         FROM appointments a
+         LEFT JOIN contacts c ON c.id = a.contact_id
+         LEFT JOIN stylists s ON s.id = a.stylist_id
+        WHERE a.id = $1::uuid`,
+      [f.appointment_id],
+    );
+    await sendFeePaidAlert({
+      ref: d?.ref || '', client: d?.client, stylist: d?.stylist, kind: f.kind, amountCents: f.amount_cents, code,
+    }, (await tenantById(f.tenant_id)) || {});
+    return true;
+  } catch (err) {
+    console.error('fee paid alert not sent', feeId, err.message);
+    if (claimed) {
+      await query('UPDATE fee_charges SET paid_alert_pi = NULL WHERE id = $1::uuid AND paid_alert_pi = $2::text',
+        [feeId, piId]).catch(() => {});
+    }
+    return false;
+  }
+}
+
+/** One of this app's fees by the metadata a PaymentIntent carries, whatever its attempt or state; locked. */
+async function feeByMetadata(c, pi) {
+  const meta = intentMetadata(pi);
+  return meta ? lockFeeRow(c, 'id = $1::uuid AND tenant_id = $2::uuid', [meta.fee, meta.tenant]) : null;
+}
+
+const paidWhy = (fee) => (['waived', 'pending_review'].includes(fee.status) ? 'paid_after_waive' : 'stale_attempt_paid');
 
 // ── Settling a fee that succeeded ────────────────────────────────────────
 
@@ -134,16 +204,16 @@ const lockFeeRow = async (c, where, params) => (await c.query(
 export async function settleFee(_db, pi) {
   if (!pi?.id) return 'ignored';
   const out = await transaction(async (c) => {
-    const fee = await feeForIntent(c, pi);
-    if (!fee) return { result: 'ignored' };
+    const fee = await feeForIntent(c, pi, { statuses: PAYING });
+    if (!fee) {
+      // Not the attempt in play. If the metadata still names one of this
+      // app's fees, a guest paid on an attempt nobody is waiting for.
+      const other = await feeByMetadata(c, pi);
+      return other ? flagPaid(c, other, pi, paidWhy(other)) : { result: 'ignored' };
+    }
     // Written already: only what is still unsent goes, below.
     if (fee.stripe_fee_cents != null) return { result: 'settled', feeId: fee.id };
-    if (!PAYING.includes(fee.status) && fee.status !== 'disputed') {
-      // Waived (or not yet approved) and yet paid: that needs a person, a
-      // refund most likely, and never an automatic payout.
-      console.error('fee paid in a state that pays nothing out', fee.id, fee.status);
-      return { result: 'ignored' };
-    }
+    if (!PAYING.includes(fee.status) && fee.status !== 'disputed') return flagPaid(c, fee, pi, paidWhy(fee));
     const chargeId = typeof pi.latest_charge === 'string' ? pi.latest_charge : pi.latest_charge?.id;
     if (!chargeId) throw new Error('The payment has no charge yet.');
     // Stripe's own figure for what it took, never an estimate.
@@ -155,32 +225,33 @@ export async function settleFee(_db, pi) {
       // Not this fee's money as the fee knows it: paying it out would move
       // the wrong amount. Kept for a person, not retried (it would never
       // come right on its own).
-      console.error('fee charge does not match its fee', fee.id, charge.id);
-      await c.query("UPDATE fee_charges SET error = 'charge_mismatch' WHERE id = $1::uuid", [fee.id]);
-      return { result: 'mismatch' };
+      return flagPaid(c, fee, pi, 'charge_mismatch');
     }
     const chargedAt = Number.isInteger(charge.created) ? new Date(charge.created * 1000) : new Date();
     const markPaid = `status = CASE WHEN status = ANY($2::text[]) THEN 'succeeded' ELSE status END,
                       charge_id = $3::text, charged_at = $4::timestamptz`;
+    // A code that needs a person stays until a person acts.
+    const keepNeedsPerson = (p) => `error = CASE WHEN error = ANY($${p}::text[]) THEN error ELSE $${p + 1}::text END`;
     if (!fee.arrangement || !fee.stylist_id) {
       // No arrangement was set when the fee was flagged, so there is no rule
       // to split it by: nothing is sent, the money stays on the platform
       // until the salon decides, and the fee says why. Stripe's fee is still
       // recorded, which marks it settled (a resent event does nothing) and
       // lets it be refunded like any other.
-      await c.query(`UPDATE fee_charges SET ${markPaid}, stripe_fee_cents = $5::int, error = 'no_arrangement' WHERE id = $1::uuid`,
-        [fee.id, PAYING, chargeId, chargedAt.toISOString(), stripeFee]);
+      await c.query(`UPDATE fee_charges SET ${markPaid}, stripe_fee_cents = $5::int, ${keepNeedsPerson(6)} WHERE id = $1::uuid`,
+        [fee.id, PAYING, chargeId, chargedAt.toISOString(), stripeFee, NEEDS_PERSON, 'no_arrangement']);
       return { result: 'no_arrangement' };
     }
     const salon = await salonOf(c, fee.tenant_id);
     const stylist = await stylistOf(c, fee.stylist_id);
-    const now = new Date();
     let due = { rentCents: 0, platformCents: 0 };
     if (stylist) {
-      // The rent owed up to today, then what is due under the salon's
-      // carry-forward setting, and what they owe the platform.
-      await accrueRent(c, stylist, now, { timeZone: salon.timeZone });
-      due = await ledgerDue(c, stylist.id, now, { carryForward: salon.pay.rentCarryForward, timeZone: salon.timeZone });
+      // The rent owed and what is due as at the charge, the same instant
+      // the holdback is tagged with below: with carry-forward off, asking
+      // "now" after a period boundary would read the next period's rent as
+      // due and withhold it into this one.
+      await accrueRent(c, stylist, chargedAt, { timeZone: salon.timeZone });
+      due = await ledgerDue(c, stylist.id, chargedAt, { carryForward: salon.pay.rentCarryForward, timeZone: salon.timeZone });
     }
     const split = splitCharge({
       grossCents: fee.amount_cents,
@@ -227,24 +298,31 @@ export async function settleFee(_db, pi) {
     }
     const pending = shares.some(([, cents, destination]) => cents > 0 && !destination);
     await c.query(
-      `UPDATE fee_charges SET ${markPaid}, stripe_fee_cents = $5::int, error = $6::text WHERE id = $1::uuid`,
-      [fee.id, PAYING, chargeId, chargedAt.toISOString(), stripeFee, pending ? 'payout_pending' : null],
+      `UPDATE fee_charges SET ${markPaid}, stripe_fee_cents = $5::int, ${keepNeedsPerson(6)} WHERE id = $1::uuid`,
+      [fee.id, PAYING, chargeId, chargedAt.toISOString(), stripeFee, NEEDS_PERSON, pending ? 'payout_pending' : null],
     );
     return { result: 'settled', feeId: fee.id };
   });
+  if (out.alert) await alertFeePaid(out.alert.feeId, out.alert.pi, out.alert.code);
   if (out.feeId) await sendTransfers(out.feeId);
   return out.result;
 }
 
 /**
- * Sends every share of the fee that is decided, has somewhere to go and has
- * not gone, under the fee's lock (a dispute or a refund arriving meanwhile
- * waits, then sees what went). Throws if any did not go, after keeping the
- * ones that did.
+ * Sends every share of the fee that is decided, has somewhere to go, has not
+ * gone and was not refused, under the fee's lock (a dispute or a refund
+ * arriving meanwhile waits, then sees what went).
  *
- * A share with no destination (the stylist or the salon has no Stripe
- * account yet) stays unsent and the fee says payout_pending. Nothing here
- * sends it later.
+ * Stripe saying no for good (definiteRefusal: a destination that cannot
+ * receive, a restricted account) is kept on the row as send_error and the
+ * fee says payout_failed: sending it again by itself would only be refused
+ * again, so it waits for Resend. Anything else (a timeout, a dropped
+ * connection, a 5xx) leaves the share unconfirmed and throws after keeping
+ * the ones that went, so the webhook answers 500 and Stripe's retry sends
+ * it again with the same key.
+ *
+ * A share with no destination (no Stripe account yet) stays unsent and the
+ * fee says payout_pending, until Resend finds one.
  */
 async function sendTransfers(feeId) {
   const failed = await transaction(async (c) => {
@@ -252,7 +330,7 @@ async function sendTransfers(feeId) {
     if (!fee || fee.stripe_fee_cents == null || !fee.charge_id || FROZEN.includes(fee.status)) return [];
     const { rows } = await c.query(
       `SELECT * FROM fee_transfers
-        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND destination IS NOT NULL
+        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND destination IS NOT NULL AND send_error IS NULL
           AND amount_cents > reversed_cents
         ORDER BY kind`,
       [fee.id],
@@ -274,24 +352,68 @@ async function sendTransfers(feeId) {
             : { type: 'fee_share', share: t.kind, fee: fee.id, tenant: fee.tenant_id },
         });
       } catch (err) {
-        misses.push(`${t.kind}: ${err.message}`);
+        if (definiteRefusal(err)) {
+          console.error('fee payout refused by Stripe', fee.id, t.kind, err.message);
+          await c.query('UPDATE fee_transfers SET send_error = $2::text WHERE id = $1::uuid',
+            [t.id, String(err.message || 'Refused by Stripe').slice(0, 500)]);
+        } else {
+          misses.push(`${t.kind}: ${err.message}`);
+        }
         continue;
       }
       if (!tr?.id) { misses.push(`${t.kind}: Stripe returned no transfer`); continue; }
-      await c.query('UPDATE fee_transfers SET transfer_id = $2::text WHERE id = $1::uuid', [t.id, tr.id]);
+      await c.query('UPDATE fee_transfers SET transfer_id = $2::text, send_error = NULL WHERE id = $1::uuid', [t.id, tr.id]);
     }
     const { rows: [left] } = await c.query(
-      `SELECT coalesce(bool_or(destination IS NULL), false) AS pending FROM fee_transfers
+      `SELECT coalesce(bool_or(destination IS NULL), false) AS pending,
+              coalesce(bool_or(send_error IS NOT NULL), false) AS refused
+         FROM fee_transfers
         WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND amount_cents > reversed_cents`,
       [fee.id],
     );
-    const error = misses.length ? 'payout_failed' : (left.pending ? 'payout_pending' : null);
+    const error = misses.length || left.refused ? 'payout_failed' : (left.pending ? 'payout_pending' : null);
     if (PAYOUT_ERRORS.includes(fee.error) && fee.error !== error) {
       await c.query('UPDATE fee_charges SET error = $2::text WHERE id = $1::uuid', [fee.id, error]);
     }
     return misses;
   });
   if (failed.length) throw new Error(`Fee payout not sent yet (${failed.join('; ')}).`);
+}
+
+/**
+ * The owner's Resend (or an admin's): the shares of a paid fee that are
+ * still owed and unsent go again. A share with no destination, or one
+ * Stripe refused, takes the stylist's or the salon's account as it is now
+ * (they may have connected or fixed it since); each goes with its same key,
+ * so one that did go is never sent twice. Nothing goes while the fee is
+ * disputed.
+ */
+export async function resendFee(tenant, user, feeId) {
+  if (!seesAll(user)) throw new HttpError(403, 'Only the salon owner or an admin can send a payout again.');
+  if (!UUID.test(String(feeId || ''))) throw new HttpError(404, 'No such fee.');
+  await transaction(async (c) => {
+    const fee = await lockFeeRow(c, 'id = $1::uuid AND tenant_id = $2::uuid', [feeId, tenant.id]);
+    if (!fee) throw new HttpError(404, 'No such fee.');
+    if (fee.stripe_fee_cents == null || FROZEN.includes(fee.status)) {
+      throw new HttpError(409, 'Nothing from this fee can be paid out now.', 'FEE_STATE');
+    }
+    const salon = await salonOf(c, fee.tenant_id);
+    const stylist = fee.stylist_id ? await stylistOf(c, fee.stylist_id) : null;
+    await c.query(
+      `UPDATE fee_transfers
+          SET destination = COALESCE(CASE WHEN kind = 'stylist' THEN $2::text ELSE $3::text END, destination),
+              send_error = NULL
+        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND (destination IS NULL OR send_error IS NOT NULL)`,
+      [fee.id, stylist?.account || null, salon.account],
+    );
+  });
+  try {
+    await sendTransfers(feeId);
+  } catch (err) {
+    console.error('fee resend: no clear answer from Stripe', feeId, err.message);
+    throw new HttpError(502, 'Stripe did not answer for every share. Try again: a share that went is never sent twice.');
+  }
+  return getFee(tenant, user, feeId);
 }
 
 // ── Refunds ──────────────────────────────────────────────────────────────
@@ -317,7 +439,7 @@ async function applyRefund(c, fee, refundCents, timeZone) {
     const t = transfers[i];
     const { cents } = lines[i];
     if (cents <= 0) continue;
-    // A share never sent (no destination) is simply owed for less.
+    // A share never sent (no destination, or refused) is simply owed for less.
     if (t.transfer_id) {
       await reverseTransfer({ transfer: t.transfer_id, amountCents: cents, idempotencyKey: `fee-${fee.id}-reverse-${t.kind}-${after}` });
     }
@@ -349,12 +471,19 @@ async function applyRefund(c, fee, refundCents, timeZone) {
  * The console's Refund: the owner or an admin gives back part or all of a
  * paid fee. Managers decide fees but do not refund them.
  *
- * Under the fee's lock: refunded on the platform first, with a key of the
- * refunded total it would make (a resent request, or one tried again after
- * something below failed and rolled back, is the same refund at Stripe),
- * then booked by applyRefund. If booking fails after Stripe refunded, the
- * whole transaction rolls back and the charge.refunded webhook books it
- * instead, with the same reversal keys.
+ * Under the fee's lock, Stripe is asked first how much it has refunded on
+ * the charge. More than the fee has booked means a refund already went
+ * (one whose answer was lost, or one made in Stripe's dashboard whose
+ * webhook is still to come): that is booked and this request is refused,
+ * since it may be the same refund pressed again. So is a request after a
+ * console refund whose answer was lost (refund_target_cents) and which
+ * Stripe shows did go, even when its webhook has booked it meanwhile: only
+ * the marker can tell that retry from a genuine second refund.
+ *
+ * Otherwise the refund is made, with a key of the refunded total it makes,
+ * and booked by applyRefund. An answer lost on the refund, or a booking that
+ * fails after Stripe refunded, keeps the marker and answers 502; the
+ * charge.refunded webhook books it with the same reversal keys.
  */
 export async function refundFee(tenant, user, feeId, amountCents) {
   if (!seesAll(user)) throw new HttpError(403, 'Only the salon owner or an admin can refund a fee.');
@@ -362,37 +491,67 @@ export async function refundFee(tenant, user, feeId, amountCents) {
   if (!Number.isInteger(amountCents) || amountCents <= 0) {
     throw new HttpError(400, 'Enter how much to refund, in cents, more than zero.');
   }
-  await transaction(async (c) => {
+  const timeZone = tenant.timezone || 'UTC';
+  const out = await transaction(async (c) => {
     const fee = await lockFeeRow(c, 'id = $1::uuid AND tenant_id = $2::uuid', [feeId, tenant.id]);
     if (!fee) throw new HttpError(404, 'No such fee.');
-    if (fee.status !== 'succeeded' || fee.stripe_fee_cents == null || !fee.charge_id) {
+    if (!['succeeded', 'refunded'].includes(fee.status) || fee.stripe_fee_cents == null || !fee.charge_id) {
       throw new HttpError(409, 'Only a paid fee can be refunded.', 'FEE_STATE');
     }
+    let charge;
+    try {
+      charge = await getCharge(fee.charge_id);
+    } catch (err) {
+      console.error('fee refund: could not read the charge', fee.id, err.message);
+      throw new HttpError(502, 'Could not check this payment with Stripe. Nothing was refunded; try again.');
+    }
+    const atStripe = Math.min(Number.isInteger(charge?.amount_refunded) ? charge.amount_refunded : 0, fee.amount_cents);
+    const target = fee.refund_target_cents;
+    if (atStripe > fee.refunded_cents || (target != null && atStripe >= target)) {
+      if (atStripe > fee.refunded_cents) await applyRefund(c, fee, atStripe - fee.refunded_cents, timeZone);
+      await c.query('UPDATE fee_charges SET refund_target_cents = NULL WHERE id = $1::uuid', [fee.id]);
+      return { already: true };
+    }
+    if (fee.status !== 'succeeded') throw new HttpError(409, 'Only a paid fee can be refunded.', 'FEE_STATE');
     const left = fee.amount_cents - fee.refunded_cents;
     if (amountCents > left) throw new HttpError(400, `At most ${dollars(left)} of this fee can still be refunded.`);
     // Checked before any money moves, not only once it has.
     const { rows: transfers } = await c.query('SELECT * FROM fee_transfers WHERE fee_charge_id = $1::uuid', [fee.id]);
     if (transfers.some(inFlight)) throw stillSending();
+    const after = fee.refunded_cents + amountCents;
+    const remember = () => c.query('UPDATE fee_charges SET refund_target_cents = $2::int WHERE id = $1::uuid', [fee.id, after]);
     try {
-      await refundCharge({
-        charge: fee.charge_id, amountCents, idempotencyKey: `fee-${fee.id}-refund-${fee.refunded_cents + amountCents}`,
-      });
+      await refundCharge({ charge: fee.charge_id, amountCents, idempotencyKey: `fee-${fee.id}-refund-${after}` });
     } catch (err) {
       if (err instanceof StripeError && ([400, 402, 404].includes(err.status) || err.code === 'not_configured')) {
         throw new HttpError(409, `Stripe did not make the refund: ${err.message}`, 'REFUND_REFUSED');
       }
       console.error('fee refund: no clear answer from Stripe', fee.id, err.message);
-      throw new HttpError(502, 'Stripe did not answer, so nothing was recorded. Try again: the same refund is never made twice.');
+      await remember();
+      return { lost: true };
     }
+    // Booked or not at all: a failure part way leaves no half-booked refund,
+    // only the marker, committed, so the next try asks Stripe first.
+    await c.query('SAVEPOINT booking');
     try {
-      await applyRefund(c, fee, amountCents, tenant.timezone || 'UTC');
+      await applyRefund(c, fee, amountCents, timeZone);
+      await c.query('UPDATE fee_charges SET refund_target_cents = NULL WHERE id = $1::uuid', [fee.id]);
     } catch (err) {
-      if (err instanceof HttpError) throw err;
+      await c.query('ROLLBACK TO SAVEPOINT booking');
       console.error('fee refund made but not booked', fee.id, err.message);
-      throw new HttpError(502,
-        'The refund went through. Taking it back from the payouts did not finish; it finishes when Stripe confirms the refund, or try again.');
+      await remember();
+      return { unbooked: true };
     }
+    return { ok: true };
   });
+  if (out.already) throw new HttpError(409, 'That refund already went through.', 'REFUND_DONE');
+  if (out.lost) {
+    throw new HttpError(502, 'Stripe did not answer. Try again in a moment: the app checks with Stripe first, so the client is never refunded twice.');
+  }
+  if (out.unbooked) {
+    throw new HttpError(502,
+      'The refund went through. Taking it back from the payouts did not finish; it finishes when Stripe confirms the refund.');
+  }
   return getFee(tenant, user, feeId);
 }
 
@@ -401,8 +560,13 @@ export async function refundFee(tenant, user, feeId, amountCents) {
  * dashboard) booked once. The charge says how much has been refunded in
  * all; only what this fee has not booked yet is booked. A refund the
  * console made was booked under the lock this waits for, so it finds
- * nothing left. A fee not settled yet cannot be booked: the throw makes the
- * webhook answer 500 and Stripe send it again later.
+ * nothing left.
+ *
+ * A fee not split yet: if its success is still to be heard (it is being
+ * paid, or disputed), the throw makes the webhook answer 500 and Stripe
+ * send it again later. A fee that will never be split (waived, an earlier
+ * attempt's money, a mismatch: the salon was alerted) is left alone and
+ * logged, never thrown for, or Stripe would retry it for days.
  */
 export async function onRefund(_db, charge) {
   if (!charge?.id || typeof charge.id !== 'string') return 'ignored';
@@ -414,7 +578,12 @@ export async function onRefund(_db, charge) {
     if (!Number.isInteger(refunded) || refunded < 0) return 'ignored';
     const delta = Math.min(refunded, fee.amount_cents) - fee.refunded_cents;
     if (delta <= 0) return 'already';
-    if (fee.stripe_fee_cents == null) throw new Error('A refund arrived before its fee was settled.');
+    if (fee.stripe_fee_cents == null) {
+      const coming = (PAYING.includes(fee.status) || fee.status === 'disputed') && !NEEDS_PERSON.includes(fee.error);
+      if (coming) throw new Error('A refund arrived before its fee was settled.');
+      console.error('refund on a fee that was never split', fee.id, fee.status, fee.error);
+      return 'ignored';
+    }
     const { timeZone } = await salonOf(c, fee.tenant_id);
     await applyRefund(c, fee, delta, timeZone);
     return 'refund';

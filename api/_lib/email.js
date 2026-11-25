@@ -824,6 +824,37 @@ export function sendFeeFailedAlert({ ref, client, stylist, kind, amountCents, st
 }
 
 /**
+ * A client's card was charged for a fee and nothing could be paid out of it:
+ * the fee had been waived, the money came from an earlier attempt, or the
+ * charge did not match the fee. Only a person can put that right (a refund
+ * from Stripe's dashboard, most likely), so the salon's inbox is told once.
+ * The visit and what happened only; never the card.
+ */
+const PAID_WHY = {
+  paid_after_waive: 'The fee had been waived, and the client was charged for it anyway.',
+  stale_attempt_paid: 'An earlier try at this fee went through after it was tried again.',
+  charge_mismatch: 'The amount Stripe charged does not match the fee.',
+};
+export function sendFeePaidAlert({ ref, client, stylist, kind, amountCents, code }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const to = shop.replyTo;
+  if (!to) return Promise.resolve({ skipped: true });
+  const amount = '$' + (amountCents / 100).toFixed(2);
+  const what = kind === 'late_cancel' ? 'Late cancel fee' : 'No-show fee';
+  return send(shop, to, `${what} charged, needs a look: ${client || 'a client'} (${ref})`, {
+    heading: `A client was charged and nothing was paid out`,
+    intro: `${PAID_WHY[code] || 'The payment could not be matched to its fee.'} Nothing has been paid to the stylist or the salon from it. Check the payment in Stripe and refund the client if they should not have been charged.`,
+    rows: [
+      ['Booking', ref],
+      ['Client', client || 'Not on file'],
+      ['Stylist', stylist || 'Not on file'],
+      ['Fee', what],
+      ['Amount', amount],
+    ],
+  });
+}
+
+/**
  * Karen asking for a person (karen-ai.js, alert_salon): a complaint, a
  * consultation, somebody who wants to talk to the salon. Goes to the same
  * inbox as client replies (the reply-to set in Settings, else the salon's

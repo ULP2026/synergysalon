@@ -20,7 +20,9 @@ import { hasColumn, query, transaction } from './db.js';
 import { HttpError } from './http.js';
 import { arrangementFrom, isLateCancel, noShowFlagOpen, policyFrom } from './noshow-policy.js';
 import { chairOf, inChair, seesAll } from './scope.js';
-import { StripeError, chargeOffSession, stripeReady } from './stripe.js';
+import {
+  StripeError, cancelPaymentIntent, chargeOffSession, getPaymentIntent, stripeReady,
+} from './stripe.js';
 import { tenantById } from './tenant.js';
 
 /**
@@ -198,23 +200,39 @@ export function ticketPayment(appt, fee) {
  * keeps a late event from an earlier attempt off the one now being charged:
  * Try again lets the old PaymentIntent go, so its events find nothing. A fee
  * found that way keeps the PaymentIntent's id from then on.
+ *
+ * `statuses` are the states the metadata may find a fee in: still charging
+ * for a failure (markFee), and also failed or requires_action for a success,
+ * whose money has arrived on that very attempt (a refusal answered with no
+ * PaymentIntent id leaves the fee failed with none stored).
  */
-export async function feeForIntent(db, pi) {
+export async function feeForIntent(db, pi, { statuses = ['charging'] } = {}) {
   if (!pi?.id || typeof pi.id !== 'string') return null;
   const { rows: [byId] } = await db.query(
     'SELECT * FROM fee_charges WHERE payment_intent_id = $1::text FOR UPDATE', [pi.id]);
   if (byId) return byId;
-  const meta = pi.metadata || {};
-  const attempt = /^\d{1,9}$/.test(String(meta.attempt ?? '')) ? Number(meta.attempt) : null;
-  if (!UUID.test(String(meta.fee || '')) || !UUID.test(String(meta.tenant || '')) || attempt === null) return null;
+  const meta = intentMetadata(pi);
+  if (!meta) return null;
   const { rows: [byMeta] } = await db.query(
     `UPDATE fee_charges SET payment_intent_id = $1::text
-      WHERE id = $2::uuid AND tenant_id = $3::uuid AND attempts = $4::int AND status = 'charging'
+      WHERE id = $2::uuid AND tenant_id = $3::uuid AND attempts = $4::int AND status = ANY($5::text[])
         AND (payment_intent_id IS NULL OR payment_intent_id = $1::text)
       RETURNING *`,
-    [pi.id, meta.fee, meta.tenant, attempt],
+    [pi.id, meta.fee, meta.tenant, meta.attempt, statuses],
   );
   return byMeta || null;
+}
+
+/**
+ * The fee, salon and attempt the approve put on a PaymentIntent, checked as
+ * the app writes them (two uuids, a whole number), or null: metadata of any
+ * other shape is not the app's and finds nothing.
+ */
+export function intentMetadata(pi) {
+  const meta = pi?.metadata || {};
+  const attempt = /^\d{1,9}$/.test(String(meta.attempt ?? '')) ? Number(meta.attempt) : null;
+  if (!UUID.test(String(meta.fee || '')) || !UUID.test(String(meta.tenant || '')) || attempt === null) return null;
+  return { fee: meta.fee, tenant: meta.tenant, attempt };
 }
 
 // ── Review: approve, waive, Try again (Task 10) ─────────────────────────
@@ -351,9 +369,27 @@ const refuseStatus = (fee) => new HttpError(409, `This fee ${STATUS_WORDS[fee.st
 // 404). No key at all means no request ever left. Anything else (a timeout,
 // a dropped connection, a 5xx, a 409 on the idempotency key) leaves the
 // charge's fate unknown.
-function definiteRefusal(err) {
+export function definiteRefusal(err) {
   if (!(err instanceof StripeError)) return false;
   return err.type === 'card_error' || [400, 402, 404].includes(err.status) || err.code === 'not_configured';
+}
+
+/**
+ * Lets go of an earlier attempt's PaymentIntent that is still waiting on the
+ * guest (their bank asked them to approve it, or the card was refused and a
+ * new one could be added), so a fee tried again or waived cannot also be
+ * paid on it later. Only those two states: one that succeeded or is
+ * processing is money that moved, and cancelling is not how to undo it.
+ * Never throws: a cancel that fails is logged and the retry or waive goes on.
+ */
+async function cancelOpenIntent(piId) {
+  if (!piId || !stripeReady()) return;
+  try {
+    const pi = await getPaymentIntent(piId);
+    if (pi?.status === 'requires_action' || pi?.status === 'requires_payment_method') await cancelPaymentIntent(piId);
+  } catch (err) {
+    console.error('fee: earlier payment not cancelled', piId, err.message);
+  }
 }
 
 /**
@@ -378,7 +414,7 @@ function definiteRefusal(err) {
 export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
   if (!await feesExist()) throw notFound();
   if (!stripeReady()) throw new HttpError(503, 'Card charges are not switched on yet.', 'STRIPE_OFF');
-  const { fee, appt } = await transaction(async (db) => {
+  const { fee, appt, oldPi } = await transaction(async (db) => {
     const locked = await lockFee(db, tenant, user, feeId);
     const { fee: f, appt: a } = locked;
     if (!(retry ? RETRYABLE : ['pending_review']).includes(f.status)) throw refuseStatus(f);
@@ -398,8 +434,9 @@ export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
         WHERE id = $1::uuid RETURNING *`,
       [f.id, user.id],
     );
-    return { fee: row, appt: a };
+    return { fee: row, appt: a, oldPi: f.payment_intent_id };
   });
+  if (retry) await cancelOpenIntent(oldPi);
 
   let outcome;
   try {
@@ -458,20 +495,22 @@ export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
 
 /**
  * Waive a fee: the salon decides not to charge it. Only from a state where
- * no money is moving or has moved (waiting, or tried and refused). Never a
- * Stripe call.
+ * no money is moving or has moved (waiting, or tried and refused). It
+ * charges nothing; the only Stripe call is cancelling a refused attempt's
+ * PaymentIntent that still waits on the guest, so it cannot be paid later.
  */
 export async function waiveFee(tenant, user, feeId) {
   if (!await feesExist()) throw notFound();
-  const id = await transaction(async (db) => {
+  const { id, pi } = await transaction(async (db) => {
     const { fee } = await lockFee(db, tenant, user, feeId);
     if (!NEEDS_DECISION.includes(fee.status)) throw refuseStatus(fee);
     await db.query(
       `UPDATE fee_charges SET status = 'waived', decided_by = $2::uuid, decided_at = now() WHERE id = $1::uuid`,
       [fee.id, user.id],
     );
-    return fee.id;
+    return { id: fee.id, pi: fee.payment_intent_id };
   });
+  await cancelOpenIntent(pi);
   return getFee(tenant, user, id);
 }
 

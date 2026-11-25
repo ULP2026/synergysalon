@@ -157,3 +157,15 @@ ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_payer text CHECK (d
 -- What a fee's split kept on the platform to pay off a stylist's refund fee:
 -- one such payoff per fee, so a retried webhook cannot take it twice.
 CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_payoff_once ON holdback_ledger (fee_charge_id) WHERE kind = 'refund_fee' AND amount_cents < 0;
+-- Stripe said no to a share for good (a destination that cannot receive, a
+-- restricted account): kept, so the share is no longer read as on its way
+-- and a refund can still reduce it. Resend clears it.
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_error text;
+-- The refunded total a console refund was asking Stripe for when its answer
+-- was lost. Until it is cleared, a retry first asks Stripe whether that
+-- refund went through, so it is never made a second time.
+ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS refund_target_cents integer;
+-- The PaymentIntent the salon was told about when a guest was charged and
+-- nothing could be paid out (a waived fee, an earlier attempt, a charge that
+-- did not match): one alert for each, whoever hears of it first.
+ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS paid_alert_pi text;
