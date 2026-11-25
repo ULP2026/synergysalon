@@ -175,6 +175,24 @@ export async function findTransfer(group) {
   return (list?.data || [])[0] || null;
 }
 
+/**
+ * Every transfer in a transfer group, page by page: how a fee's share whose
+ * answer was lost is found again (each carries {fee, share} in metadata).
+ */
+export async function listTransfers({ transferGroup }) {
+  const out = [];
+  let startingAfter;
+  // A visit's group holds a few transfers; the cap only stops a runaway loop.
+  for (let page = 0; page < 100; page += 1) {
+    const res = await call('GET', '/transfers', { transfer_group: transferGroup, limit: 100, starting_after: startingAfter });
+    const data = Array.isArray(res?.data) ? res.data : [];
+    out.push(...data);
+    if (!res?.has_more || !data.length) return out;
+    startingAfter = data[data.length - 1].id;
+  }
+  throw new StripeError('Too many transfers to list.', { code: 'too_many' });
+}
+
 export function getTransfer(id) {
   return call('GET', `/transfers/${encodeURIComponent(id)}`);
 }

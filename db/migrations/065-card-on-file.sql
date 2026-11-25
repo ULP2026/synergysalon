@@ -176,3 +176,9 @@ ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS paid_alert_pi text;
 ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_unknown text;
 ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_key text;
 ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS resend_n integer NOT NULL DEFAULT 0;
+-- When a share's send began (the marker committed before Stripe hears of
+-- it, so a killed process leaves it unknown), Stripe showing a share with
+-- other figures than were sent, and when the salon was told about that.
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_started_at timestamptz;
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_mismatch text;
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS mismatch_alerted_at timestamptz;

@@ -31,7 +31,7 @@
  * the rent as withheld from no period at all.
  */
 import { query, transaction } from './db.js';
-import { sendFeePaidAlert } from './email.js';
+import { sendFeePaidAlert, sendPayoutCheckAlert } from './email.js';
 import {
   UUID, definiteRefusal, feeForIntent, getFee, intentMetadata,
 } from './fees.js';
@@ -41,7 +41,7 @@ import { accrueRent, ledgerDue, salonToday } from './rent.js';
 import { seesAll } from './scope.js';
 import { reversalsFor, splitCharge } from './split.js';
 import {
-  StripeError, createTransfer, getCharge, getDispute, refundCharge, reverseTransfer,
+  StripeError, createTransfer, getCharge, getDispute, listTransfers, refundCharge, reverseTransfer,
 } from './stripe.js';
 import { tenantById } from './tenant.js';
 
@@ -125,13 +125,13 @@ async function platformKept(c, feeId) {
   return { kept: r.kept, restored: r.restored };
 }
 
-// A share decided and meant to go, not confirmed by Stripe and not refused
-// by it: it may be on its way, so its amount cannot be changed under it. A
-// share Stripe refused for good (send_error) is not on its way, and a refund
-// simply lowers what is owed on it.
-const inFlight = (t) => Boolean(t.destination) && !t.transfer_id && !t.send_error && t.amount_cents > t.reversed_cents;
+// A share whose outcome is still unknown once Stripe has been asked (Stripe
+// out of reach): it may have gone, so its amount cannot be changed under it.
+// Every other unsent share (never started, refused, or one Stripe has with
+// other figures, which a person handles) is simply owed for less by a refund.
+const inFlight = (t) => Boolean(t.send_unknown) && !t.send_mismatch && !t.transfer_id && t.amount_cents > t.reversed_cents;
 const stillSending = () => new HttpError(409,
-  'A payout from this fee is still on its way. Try the refund again in a few minutes.', 'PAYOUT_IN_FLIGHT');
+  'Stripe could not be reached to check a payout from this fee. Try the refund again in a few minutes.', 'PAYOUT_IN_FLIGHT');
 
 const lockFeeRow = async (c, where, params) => (await c.query(
   `SELECT * FROM fee_charges WHERE ${where} ORDER BY id LIMIT 1 FOR UPDATE`, params)).rows[0] || null;
@@ -308,43 +308,198 @@ export async function settleFee(_db, pi) {
   return out.result;
 }
 
+// ── Sending the shares, and finding out what became of one ─────────────
+//
+// A share's row says where it stands:
+//   transfer_id     sent, and Stripe said so.
+//   send_error      Stripe refused it for good: certainly never made. Only
+//                   Resend sends it again, under a fresh key.
+//   send_unknown    it may have been made: an answer that never came, or a
+//                   send that was started (the marker is committed before
+//                   Stripe hears of it) and never finished. Nothing sends it
+//                   blind; reconcileShares asks Stripe what became of it.
+//   send_mismatch   Stripe has a transfer for it with other figures: a
+//                   person must look (the salon was emailed). It stays
+//                   unknown, and is not sent or reversed by the app.
+//   none of these   not sent yet; destination null is nowhere to send it.
+
+// The test seam for a process killed after Stripe made a transfer and before
+// the app recorded it: called with the row right after createTransfer
+// answers. Throwing from it rolls back the recording, as a kill would.
+let afterSend = null;
+export function setAfterSendForTests(fn) { afterSend = fn; }
+
+/** The fee's payout label, from its shares as they stand, where the label is the payouts' to set. */
+async function labelFee(c, fee) {
+  const { rows: [left] } = await c.query(
+    `SELECT coalesce(bool_or(destination IS NULL), false) AS pending,
+            coalesce(bool_or(send_error IS NOT NULL), false) AS refused,
+            coalesce(bool_or(send_unknown IS NOT NULL), false) AS unknown
+       FROM fee_transfers
+      WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND amount_cents > reversed_cents`,
+    [fee.id],
+  );
+  // A share that may have gone is what a person most needs to look at.
+  const error = left.unknown ? 'payout_unknown'
+    : left.refused ? 'payout_failed' : left.pending ? 'payout_pending' : null;
+  if (PAYOUT_ERRORS.includes(fee.error) && fee.error !== error) {
+    await c.query('UPDATE fee_charges SET error = $2::text WHERE id = $1::uuid', [fee.id, error]);
+  }
+}
+
 /**
- * Sends the shares of the fee that are decided, have somewhere to go, have
- * not gone and were not refused, under the fee's lock (a dispute or a refund
- * arriving meanwhile waits, then sees what went). `only` limits it to those
- * rows (Resend's); without it, it is Stripe's webhook sending, or sending
- * again, what the split decided.
+ * Asks Stripe what became of each share of the fee whose outcome is unknown
+ * (`only` limits it to those rows), under the fee's lock, so no send runs
+ * meanwhile. Every share's transfer carries {fee, share} in its metadata
+ * and the visit's transfer_group, so it is looked for there:
+ *   - found with the same amount and destination: it went; its id is kept;
+ *   - not there: it was never made; it becomes refused ('not_created'), so
+ *     Resend sends it under a fresh key;
+ *   - found with other figures, or more than once: kept unknown, marked
+ *     send_mismatch, and the salon is told once.
+ * Stripe out of reach leaves them unknown, and the answer says so.
  *
- * Each row goes under its own key: fee-<id>-<kind> as the split wrote it,
- * or the fresh one Resend gave it (send_key). The same key with the same
- * request is how Stripe's retry of the webhook gets back a transfer it
- * already made rather than a second one.
- *
- * Stripe saying no for good (definiteRefusal: a destination that cannot
- * receive, a restricted account, a key reused with other figures) is kept
- * on the row as send_error, and the fee says payout_failed: it waits for
- * Resend, under a fresh key. Anything else (a timeout, a dropped
- * connection, a 5xx) may have made the transfer: the row keeps its key and
- * says so (send_unknown), the fee says payout_unknown, and this throws
- * after keeping the ones that went, so the webhook answers 500 and Stripe's
- * retry sends it again under that same key. Resend never sends such a row.
- *
- * A share with no destination (no Stripe account yet) stays unsent and the
- * fee says payout_pending, until Resend finds one.
+ * Returns { unreachable }.
  */
-async function sendTransfers(feeId, { only = null } = {}) {
-  const failed = await transaction(async (c) => {
-    const { rows: [fee] } = await c.query('SELECT * FROM fee_charges WHERE id = $1::uuid FOR UPDATE', [feeId]);
-    if (!fee || fee.stripe_fee_cents == null || !fee.charge_id || FROZEN.includes(fee.status)) return [];
+async function reconcileShares(feeId, { only = null, tenantId = null } = {}) {
+  const mismatches = [];
+  const out = await transaction(async (c) => {
+    const fee = await lockFeeRow(c, 'id = $1::uuid AND ($2::uuid IS NULL OR tenant_id = $2::uuid)', [feeId, tenantId]);
+    if (!fee) return { unreachable: false };
     const { rows } = await c.query(
       `SELECT * FROM fee_transfers
-        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND destination IS NOT NULL AND send_error IS NULL
-          AND amount_cents > reversed_cents AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
-        ORDER BY kind`,
+        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND send_unknown IS NOT NULL AND send_mismatch IS NULL
+          AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+        ORDER BY kind FOR UPDATE`,
       [fee.id, only],
     );
-    const misses = [];
+    if (!rows.length) return { unreachable: false };
+    let found;
+    try {
+      found = await listTransfers({ transferGroup: `booking_${fee.appointment_id}` });
+    } catch (err) {
+      console.error('fee payout: could not ask Stripe what became of a share', fee.id, err.message);
+      return { unreachable: true };
+    }
     for (const t of rows) {
+      const mine = found.filter((tr) => tr?.metadata?.fee === fee.id && tr?.metadata?.share === t.kind);
+      // What was sent: refunds wait while a share is unknown, so this is
+      // still what the send asked for.
+      const want = t.amount_cents - t.reversed_cents;
+      const destination = (tr) => (typeof tr.destination === 'string' ? tr.destination : tr.destination?.id);
+      if (!mine.length) {
+        await c.query(
+          `UPDATE fee_transfers SET send_error = 'not_created', send_unknown = NULL, send_started_at = NULL
+            WHERE id = $1::uuid`, [t.id]);
+      } else if (mine.length === 1 && mine[0].amount === want && destination(mine[0]) === t.destination) {
+        await c.query(
+          `UPDATE fee_transfers SET transfer_id = $2::text, send_unknown = NULL, send_error = NULL, send_started_at = NULL
+            WHERE id = $1::uuid`, [t.id, mine[0].id]);
+      } else {
+        const seen = mine.map((tr) => `${tr.id} ${tr.amount} to ${destination(tr)}`).join('; ');
+        console.error('fee payout: Stripe has this share with other figures', fee.id, t.kind, seen);
+        await c.query('UPDATE fee_transfers SET send_mismatch = $2::text WHERE id = $1::uuid',
+          [t.id, `Expected ${want} to ${t.destination}; Stripe has ${seen}`.slice(0, 500)]);
+        mismatches.push(t.id);
+      }
+    }
+    await labelFee(c, fee);
+    return { unreachable: false };
+  });
+  for (const id of mismatches) await alertShareMismatch(id);
+  return out;
+}
+
+/** The salon is told once about a share Stripe has with other figures (alertFeeFailed's claim pattern). Never throws. */
+async function alertShareMismatch(rowId) {
+  let claimed = false;
+  try {
+    const { rows: [t] } = await query(
+      `UPDATE fee_transfers SET mismatch_alerted_at = now()
+        WHERE id = $1::uuid AND mismatch_alerted_at IS NULL
+        RETURNING fee_charge_id, kind`,
+      [rowId],
+    );
+    if (!t) return false;
+    claimed = true;
+    const { rows: [d] } = await query(
+      `SELECT f.tenant_id, f.kind AS fee_kind, f.amount_cents, a.ref,
+              COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist
+         FROM fee_charges f
+         JOIN appointments a ON a.id = f.appointment_id
+         LEFT JOIN contacts c ON c.id = a.contact_id
+         LEFT JOIN stylists s ON s.id = a.stylist_id
+        WHERE f.id = $1::uuid`,
+      [t.fee_charge_id],
+    );
+    await sendPayoutCheckAlert({
+      ref: d?.ref || '', client: d?.client, stylist: d?.stylist, kind: d?.fee_kind, amountCents: d?.amount_cents,
+      share: SHARE_WORDS[t.kind] || t.kind,
+    }, (await tenantById(d?.tenant_id)) || {});
+    return true;
+  } catch (err) {
+    console.error('fee payout check alert not sent', rowId, err.message);
+    if (claimed) {
+      await query('UPDATE fee_transfers SET mismatch_alerted_at = NULL WHERE id = $1::uuid', [rowId]).catch(() => {});
+    }
+    return false;
+  }
+}
+
+/**
+ * Sends the shares of the fee that are decided, have somewhere to go, have
+ * not gone and were not refused (`only` limits it to those rows: Resend's).
+ * Any whose outcome is unknown is reconciled with Stripe first and never
+ * sent blind, on every path (the webhook, a won dispute, Resend).
+ *
+ * Each share goes in two steps, each committed: the attempt marker
+ * (send_unknown 'sending', send_started_at), so a process killed during the
+ * send leaves the share unknown rather than looking never sent; then the
+ * send itself under the fee's lock (a dispute or refund arriving meanwhile
+ * waits, and the share is checked again under it), with its answer kept at
+ * once, so a later share's trouble never undoes an earlier one's record.
+ *
+ * Its key is fee-<id>-<kind> as the split wrote it, or the fresh one Resend
+ * gave it (send_key). Stripe refusing for good (definiteRefusal) marks it
+ * send_error, for Resend; anything else (a timeout, a dropped connection, a
+ * 5xx, a key Stripe will not match) leaves it unknown and throws after the
+ * others, so the webhook answers 500 and Stripe's retry reconciles it.
+ */
+async function sendTransfers(feeId, { only = null } = {}) {
+  await reconcileShares(feeId, { only });
+  const { rows: todo } = await query(
+    `SELECT id FROM fee_transfers
+      WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND destination IS NOT NULL
+        AND send_error IS NULL AND send_unknown IS NULL AND amount_cents > reversed_cents
+        AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+      ORDER BY kind`,
+    [feeId, only],
+  );
+  const misses = [];
+  for (const { id } of todo) {
+    const marked = await transaction(async (c) => {
+      const fee = await lockFeeRow(c, 'id = $1::uuid', [feeId]);
+      if (!fee || fee.stripe_fee_cents == null || !fee.charge_id || FROZEN.includes(fee.status)) return null;
+      const { rows: [t] } = await c.query(
+        `UPDATE fee_transfers SET send_unknown = 'sending', send_started_at = now()
+          WHERE id = $1::uuid AND transfer_id IS NULL AND destination IS NOT NULL
+            AND send_error IS NULL AND send_unknown IS NULL AND amount_cents > reversed_cents
+          RETURNING send_started_at`,
+        [id]);
+      return t || null;
+    });
+    if (!marked) continue;
+    const miss = await transaction(async (c) => {
+      const fee = await lockFeeRow(c, 'id = $1::uuid', [feeId]);
+      const { rows: [t] } = await c.query('SELECT * FROM fee_transfers WHERE id = $1::uuid FOR UPDATE', [id]);
+      // Still this attempt's, and nothing arrived meanwhile that stops it
+      // (a reconcile that found it not made, a dispute): else it is not sent.
+      if (!t || t.send_unknown !== 'sending' || t.transfer_id || t.send_error
+        || String(t.send_started_at) !== String(marked.send_started_at)) return null;
+      if (!fee || FROZEN.includes(fee.status)) {
+        await c.query('UPDATE fee_transfers SET send_unknown = NULL, send_started_at = NULL WHERE id = $1::uuid', [id]);
+        return null;
+      }
       let tr;
       try {
         tr = await createTransfer({
@@ -355,73 +510,67 @@ async function sendTransfers(feeId, { only = null } = {}) {
           group: `booking_${fee.appointment_id}`,
           sourceTransaction: fee.charge_id,
           description: `${fee.kind === 'late_cancel' ? 'Late-cancel' : 'No-show'} fee, ${SHARE_WORDS[t.kind]}`,
-          metadata: t.kind === 'booth_rent'
-            ? { type: 'booth_rent', fee: fee.id, tenant: fee.tenant_id }
-            : { type: 'fee_share', share: t.kind, fee: fee.id, tenant: fee.tenant_id },
+          // {fee, share} is how reconcileShares finds it again; rent also
+          // says it is rent, for the salon's own Stripe.
+          metadata: {
+            type: t.kind === 'booth_rent' ? 'booth_rent' : 'fee_share', share: t.kind, fee: fee.id, tenant: fee.tenant_id,
+          },
         });
       } catch (err) {
         const why = String(err.message || 'No answer from Stripe').slice(0, 500);
         if (definiteRefusal(err)) {
           console.error('fee payout refused by Stripe', fee.id, t.kind, err.message);
-          await c.query('UPDATE fee_transfers SET send_error = $2::text, send_unknown = NULL WHERE id = $1::uuid', [t.id, why]);
-        } else {
-          await c.query('UPDATE fee_transfers SET send_unknown = $2::text WHERE id = $1::uuid', [t.id, why]);
-          misses.push(`${t.kind}: ${err.message}`);
+          await c.query(
+            'UPDATE fee_transfers SET send_error = $2::text, send_unknown = NULL, send_started_at = NULL WHERE id = $1::uuid',
+            [id, why]);
+          return null;
         }
-        continue;
+        await c.query('UPDATE fee_transfers SET send_unknown = $2::text WHERE id = $1::uuid', [id, why]);
+        return `${t.kind}: ${err.message}`;
       }
+      if (afterSend) await afterSend(t);
       if (!tr?.id) {
-        await c.query("UPDATE fee_transfers SET send_unknown = 'Stripe returned no transfer' WHERE id = $1::uuid", [t.id]);
-        misses.push(`${t.kind}: Stripe returned no transfer`);
-        continue;
+        await c.query("UPDATE fee_transfers SET send_unknown = 'Stripe returned no transfer' WHERE id = $1::uuid", [id]);
+        return `${t.kind}: Stripe returned no transfer`;
       }
       await c.query(
-        'UPDATE fee_transfers SET transfer_id = $2::text, send_error = NULL, send_unknown = NULL WHERE id = $1::uuid', [t.id, tr.id]);
-    }
-    const { rows: [left] } = await c.query(
-      `SELECT coalesce(bool_or(destination IS NULL), false) AS pending,
-              coalesce(bool_or(send_error IS NOT NULL), false) AS refused,
-              coalesce(bool_or(send_unknown IS NOT NULL), false) AS unknown
-         FROM fee_transfers
-        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND amount_cents > reversed_cents`,
-      [fee.id],
-    );
-    // A share that may have gone is what a person most needs to look at.
-    const error = left.unknown ? 'payout_unknown'
-      : left.refused ? 'payout_failed' : left.pending ? 'payout_pending' : null;
-    if (PAYOUT_ERRORS.includes(fee.error) && fee.error !== error) {
-      await c.query('UPDATE fee_charges SET error = $2::text WHERE id = $1::uuid', [fee.id, error]);
-    }
-    return misses;
+        `UPDATE fee_transfers SET transfer_id = $2::text, send_error = NULL, send_unknown = NULL, send_started_at = NULL
+          WHERE id = $1::uuid`, [id, tr.id]);
+      return null;
+    });
+    if (miss) misses.push(miss);
+  }
+  await transaction(async (c) => {
+    const fee = await lockFeeRow(c, 'id = $1::uuid', [feeId]);
+    if (fee) await labelFee(c, fee);
   });
-  if (failed.length) throw new Error(`Fee payout not sent yet (${failed.join('; ')}).`);
+  if (misses.length) throw new Error(`Fee payout not sent yet (${misses.join('; ')}).`);
 }
 
-const SHARE_UNKNOWN = 'Stripe did not answer when this share was sent, so it may already have gone. Check it in Stripe; it is not sent again from here.';
-const SHARE_RETRYING = "This share is still being sent by Stripe's own retries.";
+const SHARE_UNREACHABLE = 'Stripe could not be reached to check whether this share went. Try again shortly.';
+const SHARE_MISMATCH = 'Stripe has a transfer for this share with other figures. The salon was emailed; check it in Stripe.';
 const SHARE_NOWHERE = 'There is no Stripe account to send it to yet.';
+const SHARE_RETRYING = "This share is still being sent by Stripe's own retries.";
 
 /**
- * The owner's Resend (or an admin's), for the shares of a paid fee that are
- * owed and certainly never made: one Stripe refused for good, and one that
- * had nowhere to go. Each takes the stylist's or the salon's account as it
- * is now (they may have connected or fixed it since) and a fresh key,
+ * The owner's Resend (or an admin's). First every share whose outcome is
+ * unknown is reconciled with Stripe (so one never made becomes refused and
+ * can go, and one that went is recorded). Then only shares certainly never
+ * made are sent: refused ones, and ones that had nowhere to go. Each takes
+ * the stylist's or the salon's account as it is now and a fresh key,
  * fee-<id>-<kind>-r<n>, kept on the row: Stripe answers a key reused with
- * other figures (a new amount after a refund, a new account) with an error,
- * and keeps a refusal under its key for a day. A row Resend keyed whose
- * send never happened goes under that same key.
- *
- * A share whose outcome is unknown (the answer was lost, so the transfer may
- * exist) is never sent from here: past Stripe's 24 hours its key no longer
- * protects it, and a second send would pay twice. It stays with Stripe's own
- * webhook retries, and the reply says why it was not sent, so a person can
- * check Stripe. Nothing goes while the fee is disputed.
+ * other figures with an error, and keeps a refusal under its key for a day.
+ * A row Resend keyed whose send never started goes under that same key.
+ * A share still unknown (Stripe out of reach, or other figures there) is
+ * never sent from here, and the reply says why. Nothing goes while the fee
+ * is disputed.
  *
  * Returns { fee, notSent: [{ share, reason }] }.
  */
 export async function resendFee(tenant, user, feeId) {
   if (!seesAll(user)) throw new HttpError(403, 'Only the salon owner or an admin can send a payout again.');
   if (!UUID.test(String(feeId || ''))) throw new HttpError(404, 'No such fee.');
+  await reconcileShares(feeId, { tenantId: tenant.id });
   const { send, notSent } = await transaction(async (c) => {
     const fee = await lockFeeRow(c, 'id = $1::uuid AND tenant_id = $2::uuid', [feeId, tenant.id]);
     if (!fee) throw new HttpError(404, 'No such fee.');
@@ -438,7 +587,10 @@ export async function resendFee(tenant, user, feeId) {
     const ids = [];
     const skipped = [];
     for (const t of rows) {
-      if (t.send_error || !t.destination) {
+      if (t.send_unknown) {
+        // Still unknown after asking: Stripe out of reach, or other figures there.
+        skipped.push({ share: t.kind, reason: t.send_mismatch ? SHARE_MISMATCH : SHARE_UNREACHABLE });
+      } else if (t.send_error || !t.destination) {
         const destination = (t.kind === 'stylist' ? stylist?.account : salon.account) || t.destination;
         if (!destination) { skipped.push({ share: t.kind, reason: SHARE_NOWHERE }); continue; }
         const n = t.resend_n + 1;
@@ -447,11 +599,12 @@ export async function resendFee(tenant, user, feeId) {
             WHERE id = $1::uuid`,
           [t.id, destination, n, `fee-${fee.id}-${t.kind}-r${n}`]);
         ids.push(t.id);
-      } else if (t.send_key && !t.send_unknown) {
-        // Keyed by an earlier Resend whose send never happened.
+      } else if (t.send_key) {
+        // Keyed by an earlier Resend that stopped before sending (its
+        // marker would say so if it had begun): under that same key.
         ids.push(t.id);
       } else {
-        skipped.push({ share: t.kind, reason: t.send_unknown ? SHARE_UNKNOWN : SHARE_RETRYING });
+        skipped.push({ share: t.kind, reason: SHARE_RETRYING });
       }
     }
     return { send: ids, notSent: skipped };
@@ -461,7 +614,7 @@ export async function resendFee(tenant, user, feeId) {
       await sendTransfers(feeId, { only: send });
     } catch (err) {
       console.error('fee resend: no clear answer from Stripe', feeId, err.message);
-      throw new HttpError(502, 'Stripe did not answer, so a share may or may not have gone. Check it in Stripe before anything else.');
+      throw new HttpError(502, 'Stripe did not answer, so a share may or may not have gone. Resend again shortly: the app checks with Stripe first.');
     }
   }
   return { fee: await getFee(tenant, user, feeId), notSent };
@@ -543,6 +696,9 @@ export async function refundFee(tenant, user, feeId, amountCents) {
     throw new HttpError(400, 'Enter how much to refund, in cents, more than zero.');
   }
   const timeZone = tenant.timezone || 'UTC';
+  // A share whose outcome is unknown is asked about first; only one still
+  // unknown because Stripe is out of reach holds the refund up.
+  await reconcileShares(feeId, { tenantId: tenant.id });
   const out = await transaction(async (c) => {
     const fee = await lockFeeRow(c, 'id = $1::uuid AND tenant_id = $2::uuid', [feeId, tenant.id]);
     if (!fee) throw new HttpError(404, 'No such fee.');
@@ -622,8 +778,15 @@ export async function refundFee(tenant, user, feeId, amountCents) {
 export async function onRefund(_db, charge) {
   if (!charge?.id || typeof charge.id !== 'string') return 'ignored';
   const pi = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id || null;
+  const where = 'charge_id = $1::text OR ($2::text IS NOT NULL AND payment_intent_id = $2::text)';
+  const { rows: [known] } = await query(`SELECT id FROM fee_charges WHERE ${where} ORDER BY id LIMIT 1`, [charge.id, pi]);
+  if (!known) return 'ignored';
+  // Shares whose outcome is unknown are asked about first; one still
+  // unknown (Stripe out of reach) makes applyRefund throw, and Stripe's
+  // retry of this webhook tries again.
+  await reconcileShares(known.id);
   return transaction(async (c) => {
-    const fee = await lockFeeRow(c, 'charge_id = $1::text OR ($2::text IS NOT NULL AND payment_intent_id = $2::text)', [charge.id, pi]);
+    const fee = await lockFeeRow(c, where, [charge.id, pi]);
     if (!fee) return 'ignored';
     const refunded = charge.amount_refunded;
     if (!Number.isInteger(refunded) || refunded < 0) return 'ignored';
@@ -673,6 +836,15 @@ export async function onDispute(_db, dispute, type = null) {
   const pi = typeof dispute.payment_intent === 'string' ? dispute.payment_intent : dispute.payment_intent?.id || null;
   if (!chargeId && !pi) return 'ignored';
   const cost = lost ? await disputeCost(dispute) : 0;
+  if (lost) {
+    // What became of a share whose outcome is unknown, before shares are
+    // reversed or cancelled: one that went must be taken back.
+    const { rows: [known] } = await query(
+      `SELECT id FROM fee_charges
+        WHERE ($1::text IS NOT NULL AND charge_id = $1::text) OR ($2::text IS NOT NULL AND payment_intent_id = $2::text)
+        ORDER BY id LIMIT 1`, [chargeId, pi]);
+    if (known) await reconcileShares(known.id);
+  }
   const out = await transaction(async (c) => {
     const fee = await lockFeeRow(c,
       '($1::text IS NOT NULL AND charge_id = $1::text) OR ($2::text IS NOT NULL AND payment_intent_id = $2::text)',
@@ -699,10 +871,16 @@ export async function onDispute(_db, dispute, type = null) {
     if (fee.status === 'dispute_lost') return { result: 'already' };
     const { rows: transfers } = await c.query(
       'SELECT * FROM fee_transfers WHERE fee_charge_id = $1::uuid ORDER BY kind FOR UPDATE', [fee.id]);
+    // Stripe out of reach: whether a share went is not known yet, so nothing
+    // is reversed or cancelled; the throw makes Stripe send this again.
+    if (transfers.some(inFlight)) throw new Error('Stripe could not be reached to check a payout before reversing it.');
     let rent = 0;
     for (const t of transfers) {
       const left = t.amount_cents - t.reversed_cents;
       if (left <= 0) continue;
+      // Stripe has it with other figures: the salon was told, and a person
+      // takes it back; here it is only closed.
+      if (t.send_mismatch) console.error('lost dispute: a share Stripe has with other figures is left to a person', fee.id, t.kind);
       if (t.transfer_id) {
         await reverseTransfer({ transfer: t.transfer_id, amountCents: left, idempotencyKey: `fee-${fee.id}-dispute-${t.kind}` });
       }

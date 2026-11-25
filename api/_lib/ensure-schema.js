@@ -657,6 +657,12 @@ END $$`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_unknown text`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_key text`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS resend_n integer NOT NULL DEFAULT 0`,
+  // 065: when a share's send began (committed first, so a killed process
+  // leaves it unknown), Stripe showing it with other figures, and when the
+  // salon was told about that.
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_started_at timestamptz`,
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_mismatch text`,
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS mismatch_alerted_at timestamptz`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

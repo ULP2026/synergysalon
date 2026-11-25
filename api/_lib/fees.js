@@ -371,6 +371,9 @@ const refuseStatus = (fee) => new HttpError(409, `This fee ${STATUS_WORDS[fee.st
 // charge's fate unknown.
 export function definiteRefusal(err) {
   if (!(err instanceof StripeError)) return false;
+  // A key Stripe will not match to this request says nothing about whether
+  // the first request with it went through.
+  if (err.type === 'idempotency_error') return false;
   return err.type === 'card_error' || [400, 402, 404].includes(err.status) || err.code === 'not_configured';
 }
 

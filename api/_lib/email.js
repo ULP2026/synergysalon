@@ -855,6 +855,32 @@ export function sendFeePaidAlert({ ref, client, stylist, kind, amountCents, code
 }
 
 /**
+ * A fee's share (the stylist's, the salon's or the rent) whose send got no
+ * answer, and which Stripe now shows with other figures than the app sent,
+ * or more than once. Only a person can tell which is right, so the salon's
+ * inbox is told once. The visit only; never the card or an account id.
+ */
+export function sendPayoutCheckAlert({ ref, client, stylist, kind, amountCents, share }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const to = shop.replyTo;
+  if (!to) return Promise.resolve({ skipped: true });
+  const amount = '$' + (Number(amountCents || 0) / 100).toFixed(2);
+  const what = kind === 'late_cancel' ? 'Late cancel fee' : 'No-show fee';
+  return send(shop, to, `${what} payout needs a look: ${client || 'a client'} (${ref})`, {
+    heading: 'A payout needs checking in Stripe',
+    intro: `Stripe did not answer when the ${share} of this fee was sent, and it now shows a transfer for it that does not match what the app sent. Nothing more is sent or taken back for it from the app. Check the transfer in Stripe.`,
+    rows: [
+      ['Booking', ref],
+      ['Client', client || 'Not on file'],
+      ['Stylist', stylist || 'Not on file'],
+      ['Fee', what],
+      ['Amount', amount],
+      ['Share', share],
+    ],
+  });
+}
+
+/**
  * Karen asking for a person (karen-ai.js, alert_salon): a complaint, a
  * consultation, somebody who wants to talk to the salon. Goes to the same
  * inbox as client replies (the reply-to set in Settings, else the salon's
