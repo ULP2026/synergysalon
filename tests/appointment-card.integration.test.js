@@ -15,7 +15,7 @@ import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
 import { DateTime } from 'luxon';
 
 import { cardLinkToken, maskEmail, maskPhone, sendCardCode, verifyCardCode } from '../api/_lib/card-codes.js';
-import { releaseHold } from '../api/_lib/card-hold.js';
+import { confirmCheckoutSession, releaseHold } from '../api/_lib/card-hold.js';
 import { pool } from '../api/_lib/db.js';
 import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
@@ -146,7 +146,7 @@ async function hold(db, tenant, { email, name = 'ZZ Cof Manage', phone, session,
   });
   assert.equal(r.body.cardRequired, true, `the booking is held for a card (${JSON.stringify(r.body)})`);
   const { rows: [a] } = await db.query(
-    `SELECT id, ref, manage_token, contact_id, hold_until FROM appointments
+    `SELECT id, tenant_id, ref, manage_token, contact_id, hold_until FROM appointments
       WHERE guest_email = $1 ORDER BY created_at DESC LIMIT 1`, [email]);
   return a;
 }
@@ -627,6 +627,105 @@ test('with a link that has run out, the card on file still works with a code', {
     assert.equal(used.status, 200, JSON.stringify(used.body));
     assert.equal((await row(db, a.id)).card_source, 'saved_code');
     assert.equal(confirmations(box, email), 1);
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+/** The survey's request, through the real handler, for a stranger at some hour twelve days out. */
+async function surveyAs(tenant, { email, name, phone, session, hour }) {
+  const day = DateTime.now().setZone(tenant.timezone).plus({ days: 12 }).set({ hour, minute: 0, second: 0, millisecond: 0 });
+  return callRoute(enquiry, '/api/enquiry?salon=synergy', {
+    sessionId: session, name, email, phone, complete: true, stylistSlug: SLUG,
+    serviceLabel: "Women's cut", services: ["Women's cut"],
+    month: day.toFormat('LLLL yyyy'), day: String(day.day), time: day.toFormat('h:mm a'),
+  });
+}
+const cardRecord = async (db, contactId) => (await db.query(
+  'SELECT email, card_email, card_phone, card_pm_id, card_saved_at FROM contacts WHERE id = $1', [contactId])).rows[0];
+
+test("a stranger typing the client's phone while the client is at Stripe does not change where the card's codes go", { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const victim = 'zz-cof-m11@example.com';
+    const stranger = 'zz-cof-m11-stranger@example.com';
+    const phone = '8135550181';
+    const a = await hold(db, tenant, { email: victim, name: 'ZZ Cof Eleven', phone, session: 'zzcofm11', hour: 9 });
+    assert.equal((await post(a, { action: 'card' })).status, 200, 'the client is sent to Stripe');
+
+    // Before the client finishes, somebody else's survey types their phone.
+    await surveyAs(tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm11x', hour: 15 });
+    assert.equal((await cardRecord(db, a.contact_id)).email, stranger, 'the contact now carries the typed address');
+
+    // The client comes back from Stripe: their card is kept with their own booking's address.
+    assert.equal((await get(a, `&card=saved&cs=${SESSION}`)).body.cardSaved, true);
+    const kept = await cardRecord(db, a.contact_id);
+    assert.equal(kept.card_pm_id, NEW_PM);
+    assert.equal(kept.card_email, victim, "the booking's own address, never the typed one");
+    assert.equal(kept.card_phone, phone);
+
+    // A later booking under that contact, by the stranger again: the code goes to the client.
+    await db.query("UPDATE appointments SET status = 'cancelled', cancelled_at = now() WHERE id = $1", [a.id]);
+    const b = await hold(db, tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm11y', hour: 16 });
+    assert.equal(b.contact_id, a.contact_id, 'matched to the client by phone');
+    box.mails.length = 0;
+    const sent = await post(b, { action: 'card-code' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.deepEqual(box.mails.map((m) => [].concat(m.to)[0]), [victim]);
+    assert.equal((await post(b, { action: 'card-use' })).status, 403);
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test("a released hold's card is kept once: a repeat confirm or a return to the page rewrites nothing", { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const email = 'zz-cof-m12@example.com';
+    const stranger = 'zz-cof-m12-stranger@example.com';
+    const a = await hold(db, tenant, { email, phone: '8135550182', session: 'zzcofm12', hour: 10 });
+    assert.equal((await post(a, { action: 'card' })).status, 200);
+    await releaseHold(db, a.id, 'no card saved');
+
+    assert.equal(await confirmCheckoutSession(db, tenant, SESSION), 'released');
+    const first = await cardRecord(db, a.contact_id);
+    assert.equal(first.card_pm_id, NEW_PM, 'the card is kept on the client');
+    assert.equal(first.card_email, email);
+
+    // The contact's address changes, and even the booking's (to prove the
+    // repeats write nothing at all, not merely the same thing again).
+    await db.query('UPDATE contacts SET email = $2 WHERE id = $1', [a.contact_id, stranger]);
+    await db.query('UPDATE appointments SET guest_email = $2 WHERE id = $1', [a.id, stranger]);
+
+    assert.equal(await confirmCheckoutSession(db, tenant, SESSION), 'released', "Stripe's second event");
+    const back = await get(a, `&card=saved&cs=${SESSION}`);
+    assert.equal(back.status, 200);
+    assert.equal(back.body.cardSaved, false);
+    await get(a, `&card=saved&cs=${SESSION}`);
+    const after = await cardRecord(db, a.contact_id);
+    assert.equal(after.card_email, email, 'still where the card was saved');
+    assert.equal(after.card_phone, first.card_phone);
+    assert.equal(new Date(after.card_saved_at).getTime(), new Date(first.card_saved_at).getTime(), 'not saved again');
   } finally {
     setStripeTransport(null);
     box.restore();

@@ -106,7 +106,7 @@ const CARD_DOWN = 'Online booking is unavailable right now. Please call 813.654.
 async function cardFields(db, tenant, appt, { withCard = false, linkGiven = false } = {}) {
   const held = isHeld(appt);
   // Only a card that can be proved (a code to where it was saved) is offered.
-  const saved = held ? await reusableCard(db, appt.contact_id) : null;
+  const saved = held ? await reusableCard(db, tenant.id, appt.contact_id) : null;
   return {
     cardSaved: Boolean(appt.card_pm_id),
     holdUntil: held ? appt.hold_until : null,
@@ -227,7 +227,7 @@ export default handler({
 
     if (action === 'card-code') {
       assertHeld(appt);
-      if (!await reusableCard(db, appt.contact_id)) {
+      if (!await reusableCard(db, tenant.id, appt.contact_id)) {
         throw new HttpError(409, 'There is no card on file to use. Please add a new card.', 'NO_SAVED_CARD');
       }
       return json(res, 200, await sendCardCode(db, tenant, appt));

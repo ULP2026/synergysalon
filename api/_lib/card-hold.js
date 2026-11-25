@@ -335,17 +335,18 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
               consent_at = now(), hold_until = NULL, updated_at = now()
         WHERE id = $1::uuid AND tenant_id = $2::uuid
           AND status = 'booked' AND hold_until IS NOT NULL AND card_pm_id IS NULL
-        RETURNING id, contact_id`,
+        RETURNING id, contact_id, guest_email, guest_phone`,
       [md.appointment_id, md.tenant_id, pm.id, brand, last4],
     );
     let result = 'confirmed';
     let contactId = done[0]?.contact_id ?? null;
+    let saver = done[0] ?? null;
     let released = null;
     if (!done.length) {
       // Locked, so two events for the same card (Stripe sends a session and
       // a SetupIntent event for each) take turns over the one notice below.
       const { rows } = await q.query(
-        `SELECT id, status, card_pm_id, contact_id, guest_name, guest_email, starts_at
+        `SELECT id, status, card_pm_id, contact_id, guest_name, guest_email, guest_phone, starts_at
            FROM appointments WHERE id = $1::uuid AND tenant_id = $2::uuid FOR UPDATE`,
         [md.appointment_id, md.tenant_id],
       );
@@ -356,18 +357,25 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
       result = 'released';
       contactId = a.contact_id;
       released = a;
+      saver = a;
     }
     if (contactId) {
+      // Where a code to reuse this card may later go (card-codes.js,
+      // cardDestination): the email and phone entered for the booking that
+      // saved it, by its guest or by the desk or Karen, never the contact's
+      // current email or phone. A booking is matched to a contact by its email
+      // or phone alone, so anybody typing the client's number rewrites those,
+      // possibly while this guest is still at Stripe. Only a different card
+      // writes anything: a second event, a retry or the manage page asking
+      // again for the same card leaves the record exactly as it was.
       await q.query(
         `UPDATE contacts
             SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
                 card_exp_month = $6::int, card_exp_year = $7::int, card_saved_at = now(), card_on_file = true,
-                -- Where a code to reuse this card may go: the client as they
-                -- are now, kept with the card. A later booking may change the
-                -- contact's email or phone; only a new card moves these.
-                card_email = email, card_phone = phone
-          WHERE id = $1::uuid AND tenant_id = $2::uuid`,
-        [contactId, md.tenant_id, pm.id, brand, last4, expMonth, expYear],
+                card_email = NULLIF(btrim($8::text), ''), card_phone = NULLIF(btrim($9::text), '')
+          WHERE id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id IS DISTINCT FROM $3::text`,
+        [contactId, md.tenant_id, pm.id, brand, last4, expMonth, expYear,
+          saver?.guest_email ?? null, saver?.guest_phone ?? null],
       );
     }
     // Only the first to get here sends it; later events and the guest's
