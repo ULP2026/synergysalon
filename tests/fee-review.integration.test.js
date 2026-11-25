@@ -311,7 +311,7 @@ test('an approve charges once, off session, the agreed amount, to the visit\'s o
     assert.equal(params.transfer_group, `booking_${appt.id}`);
     assert.equal(params.customer, CUS);
     assert.equal(params.payment_method, PM, 'the card on this visit, not the newer one');
-    assert.deepEqual(params.metadata, { fee: fee.id, booking: appt.id, stylist: f.r1, tenant: f.t.id });
+    assert.deepEqual(params.metadata, { fee: fee.id, booking: appt.id, stylist: f.r1, tenant: f.t.id, attempt: 1 });
     assert.equal(headers['Idempotency-Key'], `fee-${fee.id}-a1`);
 
     const row = await feeRow(db, fee.id);
@@ -452,6 +452,75 @@ test('an answer that does not prove a failure leaves the fee charging, with no a
     assert.equal(box.mails.length, 0);
     assert.equal((await patch(f, 'owner', fee.id, 'retry')).status, 409, 'never charged twice by a retry');
     assert.equal(piCalls(state).length, 1);
+  });
+});
+
+/** Stripe's event for a PaymentIntent the app never heard back about, found by the metadata the approve gave it. */
+const lostReplyEvent = (evt, type, pi, meta, extra = {}) => hook({
+  id: evt, type,
+  data: { object: { id: pi, object: 'payment_intent', metadata: meta, ...extra } },
+});
+// Stripe sends metadata back as strings.
+const metaOf = (f, fee, attempt) => ({
+  fee: fee.id, booking: fee.appointment_id, stylist: f.r1, tenant: f.t.id, attempt: String(attempt),
+});
+
+for (const [type, status, extra] of [
+  ['payment_intent.payment_failed', 'failed', { last_payment_error: { message: 'Your card was declined.' } }],
+  ['payment_intent.requires_action', 'requires_action', { status: 'requires_action' }],
+]) {
+  test(`a lost reply, then ${type}: the fee is found by its metadata and attempt, marked, and alerted once`, { skip }, async () => {
+    await withFixtures(async (db, f, state, box) => {
+      stripe(state, () => { throw new Error('socket hang up'); });
+      const { fee } = await feeOn(db, f, f.r1);
+      await patch(f, 'owner', fee.id, 'approve');
+      let row = await feeRow(db, fee.id);
+      assert.equal(row.status, 'charging');
+      assert.equal(row.payment_intent_id, null, 'no reply, so no PaymentIntent id');
+
+      const w = await lostReplyEvent(`evt_zz_cof_r_lost_${status}`, type, 'pi_zz_cof_r_lost', metaOf(f, fee, 1), extra);
+      assert.equal(w.status, 200, JSON.stringify(w.body));
+      assert.equal(w.body.result, status);
+      row = await feeRow(db, fee.id);
+      assert.equal(row.status, status);
+      assert.equal(row.payment_intent_id, 'pi_zz_cof_r_lost', 'stored as it moves');
+      assert.equal(row.alerted_attempt, 1);
+      assert.equal(box.mails.length, 1, 'one alert');
+
+      // Stripe resends under a new event id: found by its PaymentIntent now, still one email.
+      await lostReplyEvent(`evt_zz_cof_r_lost_${status}_2`, type, 'pi_zz_cof_r_lost', metaOf(f, fee, 1), extra);
+      assert.equal(box.mails.length, 1);
+    });
+  });
+}
+
+test('an event for an earlier attempt, or another salon, never touches the fee being charged', { skip }, async () => {
+  await withFixtures(async (db, f, state, box) => {
+    stripe(state, () => { throw new Error('socket hang up'); });
+    const { fee } = await feeOn(db, f, f.r1);
+    // Attempt 1 failed, and Try again is now charging attempt 2 with no reply yet.
+    await db.query("UPDATE fee_charges SET status = 'failed', attempts = 1 WHERE id = $1::uuid", [fee.id]);
+    assert.equal((await patch(f, 'owner', fee.id, 'retry')).status, 200);
+    const before = await feeRow(db, fee.id);
+    assert.equal(before.status, 'charging');
+    assert.equal(before.attempts, 2);
+
+    const fail = { last_payment_error: { message: 'Your card was declined.' } };
+    const old = await lostReplyEvent('evt_zz_cof_r_old', 'payment_intent.payment_failed', 'pi_zz_cof_r_old', metaOf(f, fee, 1), fail);
+    assert.equal(old.status, 200);
+    assert.equal(old.body.result, 'ignored');
+
+    const elsewhere = await lostReplyEvent('evt_zz_cof_r_other', 'payment_intent.payment_failed', 'pi_zz_cof_r_other',
+      { ...metaOf(f, fee, 2), tenant: '00000000-0000-4000-8000-000000000000' }, fail);
+    assert.equal(elsewhere.status, 200);
+    assert.equal(elsewhere.body.result, 'ignored');
+
+    const after = await feeRow(db, fee.id);
+    assert.equal(after.status, 'charging');
+    assert.equal(after.attempts, 2);
+    assert.equal(after.payment_intent_id, null);
+    assert.equal(after.error, null);
+    assert.equal(box.mails.length, 0);
   });
 });
 

@@ -86,17 +86,39 @@ const salonOf = (obj) => tenantById(obj?.metadata?.tenant_id);
  * own reply: whichever of the two hears of the failure first sends the one
  * email for that attempt, and the other finds it already claimed. It never
  * throws, so a mail that cannot go does not make Stripe resend the event.
+ *
+ * The PaymentIntent's id is on the fee only once the approve's reply came
+ * back. When it never did (a timeout, a dropped connection, a 5xx after
+ * Stripe made the charge) or has not yet (the event beat the reply), the fee
+ * is found by the metadata the approve gave the charge instead: its id and
+ * its attempt, still charging, in the same salon, and not already holding
+ * another PaymentIntent. The attempt is what keeps a late event from an
+ * earlier attempt off the one now being charged. Task 11's lookup by
+ * metadata.fee for payment_intent.succeeded must use the same attempt guard.
  */
 async function markFee(db, pi, status) {
   if (!pi?.id) return 'ignored';
   const error = pi.last_payment_error?.message || pi.last_payment_error?.code || null;
-  const { rows } = await db.query(
+  let { rows } = await db.query(
     `UPDATE fee_charges SET status = $2::text, error = COALESCE($3::text, error)
       WHERE payment_intent_id = $1::text AND status IN ('charging', 'failed', 'requires_action')
       RETURNING id`,
     [pi.id, status, error],
   );
-  if (!rows.length) return 'ignored';
+  if (!rows.length) {
+    const meta = pi.metadata || {};
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const attempt = /^\d{1,9}$/.test(String(meta.attempt ?? '')) ? Number(meta.attempt) : null;
+    if (!UUID.test(String(meta.fee || '')) || !UUID.test(String(meta.tenant || '')) || attempt === null) return 'ignored';
+    ({ rows } = await db.query(
+      `UPDATE fee_charges SET status = $2::text, error = COALESCE($3::text, error), payment_intent_id = $1::text
+        WHERE id = $4::uuid AND tenant_id = $5::uuid AND attempts = $6::int AND status = 'charging'
+          AND (payment_intent_id IS NULL OR payment_intent_id = $1::text)
+        RETURNING id`,
+      [pi.id, status, error, meta.fee, meta.tenant, attempt],
+    ));
+    if (!rows.length) return 'ignored';
+  }
   await alertFeeFailed(rows[0].id);
   return status;
 }

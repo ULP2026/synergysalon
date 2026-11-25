@@ -374,7 +374,11 @@ export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
       paymentMethod: appt.card_pm_id,
       amountCents: fee.amount_cents,
       group: `booking_${appt.id}`,
-      metadata: { fee: fee.id, booking: appt.id, stylist: fee.stylist_id || appt.stylist_id, tenant: tenant.id },
+      // `attempt` lets the webhook find this fee when the reply carrying the
+      // PaymentIntent's id is lost, and only for this attempt (markFee).
+      metadata: {
+        fee: fee.id, booking: appt.id, stylist: fee.stylist_id || appt.stylist_id, tenant: tenant.id, attempt: fee.attempts,
+      },
       idempotencyKey: `fee-${fee.id}-a${fee.attempts}`,
     });
     const error = pi?.last_payment_error?.message || pi?.last_payment_error?.code || null;
