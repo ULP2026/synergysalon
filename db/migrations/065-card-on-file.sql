@@ -186,3 +186,24 @@ ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS mismatch_alerted_at timestamp
 -- send, or a retry under its key): a share is looked for in its transfer
 -- group only once no request for it can still be running at Stripe.
 ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_tried_at timestamptz;
+-- The Stripe customer the appointment's card was saved under. A fee is
+-- charged with it, never the contact's current one: a relink or a merge can
+-- give the visit a contact whose customer does not hold this card.
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_customer_id text;
+-- Taking a share back is booked first and settled with Stripe after, one
+-- share at a time, each result kept as it comes: how much of reversed_cents
+-- Stripe has been asked about, what it refused to give back (owed by that
+-- party instead, as an adjustment), why, and when the salon was told.
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_settled_cents integer NOT NULL DEFAULT 0;
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_refused_cents integer NOT NULL DEFAULT 0;
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_error text;
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_alerted_at timestamptz;
+-- A webhook event counts as handled only once this is set. A row without it,
+-- five minutes old, is a run that was killed part way, and Stripe's resend of
+-- that event runs it again (every handler is safe twice).
+ALTER TABLE stripe_events ADD COLUMN IF NOT EXISTS processed_at timestamptz;
+-- When the ticket last sent the card link, so it is resent at most once every
+-- ten minutes.
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_link_sent_at timestamptz;
+-- One "your time was released" notice per visit, held by the database.
+CREATE UNIQUE INDEX IF NOT EXISTS message_sends_hold_released_once ON message_sends (appointment_id) WHERE kind = 'hold_released';

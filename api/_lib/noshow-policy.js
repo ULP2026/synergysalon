@@ -9,6 +9,10 @@
  * integer cents.
  */
 
+// Stripe charges nothing smaller than 50 cents: a lower fee could be agreed
+// to and then never charged.
+export const MIN_FEE_CENTS = 50;
+
 const intIn = (v, lo, hi) => {
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
   return Number.isInteger(n) && n >= lo && n <= hi ? n : null;
@@ -29,8 +33,8 @@ const badStylists = (v) => v != null
 export function storedPolicyFrom(raw, previous = null) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const on = r.on === true;
-  const fee = r.feeCents == null || r.feeCents === '' ? null : intIn(r.feeCents, 1, 100000);
-  if (r.feeCents != null && r.feeCents !== '' && fee == null) return { error: 'The fee must be between $0.01 and $1,000.' };
+  const fee = r.feeCents == null || r.feeCents === '' ? null : intIn(r.feeCents, MIN_FEE_CENTS, 100000);
+  if (r.feeCents != null && r.feeCents !== '' && fee == null) return { error: 'The fee must be at least $0.50 and no more than $1,000.' };
   const windowHours = r.windowHours == null ? 24 : intIn(r.windowHours, 1, 168);
   if (windowHours == null) return { error: 'The cancel window must be 1 to 168 hours.' };
   const graceMin = r.graceMin == null ? 20 : intIn(r.graceMin, 0, 240);
@@ -69,7 +73,7 @@ export function policyPatch(patch, previous) {
 /** The ACTIVE policy: null unless it is on and valid. */
 export function policyFrom(raw) {
   if (!raw || typeof raw !== 'object' || raw.on !== true) return null;
-  const feeCents = intIn(raw.feeCents, 1, 100000);
+  const feeCents = intIn(raw.feeCents, MIN_FEE_CENTS, 100000);
   const windowHours = raw.windowHours == null ? 24 : intIn(raw.windowHours, 1, 168);
   const graceMin = raw.graceMin == null ? 20 : intIn(raw.graceMin, 0, 240);
   if (feeCents == null || windowHours == null || graceMin == null) return null;

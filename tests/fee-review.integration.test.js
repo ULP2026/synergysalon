@@ -171,14 +171,15 @@ async function feeOn(db, f, stylistId, { kind = 'no_show', status = kind === 'no
   const { rows: [a] } = await db.query(
     `INSERT INTO appointments (tenant_id, ref, stylist_id, service_id, contact_id, starts_at, duration_min,
                                buffer_min, during, guest_name, guest_email, guest_phone, manage_token, status,
-                               card_pm_id, card_brand, card_last4, card_saved_at, consent_at, policy)
+                               card_pm_id, card_brand, card_last4, card_saved_at, consent_at, policy, card_customer_id)
      VALUES ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::uuid, $6::timestamptz, 10, 0,
              tstzrange($6::timestamptz, $6::timestamptz + interval '10 minutes', '[)'),
              'ZZ Cof R Client', 'zz-cof-r-client@example.com', '8135550191', $7::text, $8::appointment_status,
-             $9::text, $10::text, $11::text, now(), now(), $12::jsonb)
+             $9::text, $10::text, $11::text, now(), now(), $12::jsonb, $13::text)
      RETURNING *`,
     [f.t.id, ref, stylistId, f.svc.id, f.contactId, start, `tok-${ref}`, status,
-      card ? PM : null, card ? 'visa' : null, card ? '4242' : null, JSON.stringify({ ...AGREED, consent: 'zz consent' })],
+      card ? PM : null, card ? 'visa' : null, card ? '4242' : null, JSON.stringify({ ...AGREED, consent: 'zz consent' }),
+      card ? CUS : null],
   );
   const { rows: [fee] } = await db.query(
     `INSERT INTO fee_charges (tenant_id, appointment_id, stylist_id, kind, amount_cents, status, flagged_by, flagged_via)
@@ -581,3 +582,50 @@ test('two paths claiming the same failed attempt at once send one alert', { skip
     assert.equal(state.calls.length, 0);
   });
 });
+
+test('the fee is charged with the customer the card was saved under, even after the visit moved to another client', { skip }, async () => {
+  await withFixtures(async (db, f, state) => {
+    stripe(state, succeeded);
+    const { appt, fee } = await feeOn(db, f, f.r1);
+    // A relink or a merge: the visit now belongs to a contact with another customer.
+    const { rows: [other] } = await db.query(
+      `INSERT INTO contacts (tenant_id, name, email, phone, source, status, stripe_customer_id)
+       VALUES ($1::uuid, 'ZZ Cof R Other', 'zz-cof-r-other@example.com', '8135550192', 'test', 'booked', 'cus_zz_cof_r_other')
+       RETURNING id`, [f.t.id]);
+    await db.query('UPDATE appointments SET contact_id = $2::uuid WHERE id = $1::uuid', [appt.id, other.id]);
+    const r = await patch(f, 'owner', fee.id, 'approve');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const [{ params }] = piCalls(state);
+    assert.equal(params.customer, CUS, 'the card\'s own customer, not the new contact\'s');
+    assert.equal(params.payment_method, PM);
+  });
+});
+
+test('a visit whose card has no customer kept is refused in plain words, and nothing is charged', { skip }, async () => {
+  await withFixtures(async (db, f, state) => {
+    stripe(state, succeeded);
+    const { appt, fee } = await feeOn(db, f, f.r1);
+    await db.query('UPDATE appointments SET card_customer_id = NULL WHERE id = $1::uuid', [appt.id]);
+    const r = await patch(f, 'owner', fee.id, 'approve');
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /saved before the app kept whose card it is/);
+    assert.equal(piCalls(state).length, 0);
+    assert.equal((await feeRow(db, fee.id)).status, 'pending_review');
+  });
+});
+
+for (const [status, words] of [[401, /did not accept the app's access/], [403, /did not allow this charge/], [429, /busy/]]) {
+  test(`Stripe refusing the request with ${status} charged nothing: the fee is failed in plain words and alerted once`, { skip }, async () => {
+    await withFixtures(async (db, f, state, box) => {
+      stripe(state, () => { throw new StripeError(`Stripe said ${status}`, { status, type: status === 429 ? 'rate_limit_error' : 'invalid_request_error' }); });
+      const { fee } = await feeOn(db, f, f.r1);
+      const r = await patch(f, 'owner', fee.id, 'approve');
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const row = await feeRow(db, fee.id);
+      assert.equal(row.status, 'failed', 'no charge was made, so it is not left charging');
+      assert.match(row.error, words);
+      assert.equal(box.mails.length, 1, 'the one alert');
+      assert.equal((await patch(f, 'owner', fee.id, 'approve')).status, 409, 'Try again is the way on');
+    });
+  });
+}

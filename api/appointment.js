@@ -26,7 +26,7 @@ import {
 import { CLIENT_PRICES } from './_lib/config.js';
 import { EXCLUSION_VIOLATION, pool, transaction } from './_lib/db.js';
 import { flagFee } from './_lib/fees.js';
-import { stripeReady } from './_lib/stripe.js';
+import { cardFeesOn } from './_lib/stripe.js';
 import { sendCancellation, sendReschedule } from './_lib/email.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
 import {
@@ -217,7 +217,7 @@ export default handler({
       assertHeld(appt);
       await extendHoldOnce(db, appt.id);
       try {
-        if (!stripeReady()) throw new Error('Stripe is not set up');
+        if (!cardFeesOn()) throw new Error('Stripe is not set up');
         const { url: checkout } = await startCardCheckout(db, tenant, appt.id, { origin: publicOrigin(req, tenant) });
         return json(res, 200, { url: checkout });
       } catch (err) {

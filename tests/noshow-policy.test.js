@@ -125,3 +125,10 @@ test('arrangementFrom', () => {
   assert.equal(arrangementFrom({ payType: 'other' }), null);
   assert.equal(arrangementFrom(null), null);
 });
+
+test('the fee is at least 50 cents, the smallest Stripe charges', () => {
+  assert.match(storedPolicyFrom({ on: false, feeCents: 49 }).error, /at least \$0\.50/);
+  assert.equal(storedPolicyFrom({ on: true, feeCents: 50 }).policy.feeCents, 50);
+  assert.equal(policyFrom({ on: true, feeCents: 49, windowHours: 24 }), null, 'a stored fee below it is no policy');
+  assert.equal(policyFrom({ on: true, feeCents: 50, windowHours: 24 }).feeCents, 50);
+});

@@ -11,7 +11,7 @@ import { availableSlots, chooseStylist } from './availability.js';
 import { HOLD_MIN, holdApplies, withPolicy } from './card-hold.js';
 import { EXCLUSION_VIOLATION, UNIQUE_VIOLATION, hasColumn } from './db.js';
 import { HttpError, newRef, newToken } from './http.js';
-import { stripeReady } from './stripe.js';
+import { cardFeesOn } from './stripe.js';
 
 export const SLOT_TAKEN = 'SLOT_TAKEN';
 // A booking the salon's no-show policy covers cannot be taken while Stripe is
@@ -236,7 +236,7 @@ export async function createBooking(client, tenant, {
   for (const stylistId of order) {
     // Without Stripe a held booking could never be finished; try the next
     // stylist, who may not be covered, and say why if nobody else is free.
-    if (holds.has(stylistId) && !stripeReady()) { cardBlocked = true; continue; }
+    if (holds.has(stylistId) && !cardFeesOn()) { cardBlocked = true; continue; }
     const booked = await insertFor(client, stylistId, ctx);
     if (booked) {
       if (contact) {

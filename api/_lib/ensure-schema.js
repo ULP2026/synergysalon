@@ -666,6 +666,25 @@ END $$`,
   // 065: when the app last asked Stripe for a share whose outcome is
   // unknown, so its transfer group is read only once nothing can be running.
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_tried_at timestamptz`,
+  // 065: the Stripe customer the appointment's card was saved under, which a
+  // fee is charged with: the contact's own can change after (a relink, a merge).
+  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_customer_id text`,
+  // 065: taking a share back, settled with Stripe one share at a time after
+  // the refund or dispute is booked: how much of reversed_cents Stripe has
+  // been asked about, what it refused (owed by that party instead), why,
+  // and when the salon was told.
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_settled_cents integer NOT NULL DEFAULT 0`,
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_refused_cents integer NOT NULL DEFAULT 0`,
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_error text`,
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_alerted_at timestamptz`,
+  // 065: an event is handled only once processed_at is set; a row without it
+  // after five minutes is a run that was killed, and Stripe's resend redoes it.
+  `ALTER TABLE stripe_events ADD COLUMN IF NOT EXISTS processed_at timestamptz`,
+  // 065: when the ticket last sent a card link, so it is resent at most once
+  // every ten minutes.
+  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_link_sent_at timestamptz`,
+  // 065: one "your time was released" notice per visit, held by the database.
+  `CREATE UNIQUE INDEX IF NOT EXISTS message_sends_hold_released_once ON message_sends (appointment_id) WHERE kind = 'hold_released'`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

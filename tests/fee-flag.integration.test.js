@@ -201,7 +201,13 @@ test('the agreed policy is the snapshot on a visit with a card, and the ticket s
     'switching the policy off later does not undo what was agreed');
 
   assert.deepEqual(ticketPayment({}, null), { status: 'not_tracked', card: null, fee: null });
-  assert.deepEqual(ticketPayment({ hold_until: '2026-11-25T10:00:00Z' }, null), { status: 'awaiting_card', card: null, fee: null });
+  const at = new Date('2026-11-25T09:00:00Z');
+  const held = { status: 'booked', hold_until: '2026-11-25T10:00:00Z' };
+  assert.deepEqual(ticketPayment(held, null, at), { status: 'awaiting_card', card: null, fee: null });
+  // Only while the visit is booked and its hold is still live.
+  assert.equal(ticketPayment(held, null, new Date('2026-11-25T10:00:01Z')).status, 'not_tracked', 'a hold that ran out');
+  assert.equal(ticketPayment({ ...held, status: 'cancelled' }, null, at).status, 'not_tracked', 'a released visit');
+  assert.equal(ticketPayment({ status: 'booked', policy: POLICY }, null, at).status, 'not_tracked', 'a policy alone is no hold');
   const withCard = { card_pm_id: PM, card_brand: 'visa', card_last4: '4242', policy: POLICY };
   assert.deepEqual(ticketPayment(withCard, null), { status: 'card_saved', card: { brand: 'visa', last4: '4242' }, fee: null });
   const fee = (status) => ticketPayment(withCard, { id: 'f1', kind: 'no_show', amount_cents: 2500, status, error: null }).status;

@@ -32,7 +32,7 @@ const SECRET = 'whsec_test_zz';
 const SESSION = 'cs_zz_cof_hook';
 const PM = 'pm_zz_cof_hook';
 const SENDERS = ['RESEND_API_KEY', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'GOOGLE_CLIENT_ID',
-  'GOOGLE_CLIENT_SECRET', 'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET'];
+  'GOOGLE_CLIENT_SECRET', 'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_CARD_FEES', 'STRIPE_CARD_FEES_LIVE'];
 
 /** Clears every key that could reach a real provider, and puts them back. */
 function quietEnv() {
@@ -134,9 +134,13 @@ const restorePolicy = (db, tenantId, p) => db.query('UPDATE tenants SET noshow_p
  * state.events; any other id is unknown to Stripe, as a 404).
  */
 function stripe(state) {
-  setStripeTransport(async (method, path, params) => {
-    state.calls.push({ method, path, params });
-    if (path === '/customers') return { id: 'cus_zz_cof' };
+  setStripeTransport(async (method, path, params, headers = {}) => {
+    state.calls.push({ method, path, params, key: headers['Idempotency-Key'] || null });
+    if (path === '/customers') {
+      // One made for a booking that does not own its contact is its own.
+      state.customer = String(headers['Idempotency-Key'] || '').startsWith('cus-appt-') ? 'cus_zz_cof_appt' : 'cus_zz_cof';
+      return { id: state.customer };
+    }
     if (method === 'POST' && path === '/checkout/sessions') {
       state.metadata = params.metadata;
       return { id: SESSION, url: 'https://checkout.stripe.test/c/pay/cs_zz_cof_hook' };
@@ -147,7 +151,7 @@ function stripe(state) {
     });
     if (method === 'GET' && path === `/checkout/sessions/${SESSION}`) {
       return {
-        id: SESSION, object: 'checkout.session', mode: 'setup', status: 'complete', customer: 'cus_zz_cof',
+        id: SESSION, object: 'checkout.session', mode: 'setup', status: 'complete', customer: state.customer || 'cus_zz_cof',
         metadata: state.sessionMetadata || state.metadata, setup_intent: si(),
       };
     }
@@ -162,16 +166,21 @@ function stripe(state) {
 }
 
 /** A held booking for this guest, with its Checkout started. */
-async function hold(db, tenant, state, { email, session, hour }) {
+async function hold(db, tenant, state, { email, session, hour, own = true, phone = '8135550188' }) {
   const day = DateTime.now().setZone(tenant.timezone).plus({ days: 12 }).set({ hour, minute: 0, second: 0, millisecond: 0 });
   const r = await callRoute(enquiry, '/api/enquiry?salon=synergy', {
-    sessionId: session, name: 'ZZ Cof Hook', email, phone: '8135550188', complete: true, stylistSlug: SLUG,
+    sessionId: session, name: 'ZZ Cof Hook', email, phone, complete: true, stylistSlug: SLUG,
     serviceLabel: "Women's cut", services: ["Women's cut"],
     month: day.toFormat('LLLL yyyy'), day: String(day.day), time: day.toFormat('h:mm a'),
   });
   assert.equal(r.body.cardRequired, true, 'the booking is held for a card');
   const { rows: [a] } = await db.query(
     'SELECT id, ref, contact_id FROM appointments WHERE guest_email = $1 ORDER BY created_at DESC LIMIT 1', [email]);
+  // The contact is this session's own, as main's session guard (066) marks
+  // it with session_at; this branch's survey does not write session_at yet.
+  if (own) {
+    await db.query('UPDATE contacts SET session_at = now() WHERE id = $1::uuid AND session_id = $2::text', [a.contact_id, session]);
+  }
   await startCardCheckout(db, tenant, a.id, { origin: 'https://zz.example' });
   assert.equal(state.metadata.appointment_id, a.id, 'the Checkout names its appointment');
   assert.equal(state.metadata.tenant_id, tenant.id, 'and its salon');
@@ -184,7 +193,7 @@ const completed = (id, state) => ({
 });
 
 const row = async (db, id) => (await db.query(
-  `SELECT status, hold_until, card_pm_id, card_brand, card_last4, card_saved_at, card_source, consent_at
+  `SELECT status, hold_until, card_pm_id, card_brand, card_last4, card_saved_at, card_source, consent_at, card_customer_id
      FROM appointments WHERE id = $1`, [id])).rows[0];
 const contact = async (db, id) => (await db.query(
   `SELECT card_pm_id, card_brand, card_last4, card_exp_month, card_exp_year, card_saved_at, card_on_file
@@ -215,6 +224,7 @@ test('a signed checkout.session.completed confirms the hold, keeps the card, and
     assert.equal(after.card_brand, 'visa');
     assert.equal(after.card_last4, '4242');
     assert.equal(after.card_source, 'new');
+    assert.equal(after.card_customer_id, 'cus_zz_cof', 'the customer it was saved under, from Stripe');
     assert.ok(after.card_saved_at);
     assert.ok(Date.now() - new Date(after.consent_at) < 60000, 'consent is the moment the card was saved at Checkout');
     const c = await contact(db, a.contact_id);
@@ -577,6 +587,100 @@ test('a parsed body with an id Stripe does not know, or no id at all, gets 400 a
     assert.equal(state.calls.length, 0, 'nothing that is not an event id is looked up');
   } finally {
     setStripeTransport(null);
+    restoreEnv();
+    await cleanup(db);
+  }
+});
+
+test('a stranger who books with a client\'s phone and saves a card leaves the client\'s record as it was', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const { rows: [client] } = await db.query(
+      `INSERT INTO contacts (tenant_id, name, email, phone, source, status, stripe_customer_id,
+                             card_pm_id, card_brand, card_last4, card_exp_month, card_exp_year, card_on_file, card_email, card_phone)
+       VALUES ($1::uuid, 'ZZ Cof Client', 'zz-cof-client@example.com', '8135550166', 'test', 'booked', 'cus_zz_cof_client',
+               'pm_zz_cof_client_old', 'mastercard', '5454', 3, 2030, true, 'zz-cof-client@example.com', '8135550166')
+       RETURNING *`, [tenant.id]);
+    const a = await hold(db, tenant, state, {
+      email: 'zz-cof-stranger@example.com', session: 'zzcofstranger', hour: 15, own: false, phone: '8135550166',
+    });
+    assert.equal(a.contact_id, client.id, 'the booking was linked to the client by the typed phone');
+    assert.ok(state.calls.some((x) => x.path === '/customers' && x.key === `cus-appt-${a.id}`),
+      'a Stripe customer of its own, not the client\'s');
+
+    const r = await hook(completed('evt_zz_cof_stranger', state));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.result, 'confirmed');
+    const after = await row(db, a.id);
+    assert.deepEqual([after.card_pm_id, after.card_customer_id], [PM, 'cus_zz_cof_appt'], 'the card is on the visit, enough for its fee');
+    const { rows: [c] } = await db.query(
+      `SELECT stripe_customer_id, card_pm_id, card_brand, card_last4, card_exp_month, card_exp_year, card_on_file,
+              card_email, card_phone, card_saved_at FROM contacts WHERE id = $1::uuid`, [client.id]);
+    assert.deepEqual(c, {
+      stripe_customer_id: 'cus_zz_cof_client', card_pm_id: 'pm_zz_cof_client_old', card_brand: 'mastercard', card_last4: '5454',
+      card_exp_month: 3, card_exp_year: 2030, card_on_file: true, card_email: 'zz-cof-client@example.com',
+      card_phone: '8135550166', card_saved_at: null,
+    }, 'the client\'s card, customer and card contact details are untouched');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('an event whose run was killed is run again by the resend after five minutes; a fresh one is a duplicate', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  try {
+    await ensureSchema();
+    const event = (id) => ({ id, type: 'account.updated', data: { object: {} } });
+    await db.query(
+      `INSERT INTO stripe_events (id, type, received_at) VALUES
+         ('evt_zz_cof_killed', 'account.updated', now() - interval '6 minutes'),
+         ('evt_zz_cof_running', 'account.updated', now() - interval '1 minute')`);
+    const killed = await hook(event('evt_zz_cof_killed'));
+    assert.equal(killed.status, 200, JSON.stringify(killed.body));
+    assert.equal(killed.body.duplicate, undefined, 'claimed again and run');
+    assert.equal(killed.body.result, 'recorded');
+    const { rows: [k] } = await db.query("SELECT processed_at FROM stripe_events WHERE id = 'evt_zz_cof_killed'");
+    assert.ok(k.processed_at, 'marked done once it ran');
+    assert.equal((await hook(event('evt_zz_cof_killed'))).body.duplicate, true, 'done now: a duplicate');
+
+    const running = await hook(event('evt_zz_cof_running'));
+    assert.equal(running.body.duplicate, true, 'may still be running: a duplicate');
+    const { rows: [r] } = await db.query("SELECT processed_at FROM stripe_events WHERE id = 'evt_zz_cof_running'");
+    assert.equal(r.processed_at, null);
+
+    const fresh = await hook(event('evt_zz_cof_fresh'));
+    assert.equal(fresh.body.result, 'recorded');
+    const { rows: [f] } = await db.query("SELECT processed_at FROM stripe_events WHERE id = 'evt_zz_cof_fresh'");
+    assert.ok(f.processed_at);
+  } finally {
+    restoreEnv();
+    await cleanup(db);
+  }
+});
+
+test('with card fees off, a card being saved is answered 503 and not recorded, so Stripe sends it again', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  try {
+    setStripeTransport(null);
+    const r = await hook({ id: 'evt_zz_cof_off', type: 'checkout.session.completed', data: { object: { mode: 'setup' } } });
+    assert.equal(r.status, 503);
+    const { rows } = await db.query("SELECT 1 FROM stripe_events WHERE id = 'evt_zz_cof_off'");
+    assert.equal(rows.length, 0);
+  } finally {
     restoreEnv();
     await cleanup(db);
   }

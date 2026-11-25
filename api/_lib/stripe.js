@@ -41,6 +41,34 @@ export function payoutsOn() {
   return Boolean(transport) || (Boolean(process.env.STRIPE_SECRET_KEY) && process.env.STRIPE_PAYOUTS === 'on');
 }
 
+/**
+ * Card on file's own switch: holds for a card, the policy's on switch, the
+ * desk's card step, the manage page's card step, approving a fee and the
+ * webhook's card saves all ask this, never stripeReady. The key alone is not
+ * enough: it is the platform's key, set so salons can connect their Stripe,
+ * and card fees must not start just because it is there. They take
+ * STRIPE_CARD_FEES=on, and a live key (sk_live_, rk_live_) also takes
+ * STRIPE_CARD_FEES_LIVE=on, so a test setup cannot charge real cards by a
+ * key being swapped. Tests drive it through the stand-in.
+ */
+export function cardFeesOn() {
+  if (transport) return true;
+  const key = process.env.STRIPE_SECRET_KEY || '';
+  let why = null;
+  if (!key) why = 'no STRIPE_SECRET_KEY';
+  else if (process.env.STRIPE_CARD_FEES !== 'on') why = 'STRIPE_CARD_FEES is not on';
+  else if (/^(sk|rk)_live_/.test(key) && process.env.STRIPE_CARD_FEES_LIVE !== 'on') {
+    why = 'a live key without STRIPE_CARD_FEES_LIVE=on';
+  }
+  if (why && cardFeesOffSaid !== why) {
+    // Once per reason per warm function, so the log says why without filling.
+    cardFeesOffSaid = why;
+    console.warn(`card fees are off: ${why}`);
+  }
+  return !why;
+}
+let cardFeesOffSaid = null;
+
 /** "Connect with Stripe" needs the platform's key and its Connect client id (ca_...). */
 export function connectReady() {
   return Boolean(transport) || Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_CLIENT_ID);
@@ -264,11 +292,13 @@ export function salonAccountState(acct) {
 
 // ── Card on file ─────────────────────────────────────────────────────────
 
-/** The guest as a Stripe customer; one per contact, however often it is asked. */
-export function createCustomer({ name, email, phone, tenantId, contactId }) {
-  return call('POST', '/customers', {
-    name, email, phone, metadata: { tenant_id: tenantId, contact_id: contactId },
-  }, { idempotencyKey: `cus-${contactId}` });
+/**
+ * The guest as a Stripe customer; one per contact (or, for a booking that
+ * does not own its contact, one per appointment: `key`), however often it is asked.
+ */
+export function createCustomer({ name, email, phone, tenantId, contactId, appointmentId = null, key = null }) {
+  const metadata = appointmentId ? { tenant_id: tenantId, appointment_id: appointmentId } : { tenant_id: tenantId, contact_id: contactId };
+  return call('POST', '/customers', { name, email, phone, metadata }, { idempotencyKey: key || `cus-${contactId}` });
 }
 
 // Stripe refuses custom_text longer than this, which would fail the whole

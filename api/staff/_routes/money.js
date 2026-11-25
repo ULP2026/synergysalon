@@ -26,7 +26,9 @@
  *          `canReview` saying whether they may act. Outside it is 404.
  *   PATCH  {fee: id, action: 'approve'|'waive'|'retry'}: the owner, admins,
  *          and a manager on their own chair; anyone else 403.
- *   PATCH  {fee: id, action: 'refund', amountCents} and {fee: id, action:
+ *   PATCH  {fee: id, action: 'refund', amountCents, expectedRefundedCents}
+ *          (the refunded total shown when the amount was chosen; 409 if the
+ *          fee's has changed since) and {fee: id, action:
  *          'resend'} (a paid fee's refused or unplaced shares sent again,
  *          with `notSent` saying what was not and why): the owner and
  *          admins only (settlement.js); a manager is 403.
@@ -51,7 +53,7 @@ import {
 import { accrueRent, ledgerDue, salonToday } from '../../_lib/rent.js';
 import { assertClientInChair, chairOf, seesAll } from '../../_lib/scope.js';
 import { refundFee, resendFee } from '../../_lib/settlement.js';
-import { stripeReady } from '../../_lib/stripe.js';
+import { cardFeesOn } from '../../_lib/stripe.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 
 const STYLIST_ROW = `s.id, s.tenant_id, s.slug, s.name, s.pay_type, s.stylist_pct, s.rent_cents, s.rent_period,
@@ -165,7 +167,7 @@ export default handler({
       policyActive: policyFrom(policy) !== null,
       canEdit: canManageTeam(user),
       canReview: canReviewFees(user),
-      chargesReady: stripeReady(),
+      chargesReady: cardFeesOn(),
       paySettings,
       stylists: rows.map((r) => ({
         slug: r.slug, name: r.name, arrangement: arrangementOf(r), hasStripeAccount: Boolean(r.has_account),
@@ -187,7 +189,9 @@ export default handler({
         retry: (t, u, id) => approveFee(t, u, id, { retry: true }),
         waive: (t, u, id) => waiveFee(t, u, id),
         // A number of cents as sent: refundFee refuses anything but a whole one.
-        refund: (t, u, id) => refundFee(t, u, id, body.amountCents),
+        // With the refunded total the console showed, so a second press of
+        // the same refund is refused rather than made again.
+        refund: (t, u, id) => refundFee(t, u, id, body.amountCents, body.expectedRefundedCents),
         resend: (t, u, id) => resendFee(t, u, id),
       };
       // Own keys only: "constructor" is on every object.
@@ -215,7 +219,7 @@ export default handler({
         if (next.error) throw new HttpError(400, next.error);
         // Already on (charges switched off later) it may still be edited or
         // switched off; only switching it on is refused.
-        if (next.policy.on && prev?.on !== true && !stripeReady()) {
+        if (next.policy.on && prev?.on !== true && !cardFeesOn()) {
           throw new HttpError(409, "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists.", 'CHARGES_OFF');
         }
         // Only a slug that is this salon's active stylist: an unknown one would

@@ -75,10 +75,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  *   chat    a person's whole conversation with Karen (karen_messages), by
  *           their login's id, or 'removed' for those whose login is gone;
  *   calls   rows of Call History (karen_calls);
- *   emails  rows of Email History (message_sends). The log is all it is:
- *           nothing reads it to decide whether to send (a reminder is
- *           marked on its appointment), so deleting one never sends again.
- *           It also leaves the client's Activity, which reads the same log.
+ *   emails  rows of Email History (message_sends). It also leaves the
+ *           client's Activity, which reads the same log. One kind of row is
+ *           kept: 'hold_released' (card on file) is the claim that the "your
+ *           held time was released" notice went, and a webhook or the
+ *           guest's return to the manage page reads it before sending, so
+ *           deleting it could send that notice again. Every other kind is
+ *           only a record (a reminder is marked on its appointment).
  * Only this salon's rows, whatever ids are sent. Returns how many went.
  */
 export async function deleteHistory(tenantId, kind, rawIds, db = null) {
@@ -101,7 +104,7 @@ export async function deleteHistory(tenantId, kind, rawIds, db = null) {
     const ok = kind === 'calls' ? ids.filter((x) => /^\d{1,18}$/.test(x)) : ids.filter((x) => UUID.test(x));
     const { rowCount } = await q(
       `DELETE FROM ${kind === 'calls' ? 'karen_calls' : 'message_sends'}
-        WHERE tenant_id = $1::uuid AND id::text = ANY($2::text[])`,
+        WHERE tenant_id = $1::uuid AND id::text = ANY($2::text[])${kind === 'emails' ? " AND kind <> 'hold_released'" : ''}`,
       [tenantId, ok],
     );
     return { deleted: rowCount, rows: rowCount };

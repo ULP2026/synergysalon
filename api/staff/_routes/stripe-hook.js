@@ -20,8 +20,19 @@
  *
  * Each event is acted on once: its id goes into stripe_events first, and a
  * repeat (Stripe retries until it gets a 2xx) answers 200 and does nothing.
- * If acting on it fails, the row is taken out again and the answer is a 500,
- * so Stripe's retry gets a fresh attempt.
+ * It counts as handled only once processed_at is set, after it was acted on.
+ * A row still without it five minutes on is a run the platform killed part
+ * way (a timeout, a redeploy), and the next resend of that event claims it
+ * and runs it again; every handler is safe twice. Younger, it may still be
+ * running, and the resend is a duplicate. If acting on it fails, the row is
+ * taken out again and the answer is a 500, so Stripe's retry gets a fresh
+ * attempt.
+ *
+ * A card being saved (checkout.session.completed, setup_intent.succeeded)
+ * is acted on only while card fees are on (cardFeesOn): off, it is answered
+ * 503 and not recorded, so Stripe sends it again once they are back on
+ * rather than the guest's card being dropped. Money that moved (a fee paid,
+ * refunded or disputed) is always booked.
  *
  * In Stripe: Developers, Webhooks, add this address with the events
  * checkout.session.completed, setup_intent.succeeded,
@@ -35,7 +46,7 @@ import { pool } from '../../_lib/db.js';
 import { alertFeeFailed, feeForIntent } from '../../_lib/fees.js';
 import { json } from '../../_lib/http.js';
 import { onDispute, onRefund, settleFee } from '../../_lib/settlement.js';
-import { StripeError, getEvent, verifyWebhook } from '../../_lib/stripe.js';
+import { StripeError, cardFeesOn, getEvent, verifyWebhook } from '../../_lib/stripe.js';
 import { tenantById } from '../../_lib/tenant.js';
 
 /**
@@ -57,6 +68,9 @@ async function readBody(req) {
 }
 
 const EVENT_ID = /^evt_[A-Za-z0-9_]{1,255}$/;
+// An event claimed this long ago and never marked done was a run that died.
+const STALE_MIN = 5;
+const CARD_SAVES = ['checkout.session.completed', 'setup_intent.succeeded'];
 
 /** Stripe's own copy of the event a parsed body names, or null when there is none to trust. */
 async function eventFromStripe(parsed) {
@@ -177,15 +191,28 @@ export default async function stripeHook(req, res) {
   }
   if (!event?.id || typeof event.id !== 'string') return json(res, 400, { error: 'Not a Stripe event.' });
 
+  if (CARD_SAVES.includes(event.type) && !cardFeesOn()) {
+    return json(res, 503, { error: 'Card charges are switched off on this site.' });
+  }
+
   const db = pool();
+  // A new event, or one claimed again because its earlier run never said it
+  // finished and has had long enough to (received_at is the claim's time).
   const { rows } = await db.query(
-    'INSERT INTO stripe_events (id, type) VALUES ($1::text, $2::text) ON CONFLICT DO NOTHING RETURNING id',
-    [event.id, String(event.type || '')],
+    `INSERT INTO stripe_events (id, type) VALUES ($1::text, $2::text)
+     ON CONFLICT (id) DO UPDATE SET received_at = now()
+       WHERE stripe_events.processed_at IS NULL
+         AND stripe_events.received_at < now() - make_interval(mins => $3::int)
+     RETURNING id`,
+    [event.id, String(event.type || ''), STALE_MIN],
   );
   if (!rows.length) return json(res, 200, { received: true, duplicate: true });
 
   try {
     const result = await dispatch(db, event);
+    await db.query('UPDATE stripe_events SET processed_at = now() WHERE id = $1::text', [event.id])
+      // Not marked: the next resend after five minutes runs it again, which is safe.
+      .catch((e) => console.error('stripe event not marked processed', event.id, e.message));
     return json(res, 200, { received: true, result });
   } catch (err) {
     console.error('stripe webhook failed', event.type, event.id, err.message);

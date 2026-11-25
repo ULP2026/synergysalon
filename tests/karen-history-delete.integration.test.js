@@ -81,6 +81,14 @@ test('Karen AI history: the owner deletes chosen records; a stylist cannot', { s
     assert.equal(await left('SELECT count(*)::int n FROM karen_messages WHERE user_id = $1', [stylist.user.id]), 2);
     assert.equal(await left("SELECT count(*)::int n FROM karen_calls WHERE caller_name LIKE 'ZZ Hx%'", []), 1);
     assert.equal(await left("SELECT count(*)::int n FROM message_sends WHERE to_name LIKE 'ZZ Hx%'", []), 1);
+
+    // The released-hold notice's row is its claim that it went: never deleted.
+    const { rows: [held] } = await db.query(`INSERT INTO message_sends (tenant_id, kind, to_name, to_email)
+      VALUES ($1, 'hold_released', 'ZZ Hx Released', 'zz-hx-3@example.com') RETURNING id`, [t.id]);
+    const kept = await del(owner.cookie, { kind: 'emails', ids: [held.id], confirm: true });
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    assert.equal(kept.body.deleted, 0);
+    assert.equal(await left('SELECT count(*)::int n FROM message_sends WHERE id = $1', [held.id]), 1);
   } finally {
     await cleanup(db);
   }

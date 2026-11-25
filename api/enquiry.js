@@ -25,7 +25,7 @@ import {
 } from './_lib/card-hold.js';
 import { DEFAULT_TZ, ONLINE_BOOKING, shopFrom } from './_lib/config.js';
 import { previewAllowed } from './_lib/preview.js';
-import { stripeReady } from './_lib/stripe.js';
+import { cardFeesOn } from './_lib/stripe.js';
 import { hasColumn, query, transaction } from './_lib/db.js';
 import { saveContactMessage, sendOptInConfirmation } from './_lib/contact-form.js';
 import { calendarUrl, sendConfirmation, sendContactNotice } from './_lib/email.js';
@@ -464,7 +464,7 @@ export default handler({
         someoneElses = true;
         bookingError = 'call_salon';
       } else if (body.complete) {
-        if (!stripeReady()) {
+        if (!cardFeesOn()) {
           // Stripe went away after the time was held: the guest is told to
           // call, and the time is given back.
           await releaseHold({ query }, appt.id, 'card unavailable');

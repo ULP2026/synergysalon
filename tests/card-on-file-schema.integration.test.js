@@ -26,7 +26,7 @@ const COLUMNS = {
   tenants: ['noshow_policy', 'pay_settings'],
   contacts: ['stripe_customer_id'],
   appointments: ['hold_until', 'checkout_session_id', 'card_pm_id', 'card_brand', 'card_last4',
-    'card_saved_at', 'consent_at', 'policy'],
+    'card_saved_at', 'consent_at', 'policy', 'card_customer_id', 'card_link_sent_at'],
   stylists: ['pay_type', 'stylist_pct', 'rent_cents', 'rent_period', 'rent_starts_on', 'rent_accrues_from'],
   fee_charges: ['id', 'tenant_id', 'appointment_id', 'stylist_id', 'kind', 'amount_cents', 'status',
     'arrangement', 'flagged_by', 'flagged_via', 'flagged_at', 'decided_by', 'decided_at',
@@ -34,10 +34,10 @@ const COLUMNS = {
     'charged_at', 'dispute_fee_cents', 'dispute_fee_payer', 'refund_target_cents', 'paid_alert_pi'],
   fee_transfers: ['id', 'fee_charge_id', 'kind', 'destination', 'amount_cents', 'transfer_id', 'reversed_cents', 'send_error',
     'send_unknown', 'send_key', 'resend_n', 'send_started_at', 'send_mismatch', 'mismatch_alerted_at',
-    'send_tried_at'],
+    'send_tried_at', 'reverse_settled_cents', 'reverse_refused_cents', 'reverse_error', 'reverse_alerted_at'],
   holdback_ledger: ['id', 'tenant_id', 'stylist_id', 'owed_to', 'kind', 'period_start', 'period_end', 'amount_cents',
     'fee_charge_id', 'created_at'],
-  stripe_events: ['id', 'type', 'received_at'],
+  stripe_events: ['id', 'type', 'received_at', 'processed_at'],
 };
 
 // Named so later work and this test can find them; the CHECKs by their definition.

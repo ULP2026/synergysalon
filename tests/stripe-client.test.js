@@ -7,7 +7,7 @@ import { createHmac } from 'node:crypto';
 import test from 'node:test';
 
 import {
-  StripeError, accountLink, chargeOffSession, createAccount, createCustomer, createSetupCheckout,
+  StripeError, accountLink, cardFeesOn, chargeOffSession, getTransfer, payoutsOn, createAccount, createCustomer, createSetupCheckout,
   createTransfer, getCharge, getCheckoutSession, getEvent, getSetupIntent, refundCharge, reverseTransfer, setStripeTransport, verifyWebhook,
 } from '../api/_lib/stripe.js';
 
@@ -214,4 +214,43 @@ test('getEvent reads one event back by its id', async () => {
   } finally {
     setStripeTransport(null);
   }
+});
+
+test('card fees take their own switch: a key alone is off, a key with STRIPE_CARD_FEES=on is on, a live key also needs the live switch', () => {
+  const keys = ['STRIPE_SECRET_KEY', 'STRIPE_CARD_FEES', 'STRIPE_CARD_FEES_LIVE', 'STRIPE_PAYOUTS'];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  const set = (env) => { for (const k of keys) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; } };
+  try {
+    setStripeTransport(null);
+    set({});
+    assert.equal(cardFeesOn(), false, 'no key');
+    set({ STRIPE_SECRET_KEY: 'sk_test_zz' });
+    assert.equal(cardFeesOn(), false, 'the platform key alone does not start card fees');
+    set({ STRIPE_SECRET_KEY: 'sk_test_zz', STRIPE_CARD_FEES: 'yes' });
+    assert.equal(cardFeesOn(), false, 'only "on" switches it on');
+    set({ STRIPE_SECRET_KEY: 'sk_test_zz', STRIPE_CARD_FEES: 'on' });
+    assert.equal(cardFeesOn(), true, 'a test key with the switch');
+    assert.equal(payoutsOn(), false, 'payroll keeps its own switch');
+    set({ STRIPE_SECRET_KEY: 'sk_live_zz', STRIPE_CARD_FEES: 'on' });
+    assert.equal(cardFeesOn(), false, 'a live key needs the live switch too');
+    set({ STRIPE_SECRET_KEY: 'rk_live_zz', STRIPE_CARD_FEES: 'on' });
+    assert.equal(cardFeesOn(), false, 'a restricted live key too');
+    set({ STRIPE_SECRET_KEY: 'sk_live_zz', STRIPE_CARD_FEES: 'on', STRIPE_CARD_FEES_LIVE: 'on' });
+    assert.equal(cardFeesOn(), true);
+    set({ STRIPE_SECRET_KEY: 'sk_live_zz', STRIPE_CARD_FEES_LIVE: 'on' });
+    assert.equal(cardFeesOn(), false, 'the live switch alone is not enough');
+    setStripeTransport(async () => ({}));
+    set({});
+    assert.equal(cardFeesOn(), true, 'tests drive it through the stand-in');
+  } finally {
+    setStripeTransport(null);
+    set(saved);
+  }
+});
+
+test('getTransfer reads one transfer by its id', async () => {
+  await recording(async (calls) => {
+    await getTransfer('tr_zz/1');
+    assert.deepEqual([calls[0].method, calls[0].path], ['GET', '/transfers/tr_zz%2F1']);
+  });
 });

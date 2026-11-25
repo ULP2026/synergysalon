@@ -139,7 +139,7 @@ function stripe(state) {
 }
 
 /** A booking held for a card through the survey, with its manage token. */
-async function hold(db, tenant, { email, name = 'ZZ Cof Manage', phone, session, hour, days = 12 }) {
+async function hold(db, tenant, { email, name = 'ZZ Cof Manage', phone, session, hour, days = 12, own = true }) {
   const day = DateTime.now().setZone(tenant.timezone).plus({ days }).set({ hour, minute: 0, second: 0, millisecond: 0 });
   const r = await callRoute(enquiry, '/api/enquiry?salon=synergy', {
     sessionId: session, name, email, phone, complete: true, stylistSlug: SLUG,
@@ -150,6 +150,11 @@ async function hold(db, tenant, { email, name = 'ZZ Cof Manage', phone, session,
   const { rows: [a] } = await db.query(
     `SELECT id, tenant_id, ref, manage_token, contact_id, hold_until FROM appointments
       WHERE guest_email = $1 ORDER BY created_at DESC LIMIT 1`, [email]);
+  // The contact is this session's own, as main's session guard (066) marks
+  // it with session_at; this branch's survey does not write session_at yet.
+  if (own) {
+    await db.query('UPDATE contacts SET session_at = now() WHERE id = $1::uuid AND session_id = $2::text', [a.contact_id, session]);
+  }
   return a;
 }
 
@@ -162,6 +167,7 @@ async function hold(db, tenant, { email, name = 'ZZ Cof Manage', phone, session,
 const saveCardOnContact = (db, contactId, { year = new Date().getUTCFullYear() + 2, email } = {}) => db.query(
   `UPDATE contacts SET card_pm_id = $2, card_brand = 'visa', card_last4 = '4242', card_exp_month = 8,
                        card_exp_year = $3, card_saved_at = now(), card_on_file = true,
+                       stripe_customer_id = COALESCE(stripe_customer_id, 'cus_zz_cof_m_saved'),
                        card_email = CASE WHEN $4::boolean THEN $5::text ELSE email END, card_phone = NULL
     WHERE id = $1::uuid`, [contactId, SAVED_PM, year, email !== undefined, email ?? null]);
 
@@ -545,14 +551,14 @@ test("a stranger who books with a client's phone and their own email never gets 
     const phone = '8135550178';
     const { rows: [v] } = await db.query(
       `INSERT INTO contacts (tenant_id, name, email, phone, source, status, card_pm_id, card_brand, card_last4,
-                             card_exp_month, card_exp_year, card_saved_at, card_on_file, card_email)
-       VALUES ($1, 'ZZ Cof Victim', $2, $3, 'test', 'new', $4, 'visa', '4242', 8, $5, now(), true, $2)
+                             card_exp_month, card_exp_year, card_saved_at, card_on_file, card_email, stripe_customer_id)
+       VALUES ($1, 'ZZ Cof Victim', $2, $3, 'test', 'new', $4, 'visa', '4242', 8, $5, now(), true, $2, 'cus_zz_cof_m_victim')
        RETURNING id`,
       [tenant.id, victim, phone, SAVED_PM, new Date().getUTCFullYear() + 2]);
 
     // Another session books with the client's phone and an email of its own,
     // through the real survey handler.
-    const a = await hold(db, tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm08', hour: 10 });
+    const a = await hold(db, tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm08', hour: 10, own: false });
     assert.equal(a.contact_id, v.id, 'matched to the client by phone, so this is the case that matters');
 
     const sent = await post(a, { action: 'card-code' });
@@ -670,6 +676,9 @@ test("a stranger typing the client's phone while the client is at Stripe does no
     // Before the client finishes, somebody else's survey types their phone.
     await surveyAs(tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm11x', hour: 15 });
     assert.equal((await cardRecord(db, a.contact_id)).email, stranger, 'the contact now carries the typed address');
+    // This branch's survey also writes the stranger's session onto the
+    // contact; main's session guard (066) keeps it the client's, as here.
+    await db.query("UPDATE contacts SET session_id = 'zzcofm11' WHERE id = $1::uuid", [a.contact_id]);
 
     // The client comes back from Stripe: their card is kept with their own booking's address.
     assert.equal((await get(a, `&card=saved&cs=${SESSION}`)).body.cardSaved, true);
@@ -680,7 +689,7 @@ test("a stranger typing the client's phone while the client is at Stripe does no
 
     // A later booking under that contact, by the stranger again: the code goes to the client.
     await db.query("UPDATE appointments SET status = 'cancelled', cancelled_at = now() WHERE id = $1", [a.id]);
-    const b = await hold(db, tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm11y', hour: 16 });
+    const b = await hold(db, tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm11y', hour: 16, own: false });
     assert.equal(b.contact_id, a.contact_id, 'matched to the client by phone');
     box.mails.length = 0;
     const sent = await post(b, { action: 'card-code' });

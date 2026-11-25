@@ -13,7 +13,7 @@ import { query, transaction } from './_lib/db.js';
 import { sendConfirmation } from './_lib/email.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
 import { at, enqueue } from './_lib/scheduled.js';
-import { stripeReady } from './_lib/stripe.js';
+import { cardFeesOn } from './_lib/stripe.js';
 import {
   handler, json, optionalPhone, readJson, requireEmail, requireId, requireString,
 } from './_lib/http.js';
@@ -50,7 +50,7 @@ export default handler({
     if (appointment.hold_until) {
       let cardUrl;
       try {
-        if (!stripeReady()) throw new Error('Stripe is not set up');
+        if (!cardFeesOn()) throw new Error('Stripe is not set up');
         cardUrl = await cardStepUrl({ query }, tenant, appointment, { origin: publicOrigin(req, tenant) });
       } catch (err) {
         console.error('card step failed for', appointment.ref, err.message);

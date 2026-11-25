@@ -21,7 +21,7 @@ import { HttpError } from './http.js';
 import { arrangementFrom, isLateCancel, noShowFlagOpen, policyFrom } from './noshow-policy.js';
 import { chairOf, inChair, seesAll } from './scope.js';
 import {
-  StripeError, cancelPaymentIntent, chargeOffSession, getPaymentIntent, stripeReady,
+  StripeError, cancelPaymentIntent, chargeOffSession, cardFeesOn, getPaymentIntent, stripeReady,
 } from './stripe.js';
 import { tenantById } from './tenant.js';
 
@@ -173,7 +173,7 @@ const FEE_STATUS = {
  * (and every visit at a salon with the policy off) reads as it always did.
  * The card is its brand and last 4 only, never Stripe's id.
  */
-export function ticketPayment(appt, fee) {
+export function ticketPayment(appt, fee, now = new Date()) {
   const card = appt.card_pm_id ? { brand: appt.card_brand || null, last4: appt.card_last4 || null } : null;
   if (fee) {
     return {
@@ -183,7 +183,11 @@ export function ticketPayment(appt, fee) {
     };
   }
   if (card) return { status: 'card_saved', card, fee: null };
-  if (appt.policy || appt.hold_until) return { status: 'awaiting_card', card: null, fee: null };
+  // Only while the time is really still held: a hold that ran out (released
+  // or about to be) or a visit since cancelled is not waiting for anything.
+  if (appt.status === 'booked' && appt.hold_until && new Date(appt.hold_until).getTime() > now.getTime()) {
+    return { status: 'awaiting_card', card: null, fee: null };
+  }
   return { status: 'not_tracked', card: null, fee: null };
 }
 
@@ -338,8 +342,8 @@ async function lockFee(db, tenant, user, feeId) {
     'SELECT appointment_id FROM fee_charges WHERE id = $1::uuid AND tenant_id = $2::uuid', [feeId, tenant.id]);
   if (!peek) throw notFound();
   const { rows: [appt] } = await db.query(
-    `SELECT a.id, a.ref, a.status, a.stylist_id, a.card_pm_id, c.stripe_customer_id
-       FROM appointments a LEFT JOIN contacts c ON c.id = a.contact_id
+    `SELECT a.id, a.ref, a.status, a.stylist_id, a.card_pm_id, to_jsonb(a) ->> 'card_customer_id' AS card_customer_id
+       FROM appointments a
       WHERE a.id = $1::uuid AND a.tenant_id = $2::uuid
         FOR UPDATE OF a`,
     [peek.appointment_id, tenant.id],
@@ -364,6 +368,23 @@ const STATUS_WORDS = {
 };
 const refuseStatus = (fee) => new HttpError(409, `This fee ${STATUS_WORDS[fee.status] || 'cannot be changed now'}.`, 'FEE_STATE');
 
+/**
+ * The approve's own reading of a refusal: definiteRefusal, and also Stripe
+ * refusing the request itself before doing anything (401 a key it will not
+ * take, 403 a key not allowed this, 429 too many requests). None of those
+ * charged anything, so the fee is failed with words a person can act on, not
+ * left charging for ever.
+ */
+export function approveRefusal(err) {
+  if (definiteRefusal(err)) return true;
+  return err instanceof StripeError && err.type !== 'idempotency_error' && [401, 403, 429].includes(err.status);
+}
+const REFUSED_WORDS = {
+  401: "Stripe did not accept the app's access, so nothing was charged. Check the Stripe connection, then use Try again.",
+  403: 'Stripe did not allow this charge, so nothing was charged. Check the Stripe connection, then use Try again.',
+  429: 'Stripe was busy and did not charge the card. Use Try again in a minute.',
+};
+
 // Stripe answered and said no: the money certainly did not move. Card errors
 // (402), and requests it refused outright (a card no longer attached, 400 or
 // 404). No key at all means no request ever left. Anything else (a timeout,
@@ -386,6 +407,8 @@ export function definiteRefusal(err) {
  * Never throws: a cancel that fails is logged and the retry or waive goes on.
  */
 async function cancelOpenIntent(piId) {
+  // stripeReady, not cardFeesOn: letting an old payment go is safe whenever
+  // a key can reach Stripe, even with card fees switched off since.
   if (!piId || !stripeReady()) return;
   try {
     const pi = await getPaymentIntent(piId);
@@ -416,7 +439,7 @@ async function cancelOpenIntent(piId) {
  */
 export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
   if (!await feesExist()) throw notFound();
-  if (!stripeReady()) throw new HttpError(503, 'Card charges are not switched on yet.', 'STRIPE_OFF');
+  if (!cardFeesOn()) throw new HttpError(503, 'Card charges are not switched on yet.', 'STRIPE_OFF');
   const { fee, appt, oldPi } = await transaction(async (db) => {
     const locked = await lockFee(db, tenant, user, feeId);
     const { fee: f, appt: a } = locked;
@@ -426,8 +449,15 @@ export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
         ? 'This visit is no longer marked a no-show, so there is no fee to charge. Waive it instead.'
         : 'This visit is no longer cancelled, so there is no fee to charge. Waive it instead.', 'FEE_NOT_OWED');
     }
-    if (!a.card_pm_id || !a.stripe_customer_id) {
+    if (!a.card_pm_id) {
       throw new HttpError(409, 'There is no card saved on this appointment, so the fee cannot be charged.', 'NO_CARD');
+    }
+    // The customer the card was saved under, kept on the appointment. The
+    // contact's own may have changed since (a relink, a merge), and Stripe
+    // refuses a card with a customer it does not belong to, or worse, the
+    // fee would go against somebody else's record. Without it, nobody guesses.
+    if (!a.card_customer_id) {
+      throw new HttpError(409, "This appointment's card was saved before the app kept whose card it is, so the fee cannot be charged here. Charge it in Stripe, or waive it.", 'NO_CARD_CUSTOMER');
     }
     // The old attempt's PaymentIntent is let go here: its late events must
     // not land on this attempt, and markFee finds a fee by that id.
@@ -444,7 +474,7 @@ export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
   let outcome;
   try {
     const pi = await chargeOffSession({
-      customer: appt.stripe_customer_id,
+      customer: appt.card_customer_id,
       paymentMethod: appt.card_pm_id,
       amountCents: fee.amount_cents,
       group: `booking_${appt.id}`,
@@ -466,11 +496,11 @@ export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
       outcome = { status: 'charging', pi: pi?.id || null };
     }
   } catch (err) {
-    if (definiteRefusal(err)) {
+    if (approveRefusal(err)) {
       outcome = {
         status: err.code === 'authentication_required' ? 'requires_action' : 'failed',
         pi: err.paymentIntentId || null,
-        error: err.message,
+        error: definiteRefusal(err) ? err.message : REFUSED_WORDS[err.status],
       };
     } else {
       // The charge may have gone through: left charging, with Stripe's id if

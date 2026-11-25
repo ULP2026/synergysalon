@@ -163,8 +163,45 @@ export async function savedCardFor(db, contactId, now = new Date()) {
   return { brand: c.card_brand, last4: c.card_last4, expMonth: c.card_exp_month, expYear: c.card_exp_year };
 }
 
-/** The platform's Stripe customer for this contact, made once and remembered. */
-async function customerFor(db, tenant, contact) {
+/**
+ * Whether a card saved for this appointment may be written onto its contact
+ * (and the contact's Stripe customer used for it). A website booking is
+ * linked to a contact by the email or phone typed into the survey, which
+ * anybody can type, so only a session that owns the contact counts: the
+ * contact carries this booking's session id, written within the last day
+ * (session_at; a session id with no time is not proof, since the survey once
+ * wrote it onto any contact it matched). The desk and Karen choose the client
+ * themselves, so theirs always do. Read through to_jsonb so a database
+ * without session_at answers "not owned" instead of failing.
+ */
+export async function ownsContact(db, appointmentId) {
+  const { rows: [r] } = await db.query(
+    `SELECT a.contact_id,
+            (a.channel::text = 'staff' OR to_jsonb(a) ->> 'booked_via' = 'karen'
+             OR COALESCE(c.session_id IS NOT NULL AND c.session_id = to_jsonb(a) ->> 'hold_session_id'
+                         AND (to_jsonb(c) ->> 'session_at')::timestamptz > now() - interval '24 hours', false)) AS own
+       FROM appointments a LEFT JOIN contacts c ON c.id = a.contact_id
+      WHERE a.id = $1::uuid`,
+    [appointmentId],
+  );
+  return Boolean(r?.contact_id && r.own);
+}
+
+/**
+ * The platform's Stripe customer a card for this booking is saved under: the
+ * contact's own, made once and remembered, when the booking owns its contact
+ * (ownsContact); otherwise one for this appointment alone, named as the
+ * booking was typed, so a stranger's card never sits on the client's record
+ * in Stripe either.
+ */
+async function customerFor(db, tenant, contact, { own = true, appointment = null } = {}) {
+  if (!own) {
+    const made = await createCustomer({
+      name: appointment.guest_name, email: appointment.guest_email, phone: appointment.guest_phone,
+      tenantId: tenant.id, contactId: null, appointmentId: appointment.id, key: `cus-appt-${appointment.id}`,
+    });
+    return made.id;
+  }
   if (contact.stripe_customer_id) return contact.stripe_customer_id;
   const made = await createCustomer({
     name: contact.name, email: contact.email, phone: contact.phone,
@@ -190,6 +227,7 @@ async function customerFor(db, tenant, contact) {
 export async function startCardCheckout(db, tenant, appointmentId, { origin, expiresMin = MIN_CHECKOUT_MIN } = {}) {
   const { rows } = await db.query(
     `SELECT a.id, a.ref, a.manage_token, a.contact_id, a.hold_until,
+            a.guest_name, a.guest_email, a.guest_phone,
             a.checkout_session_id, a.checkout_url,
             a.checkout_expires_at > now() + make_interval(mins => $3::int) AS checkout_open,
             s.slug AS stylist_slug,
@@ -213,7 +251,7 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
 
   const customer = await customerFor(db, tenant, {
     id: a.c_id, name: a.c_name, email: a.c_email, phone: a.c_phone, stripe_customer_id: a.stripe_customer_id,
-  });
+  }, { own: await ownsContact(db, a.id), appointment: a });
   const minutes = Math.min(Math.max(expiresMin, MIN_CHECKOUT_MIN), 1380);
   const expiresAt = Math.floor(Date.now() / 1000) + minutes * 60;
   const page = (card) => `${manageUrl({ site: origin }, a.ref, a.manage_token)}&card=${card}`;
@@ -319,6 +357,10 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
   if (!pm || typeof pm !== 'object' || !pm.id) return 'ignored';
   if (!UUID.test(String(md.appointment_id || '')) || !UUID.test(String(md.tenant_id || ''))) return 'ignored';
   if (tenant && tenant.id !== md.tenant_id) return 'ignored';
+  // The customer the card was saved under, from Stripe's copy: the fee is
+  // charged with this one, whatever the contact's own becomes later.
+  const idOf = (v) => (typeof v === 'string' ? v : v?.id || null);
+  const customer = idOf(session.customer) || idOf(si.customer) || idOf(pm.customer);
   const card = pm.card || {};
   const brand = card.brand || null;
   const last4 = card.last4 || null;
@@ -333,14 +375,14 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
     const { rows: done } = await q.query(
       `UPDATE appointments
           SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
-              card_saved_at = now(), card_source = 'new',
+              card_saved_at = now(), card_source = 'new', card_customer_id = $6::text,
               -- The policy was shown beside the button that saved the card,
               -- so that is the moment the guest agreed to it.
               consent_at = now(), hold_until = NULL, updated_at = now()
         WHERE id = $1::uuid AND tenant_id = $2::uuid
           AND status = 'booked' AND hold_until IS NOT NULL AND card_pm_id IS NULL
         RETURNING id, contact_id, guest_email, guest_phone`,
-      [md.appointment_id, md.tenant_id, pm.id, brand, last4],
+      [md.appointment_id, md.tenant_id, pm.id, brand, last4, customer],
     );
     let result = 'confirmed';
     let contactId = done[0]?.contact_id ?? null;
@@ -363,7 +405,11 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
       released = a;
       saver = a;
     }
-    if (contactId) {
+    // Onto the contact only when this booking owns it (ownsContact): a
+    // booking linked by a typed email or phone keeps its card on the
+    // appointment alone, enough for its own fee, and the client's record,
+    // their saved card and their Stripe customer are left as they were.
+    if (contactId && await ownsContact(q, md.appointment_id)) {
       // Where a code to reuse this card may later go (card-codes.js,
       // cardDestination): the email and phone entered for the booking that
       // saved it, by its guest or by the desk or Karen, never the contact's
@@ -376,10 +422,11 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
         `UPDATE contacts
             SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
                 card_exp_month = $6::int, card_exp_year = $7::int, card_saved_at = now(), card_on_file = true,
-                card_email = NULLIF(btrim($8::text), ''), card_phone = NULLIF(btrim($9::text), '')
+                card_email = NULLIF(btrim($8::text), ''), card_phone = NULLIF(btrim($9::text), ''),
+                stripe_customer_id = COALESCE(stripe_customer_id, $10::text)
           WHERE id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id IS DISTINCT FROM $3::text`,
         [contactId, md.tenant_id, pm.id, brand, last4, expMonth, expYear,
-          saver?.guest_email ?? null, saver?.guest_phone ?? null],
+          saver?.guest_email ?? null, saver?.guest_phone ?? null, customer],
       );
     }
     // Only the first to get here sends it; later events and the guest's

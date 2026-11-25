@@ -737,6 +737,9 @@ export async function claimHoldReleased(db, appt, tenant = {}) {
     `INSERT INTO message_sends (tenant_id, kind, appointment_id, to_name, to_email, subject, status, contact_id)
      SELECT $1::uuid, $2::text, $3::uuid, $4::text, $5::text, $6::text, 'sent', $7::uuid
       WHERE NOT EXISTS (SELECT 1 FROM message_sends WHERE appointment_id = $3::uuid AND kind = $2::text)
+     -- The unique index (065) is what holds it once: two claims at once
+     -- both pass NOT EXISTS, and only one row can go in.
+     ON CONFLICT (appointment_id) WHERE kind = 'hold_released' DO NOTHING
      RETURNING id`,
     [tenant.id, HOLD_RELEASED_KIND, appt.id, appt.guest_name ?? null, appt.guest_email, subject, appt.contact_id ?? null],
   );
@@ -876,6 +879,34 @@ export function sendPayoutCheckAlert({ ref, client, stylist, kind, amountCents, 
       ['Fee', what],
       ['Amount', amount],
       ['Share', share],
+    ],
+  });
+}
+
+/**
+ * Stripe refused to take back part of a share after a refund or a lost
+ * dispute (the account it went to cannot be debited). The guest's refund
+ * stands; what could not come back is owed by whoever holds it, and the
+ * salon is told once. Not a guest message, so not in MESSAGES or Email History.
+ */
+export function sendReversalRefusedAlert({ ref, client, stylist, kind, share, owedCents, owedBy, reason }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const to = shop.replyTo;
+  if (!to) return Promise.resolve({ skipped: true });
+  const amount = '$' + (Number(owedCents || 0) / 100).toFixed(2);
+  const what = kind === 'late_cancel' ? 'Late cancel fee' : 'No-show fee';
+  const who = { stylist: 'The stylist', salon: 'The salon' }[owedBy] || 'The salon';
+  return send(shop, to, `${what} refund: ${amount} could not be taken back (${ref})`, {
+    heading: 'Part of a payout could not be taken back',
+    intro: `The client's money was given back, but Stripe would not take ${amount} of the ${share} back from the account it was paid to. ${who} still owes it. ${owedBy === 'stylist' ? 'The app takes it from their next fee payout.' : 'Settle it with the platform in Stripe.'}`,
+    rows: [
+      ['Booking', ref],
+      ['Client', client || 'Not on file'],
+      ['Stylist', stylist || 'Not on file'],
+      ['Fee', what],
+      ['Share', share],
+      ['Still owed', amount],
+      ['Stripe said', reason || 'Refused'],
     ],
   });
 }

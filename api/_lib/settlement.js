@@ -16,9 +16,17 @@
  *     still unsent, with the same keys, so Stripe returns the transfer it
  *     already made instead of a second one. A transfer that fails makes the
  *     handler throw: the webhook answers 500 and Stripe's retry finishes it.
- *   - Refunds and reversals carry keys made from the fee's own figures, and
- *     the fee's lock is held while they go, so the webhook for a refund the
- *     console made waits for it and then finds nothing left to book.
+ *   - Refunds carry keys made from the fee's own figures, and the fee's lock
+ *     is held while they go, so the webhook for a refund the console made
+ *     waits for it and then finds nothing left to book.
+ *   - Taking shares back is booked with the refund or the lost dispute
+ *     (reversed_cents) and settled with Stripe after it commits, one share
+ *     at a time in its own transaction (settleReversals): Stripe is asked
+ *     first what it has already taken back on that transfer, only what is
+ *     still owed is reversed, and each result is kept as it comes. A share
+ *     Stripe refuses to give back never undoes the guest's refund: what is
+ *     still owed is written down against whoever holds it, and the salon is
+ *     told once.
  *
  * Money is integer cents throughout and the split is splitCharge's alone,
  * from the arrangement kept on the fee when it was flagged (a later change
@@ -31,7 +39,7 @@
  * the rent as withheld from no period at all.
  */
 import { query, transaction } from './db.js';
-import { sendFeePaidAlert, sendPayoutCheckAlert } from './email.js';
+import { sendFeePaidAlert, sendPayoutCheckAlert, sendReversalRefusedAlert } from './email.js';
 import {
   UUID, definiteRefusal, feeForIntent, getFee, intentMetadata,
 } from './fees.js';
@@ -41,7 +49,7 @@ import { accrueRent, ledgerDue, salonToday } from './rent.js';
 import { seesAll } from './scope.js';
 import { reversalsFor, splitCharge } from './split.js';
 import {
-  StripeError, createTransfer, getCharge, getDispute, listTransfers, refundCharge, reverseTransfer,
+  StripeError, createTransfer, getCharge, getDispute, getTransfer, listTransfers, refundCharge, reverseTransfer,
 } from './stripe.js';
 import { tenantById } from './tenant.js';
 
@@ -459,9 +467,11 @@ async function sendRow(feeId, id, { retry = false, startedAt = null } = {}) {
       await c.query("UPDATE fee_transfers SET send_unknown = 'Stripe returned no transfer' WHERE id = $1::uuid", [id]);
       return { why: 'unreachable', miss: `${t.kind}: Stripe returned no transfer` };
     }
+    // Sent net of anything already taken off it, so nothing of that is
+    // owed back at Stripe (reverse_settled_cents).
     await c.query(
       `UPDATE fee_transfers SET transfer_id = $2::text, send_error = NULL, send_unknown = NULL, send_started_at = NULL,
-              send_tried_at = NULL
+              send_tried_at = NULL, reverse_settled_cents = reversed_cents
         WHERE id = $1::uuid`, [id, tr.id]);
     return null;
   });
@@ -543,7 +553,7 @@ async function reconcileShares(feeId, { only = null, tenantId = null, hold = fal
         } else if (mine.length === 1 && mine[0].amount === want && destination(mine[0]) === t.destination) {
           await c.query(
             `UPDATE fee_transfers SET transfer_id = $2::text, send_unknown = NULL, send_error = NULL, send_started_at = NULL,
-                    send_tried_at = NULL
+                    send_tried_at = NULL, reverse_settled_cents = reversed_cents
               WHERE id = $1::uuid`, [t.id, mine[0].id]);
         } else {
           const seen = mine.map((tr) => `${tr.id} ${tr.amount} to ${destination(tr)}`).join('; ');
@@ -737,16 +747,143 @@ export async function resendFee(tenant, user, feeId) {
   return { fee: await getFee(tenant, user, feeId), notSent };
 }
 
+// ── Taking shares back ───────────────────────────────────────────────────
+
+// Who keeps what Stripe would not take back from a share, and so owes it.
+const OWED_BY = { stylist: 'stylist', salon: 'salon', booth_rent: 'salon' };
+
+/**
+ * Takes back at Stripe what the fee's refunds and lost dispute have booked
+ * against its sent shares (reversed_cents), and has not been settled yet
+ * (reverse_settled_cents). One share at a time, each in its own transaction
+ * under the fee's lock, its result committed as soon as it is known, so a
+ * process killed part way loses nothing already done.
+ *
+ * Exactly once, however often it runs and whatever Stripe's keys remember:
+ * the transfer is read from Stripe first (amount, amount_reversed), and
+ * only the difference between what is still there and what should be is
+ * reversed. A reversal made before a crash, or under a key Stripe has since
+ * forgotten, is found already done and only the rest is asked for.
+ *
+ * Stripe refusing for good (definiteRefusal: the account cannot be
+ * debited) never undoes the refund: what is still owed is kept on the share
+ * (reverse_refused_cents) and written down against whoever holds it (a
+ * stylist owes the platform, an adjustment withheld from their next fee
+ * payout; booth rent the salon kept means the rent stands as paid, so the
+ * restore is offset; the salon's own share has no stylist to owe it, and is
+ * the alert's alone), and the salon is told once. Anything unclear (no
+ * answer, a 5xx, a 409) is left for the next run: returned in `pending`.
+ */
+async function settleReversals(feeId) {
+  const { rows } = await query(
+    `SELECT id FROM fee_transfers
+      WHERE fee_charge_id = $1::uuid AND transfer_id IS NOT NULL AND reversed_cents > reverse_settled_cents
+      ORDER BY kind`,
+    [feeId]);
+  const pending = [];
+  const refused = [];
+  for (const { id } of rows) {
+    const out = await transaction(async (c) => {
+      const fee = await lockFeeRow(c, 'id = $1::uuid', [feeId]);
+      const { rows: [t] } = await c.query('SELECT * FROM fee_transfers WHERE id = $1::uuid FOR UPDATE', [id]);
+      if (!fee || !t || !t.transfer_id || t.reversed_cents <= t.reverse_settled_cents) return null;
+      const settle = (extra = '', params = []) => c.query(
+        `UPDATE fee_transfers SET reverse_settled_cents = reversed_cents${extra} WHERE id = $1::uuid`, [t.id, ...params]);
+      let tr;
+      try {
+        tr = await getTransfer(t.transfer_id);
+      } catch (err) {
+        console.error('fee reversal: could not read the transfer', fee.id, t.kind, err.message);
+        return { pending: { share: t.kind, why: unclearWhy(err) } };
+      }
+      if (!Number.isInteger(tr?.amount) || !Number.isInteger(tr?.amount_reversed ?? 0)) {
+        return { pending: { share: t.kind, why: 'unreachable' } };
+      }
+      // What should still be at the account: the share less what was taken
+      // off it, plus what Stripe already refused to give back.
+      const target = t.amount_cents - t.reversed_cents + t.reverse_refused_cents;
+      const owed = tr.amount - (tr.amount_reversed || 0) - Math.max(target, 0);
+      if (owed <= 0) {
+        await settle();
+        return null;
+      }
+      const key = fee.status === 'dispute_lost'
+        ? `fee-${fee.id}-dispute-${t.kind}`
+        : `fee-${fee.id}-reverse-${t.kind}-${fee.refunded_cents}`;
+      try {
+        await reverseTransfer({ transfer: t.transfer_id, amountCents: owed, idempotencyKey: key });
+      } catch (err) {
+        if (!definiteRefusal(err)) {
+          console.error('fee reversal: no clear answer from Stripe', fee.id, t.kind, err.message);
+          return { pending: { share: t.kind, why: unclearWhy(err) } };
+        }
+        console.error('fee reversal refused by Stripe', fee.id, t.kind, err.message);
+        await settle(', reverse_refused_cents = reverse_refused_cents + $2::int, reverse_error = $3::text',
+          [owed, String(err.message || 'Refused').slice(0, 500)]);
+        if (fee.stylist_id && t.kind !== 'salon') {
+          const { timeZone } = await salonOf(c, fee.tenant_id);
+          const period = await periodFor(c, fee.stylist_id, chargeDay(fee, timeZone));
+          if (t.kind === 'stylist') await addLedger(c, fee, 'platform', 'adjustment', owed, period);
+          else await addLedger(c, fee, 'salon', 'adjustment', -owed, period);
+        }
+        return { refused: t.id };
+      }
+      await settle(', reverse_error = NULL');
+      return null;
+    });
+    if (out?.pending) pending.push(out.pending);
+    if (out?.refused) refused.push(out.refused);
+  }
+  for (const id of refused) await alertReversalRefused(id);
+  return { pending };
+}
+
+/** The salon told once about a share Stripe would not give back (alertFeeFailed's claim pattern). Never throws. */
+async function alertReversalRefused(rowId) {
+  let claimed = false;
+  try {
+    const { rows: [t] } = await query(
+      `UPDATE fee_transfers SET reverse_alerted_at = now()
+        WHERE id = $1::uuid AND reverse_alerted_at IS NULL
+        RETURNING fee_charge_id, kind, reverse_refused_cents, reverse_error`,
+      [rowId],
+    );
+    if (!t) return false;
+    claimed = true;
+    const { rows: [d] } = await query(
+      `SELECT f.tenant_id, f.kind AS fee_kind, a.ref,
+              COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist
+         FROM fee_charges f
+         JOIN appointments a ON a.id = f.appointment_id
+         LEFT JOIN contacts c ON c.id = a.contact_id
+         LEFT JOIN stylists s ON s.id = a.stylist_id
+        WHERE f.id = $1::uuid`,
+      [t.fee_charge_id],
+    );
+    await sendReversalRefusedAlert({
+      ref: d?.ref || '', client: d?.client, stylist: d?.stylist, kind: d?.fee_kind,
+      share: SHARE_WORDS[t.kind] || t.kind, owedCents: t.reverse_refused_cents, owedBy: OWED_BY[t.kind], reason: t.reverse_error,
+    }, (await tenantById(d?.tenant_id)) || {});
+    return true;
+  } catch (err) {
+    console.error('fee reversal alert not sent', rowId, err.message);
+    if (claimed) await query('UPDATE fee_transfers SET reverse_alerted_at = NULL WHERE id = $1::uuid', [rowId]).catch(() => {});
+    return false;
+  }
+}
+
+const reversalsPending = (pending) => new Error(
+  `Taking a payout back is not finished yet (${pending.map((p) => `${p.share}: ${p.why}`).join('; ')}).`);
+
 // ── Refunds ──────────────────────────────────────────────────────────────
 
 /**
  * Books a refund of `refundCents` on a fee whose row the caller holds
- * locked: each transfer reversed in proportion (reversalsFor), the rent and
+ * locked: each share taken back in proportion (reversalsFor), the rent and
  * any platform payoff owed again in proportion, the Stripe fee kept on the
- * refunded part charged to the stylist (Luis, 2026-11-23: always theirs,
- * taken from their next payout), and the fee's refunded total. The reversal
- * keys carry the refunded total after this refund, so a retry of the same
- * refund reverses nothing twice.
+ * refunded part charged to the stylist (always theirs, taken from their next
+ * payout), and the fee's refunded total. It calls no Stripe: a share that
+ * was sent is taken back at Stripe by settleReversals once this commits.
  */
 async function applyRefund(c, fee, refundCents, timeZone) {
   const before = fee.refunded_cents;
@@ -760,10 +897,8 @@ async function applyRefund(c, fee, refundCents, timeZone) {
     const t = transfers[i];
     const { cents } = lines[i];
     if (cents <= 0) continue;
-    // A share never sent (no destination, or refused) is simply owed for less.
-    if (t.transfer_id) {
-      await reverseTransfer({ transfer: t.transfer_id, amountCents: cents, idempotencyKey: `fee-${fee.id}-reverse-${t.kind}-${after}` });
-    }
+    // A share never sent (no destination, or refused) is simply owed for
+    // less; one that was sent is reversed at Stripe by settleReversals.
     await c.query('UPDATE fee_transfers SET reversed_cents = reversed_cents + $2::int WHERE id = $1::uuid', [t.id, cents]);
     if (t.kind === 'booth_rent') rent += cents;
   }
@@ -804,13 +939,23 @@ async function applyRefund(c, fee, refundCents, timeZone) {
  * Otherwise the refund is made, with a key of the refunded total it makes,
  * and booked by applyRefund. An answer lost on the refund, or a booking that
  * fails after Stripe refunded, keeps the marker and answers 502; the
- * charge.refunded webhook books it with the same reversal keys.
+ * charge.refunded webhook books it. Once booked, the shares are taken back
+ * at Stripe (settleReversals); one not finished answers 502 saying the
+ * refund itself went, and the webhook finishes it.
+ *
+ * `expectedRefundedCents` is the refunded total the console showed when the
+ * amount was chosen. Under the lock it must still be the fee's: a second
+ * press of the same refund (or a refund somebody else made meanwhile) finds
+ * a larger total and is refused, never made twice under a new key.
  */
-export async function refundFee(tenant, user, feeId, amountCents) {
+export async function refundFee(tenant, user, feeId, amountCents, expectedRefundedCents) {
   if (!seesAll(user)) throw new HttpError(403, 'Only the salon owner or an admin can refund a fee.');
   if (!UUID.test(String(feeId || ''))) throw new HttpError(404, 'No such fee.');
   if (!Number.isInteger(amountCents) || amountCents <= 0) {
     throw new HttpError(400, 'Enter how much to refund, in cents, more than zero.');
+  }
+  if (!Number.isInteger(expectedRefundedCents) || expectedRefundedCents < 0) {
+    throw new HttpError(400, 'Say how much of this fee was already refunded when the amount was chosen.');
   }
   const timeZone = tenant.timezone || 'UTC';
   // A share whose outcome is unknown is settled first (sent again under its
@@ -822,6 +967,11 @@ export async function refundFee(tenant, user, feeId, amountCents) {
     if (!fee) throw new HttpError(404, 'No such fee.');
     if (!['succeeded', 'refunded'].includes(fee.status) || fee.stripe_fee_cents == null || !fee.charge_id) {
       throw new HttpError(409, 'Only a paid fee can be refunded.', 'FEE_STATE');
+    }
+    if (fee.refunded_cents !== expectedRefundedCents) {
+      throw new HttpError(409,
+        `This fee now has ${dollars(fee.refunded_cents)} refunded, not ${dollars(expectedRefundedCents)}. Nothing more was refunded. Check the amount and try again.`,
+        'REFUND_CHANGED');
     }
     let charge;
     try {
@@ -869,11 +1019,14 @@ export async function refundFee(tenant, user, feeId, amountCents) {
     }
     return { ok: true };
   });
+  // Booked (now, or by the "already" path): what it took off the shares goes
+  // back at Stripe. Never undoes the refund; what is not finished is said.
+  const { pending } = out.lost || out.unbooked ? { pending: [] } : await settleReversals(feeId);
   if (out.already) throw new HttpError(409, 'That refund already went through.', 'REFUND_DONE');
   if (out.lost) {
     throw new HttpError(502, 'Stripe did not answer. Try again in a moment: the app checks with Stripe first, so the client is never refunded twice.');
   }
-  if (out.unbooked) {
+  if (out.unbooked || pending.length) {
     throw new HttpError(502,
       'The refund went through. Taking it back from the payouts did not finish; it finishes when Stripe confirms the refund.');
   }
@@ -903,7 +1056,7 @@ export async function onRefund(_db, charge) {
   // (its request still running at Stripe, or Stripe out of reach) makes
   // applyRefund throw, and Stripe's retry of this webhook tries again.
   await reconcileShares(known.id);
-  return transaction(async (c) => {
+  const result = await transaction(async (c) => {
     const fee = await lockFeeRow(c, where, [charge.id, pi]);
     if (!fee) return 'ignored';
     const refunded = charge.amount_refunded;
@@ -920,6 +1073,14 @@ export async function onRefund(_db, charge) {
     await applyRefund(c, fee, delta, timeZone);
     return 'refund';
   });
+  // Booked now or before ('already', when the console booked it but its
+  // reversals did not finish): the shares go back at Stripe. Anything not
+  // finished throws, and Stripe's retry of this event finishes it.
+  if (result === 'refund' || result === 'already') {
+    const { pending } = await settleReversals(known.id);
+    if (pending.length) throw reversalsPending(pending);
+  }
+  return result;
 }
 
 // ── Disputes ─────────────────────────────────────────────────────────────
@@ -973,6 +1134,12 @@ export async function onDispute(_db, dispute, type = null) {
     if (!fee) return { result: 'ignored' };
     if (!lost && !won) {
       if (FROZEN.includes(fee.status)) return { result: 'already' };
+      // A created event can arrive after the dispute has closed (Stripe does
+      // not keep order), and its own copy still says it is open. Stripe's
+      // current copy decides: closed already (won, and the fee back to paid),
+      // it must not freeze the fee again.
+      const current = await getDispute(dispute.id);
+      if (['won', 'lost', 'warning_closed'].includes(current?.status)) return { result: 'closed_already' };
       await c.query(
         "UPDATE fee_charges SET status = 'disputed', charge_id = COALESCE(charge_id, $2::text) WHERE id = $1::uuid",
         [fee.id, chargeId]);
@@ -993,7 +1160,7 @@ export async function onDispute(_db, dispute, type = null) {
         [fee.id]);
       return { result: 'won', feeId: fee.id };
     }
-    if (fee.status === 'dispute_lost') return { result: 'already' };
+    if (fee.status === 'dispute_lost') return { result: 'already', reverse: fee.id };
     const { rows: transfers } = await c.query(
       'SELECT * FROM fee_transfers WHERE fee_charge_id = $1::uuid ORDER BY kind FOR UPDATE', [fee.id]);
     // Whether a share went is not known yet (too young to look up, or
@@ -1007,9 +1174,7 @@ export async function onDispute(_db, dispute, type = null) {
       // Stripe has it with other figures: the salon was told, and a person
       // takes it back; here it is only closed.
       if (t.send_mismatch) console.error('lost dispute: a share Stripe has with other figures is left to a person', fee.id, t.kind);
-      if (t.transfer_id) {
-        await reverseTransfer({ transfer: t.transfer_id, amountCents: left, idempotencyKey: `fee-${fee.id}-dispute-${t.kind}` });
-      }
+      // Taken back at Stripe by settleReversals, once this commits.
       await c.query('UPDATE fee_transfers SET reversed_cents = amount_cents WHERE id = $1::uuid', [t.id]);
       if (t.kind === 'booth_rent') rent += left;
     }
@@ -1027,8 +1192,14 @@ export async function onDispute(_db, dispute, type = null) {
               dispute_fee_cents = $3::int, dispute_fee_payer = $4::text
         WHERE id = $1::uuid`,
       [fee.id, chargeId, cost, payer]);
-    return { result: 'lost' };
+    return { result: 'lost', reverse: fee.id };
   });
   if (out.feeId) await sendTransfers(out.feeId);
+  // Lost now or before (Stripe's retry of an event whose reversals did not
+  // finish): the shares go back at Stripe; anything not finished throws.
+  if (out.reverse) {
+    const { pending } = await settleReversals(out.reverse);
+    if (pending.length) throw reversalsPending(pending);
+  }
   return out.result;
 }

@@ -9,6 +9,11 @@
  *
  * The handlers live under _routes/ because Vercel ignores paths beginning
  * with an underscore, which is what stops them becoming functions again.
+ *
+ * vercel.json gives this function 60 seconds (JSON holds no comment, so the
+ * reason is here): Stripe's webhook settles a fee in several Stripe calls of
+ * up to 20 seconds each, and a run cut off at the default limit leaves its
+ * event unfinished until Stripe sends it again (stripe-hook.js).
  */
 import { json } from '../_lib/http.js';
 

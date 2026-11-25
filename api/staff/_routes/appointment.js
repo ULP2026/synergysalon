@@ -28,6 +28,7 @@ import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.j
 import { chairOf, inChair } from '../../_lib/scope.js';
 import { sendCardLink, useSavedCard } from '../../_lib/card-codes.js';
 import { HOLD_MIN, publicOrigin } from '../../_lib/card-hold.js';
+import { cardFeesOn } from '../../_lib/stripe.js';
 import { EXCLUSION_VIOLATION, hasColumn, pool, query, transaction } from '../../_lib/db.js';
 import {
   assertNoShowOpen, dropPendingFee, flagFee, hasFee, ticketPayment,
@@ -134,8 +135,10 @@ export async function ticketFor(tenant, ref, db = null) {
     // read before card on file; the card is its brand and last 4 only.
     payment: ticketPayment(r, fee || null),
     // Until when the time is held for the client's card ("Awaiting card ·
-    // until 3:45 PM"); null once a card is saved or the hold is gone.
-    holdUntil: r.hold_until && !r.card_pm_id ? r.hold_until : null,
+    // until 3:45 PM"); null once a card is saved, the visit is no longer
+    // booked, or the hold has run out (even before it is released).
+    holdUntil: r.status === 'booked' && r.hold_until && !r.card_pm_id && new Date(r.hold_until).getTime() > Date.now()
+      ? r.hold_until : null,
     transactions: [],
   };
 }
@@ -671,27 +674,55 @@ export async function assertMyAppointment(user, tenant, ref, { toStylist = null 
  * booking's, since the client is only now being sent it; a card read back
  * with the client confirms the visit and sends the one confirmation.
  */
+// One card link per visit per this many minutes, from the ticket.
+const LINK_COOLDOWN_MIN = 10;
+
 export async function cardAction(tenant, user, ref, action, body, origin) {
   const { rows: [a] } = await query(
     'SELECT id FROM appointments WHERE tenant_id = $1::uuid AND ref = $2::text', [tenant.id, ref],
   );
   if (!a) throw new HttpError(404, 'No appointment with that reference.');
+  // Card charges switched off since the visit was held: a card attached now
+  // could never be charged, and a link would only lead to a page that
+  // cannot take one.
+  if (!cardFeesOn()) {
+    throw new HttpError(409, "Card charges are off, so this visit's card can't be taken until they're back on.", 'CHARGES_OFF');
+  }
   if (action === 'card-saved') {
     if (body.cardConfirmed !== true) {
-      throw new HttpError(400, 'Confirm the last 4 digits of the card with the client first.', 'CARD_NOT_CONFIRMED');
+      throw new HttpError(400, 'Confirm the card and the no-show fee with the client first.', 'CARD_NOT_CONFIRMED');
     }
-    await useSavedCard(pool(), tenant, a.id, { source: 'saved_desk', confirmedBy: user.id });
+    await useSavedCard(pool(), tenant, a.id, { source: 'saved_desk', confirmedBy: user.id, policyVersion: body.policyVersion });
     return { ref, action, status: 'booked', cardSaved: true };
   }
+  // Held again for as long as a desk booking's, but never past the start
+  // (a hold after it would keep a visit that has begun "awaiting card"), and
+  // a link at most once every ten minutes: each press re-holds the time and
+  // sends the client another message.
   const { rows: [held] } = await query(
     `UPDATE appointments
-        SET hold_until = GREATEST(hold_until, now() + make_interval(mins => $2::int)), updated_at = now()
+        SET hold_until = GREATEST(hold_until, LEAST(now() + make_interval(mins => $2::int), starts_at)),
+            card_link_sent_at = now(), updated_at = now()
       WHERE id = $1::uuid AND status = 'booked' AND hold_until IS NOT NULL AND hold_until > now()
-        AND card_pm_id IS NULL
+        AND card_pm_id IS NULL AND starts_at > now()
+        AND (card_link_sent_at IS NULL OR card_link_sent_at <= now() - make_interval(mins => $3::int))
       RETURNING hold_until`,
-    [a.id, HOLD_MIN.staff],
+    [a.id, HOLD_MIN.staff, LINK_COOLDOWN_MIN],
   );
-  if (!held) throw new HttpError(409, 'This visit is no longer waiting for a card.', 'HOLD_RELEASED');
+  if (!held) {
+    const { rows: [now] } = await query(
+      `SELECT status = 'booked' AND hold_until IS NOT NULL AND hold_until > now() AND card_pm_id IS NULL AS held,
+              starts_at <= now() AS started,
+              card_link_sent_at > now() - make_interval(mins => $2::int) AS recent
+         FROM appointments WHERE id = $1::uuid`,
+      [a.id, LINK_COOLDOWN_MIN],
+    );
+    if (now?.held && now.started) throw new HttpError(409, 'This visit has already started, so a card link would come too late.', 'VISIT_STARTED');
+    if (now?.held && now.recent) {
+      throw new HttpError(409, `A card link was sent in the last ${LINK_COOLDOWN_MIN} minutes. Give the client a moment, then try again.`, 'LINK_RECENT');
+    }
+    throw new HttpError(409, 'This visit is no longer waiting for a card.', 'HOLD_RELEASED');
+  }
   const cardLink = await sendCardLink({ query }, tenant, a.id, { origin });
   return { ref, action, holdUntil: held.hold_until, cardLink };
 }

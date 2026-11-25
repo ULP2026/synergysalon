@@ -46,7 +46,7 @@ export default handler({
     // Staff read the last 4 digits back with the client; the server cannot
     // check that, so it is at least never assumed.
     if (card === 'saved' && body.cardConfirmed !== true) {
-      throw new HttpError(400, 'Confirm the last 4 digits of the card with the client first.', 'CARD_NOT_CONFIRMED');
+      throw new HttpError(400, 'Confirm the card and the no-show fee with the client first.', 'CARD_NOT_CONFIRMED');
     }
     // A saved card belongs to a client already in this person's book (checked
     // below), never to whoever a typed phone or email happens to match.
@@ -116,7 +116,9 @@ export default handler({
       if (booked.hold_until) {
         if (!card) throw new HttpError(400, 'This stylist needs a card on file.', 'CARD_NEEDED');
         if (card === 'saved') {
-          await attachSavedCard(client, tenant, booked.id, { source: 'saved_desk', confirmedBy: user.id });
+          await attachSavedCard(client, tenant, booked.id, {
+            source: 'saved_desk', confirmedBy: user.id, policyVersion: body.policyVersion,
+          });
           return { ...booked, hold_until: null, cardSaved: true };
         }
       }
