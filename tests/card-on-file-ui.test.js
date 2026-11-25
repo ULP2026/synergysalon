@@ -1,0 +1,246 @@
+/**
+ * Card on file in the console (Task 12), read from staff/index.html: the
+ * promises the page makes that no server test can see. The three Money
+ * cards, the desk's card choice, the ticket's Payment line, Appt. Book's
+ * "Awaiting card", the Spanish layer for every new phrase, and Karen's guide.
+ * Pure functions are lifted out of the page and run here, so the policy save
+ * and the consent preview are tested as they behave, not only as text.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import { APP_GUIDE } from '../api/_lib/karen-knowledge.js';
+import { consentText } from '../api/_lib/noshow-policy.js';
+
+const html = readFileSync(new URL('../staff/index.html', import.meta.url), 'utf8');
+const body = (name) => {
+  const at = html.search(new RegExp(`(?:async )?function ${name}\\(`));
+  assert.ok(at >= 0, `${name} is in the page`);
+  const rest = html.slice(at);
+  return rest.slice(0, rest.search(/\r?\n\}\r?\n/) + 3);
+};
+/** A function of the page, run here: `name` and whatever it needs from `deps`. */
+const lift = (names, extra = '') => new Function(`${extra}\n${names.map(body).join('\n')}\nreturn { ${names.join(', ')} };`)();
+
+const dict = (() => {
+  const a = html.indexOf('const I18N_ES = {');
+  const b = html.indexOf('function i18n(text)');
+  return new Function(`${html.slice(a, b)}\nreturn { I18N_ES, I18N_ES_RX };`)();
+})();
+const es = (t) => {
+  if (Object.hasOwn(dict.I18N_ES, t)) return dict.I18N_ES[t];
+  for (const [rx, to] of dict.I18N_ES_RX) if (rx.test(t)) return t.replace(rx, to);
+  return null;
+};
+
+test('Money has the three card-on-file cards, painted when the tab opens', () => {
+  const money = html.slice(html.indexOf('id="set-payment"'), html.indexOf('id="subCard"'));
+  for (const id of ['nsCard', 'payCard', 'feeCard']) assert.ok(money.includes(`id="${id}"`), `#${id} is on Money`);
+  assert.match(body('renderFinance'), /renderMoneyCards\(\)/);
+});
+
+test('who may act comes from the server, never a role check of the console', () => {
+  for (const name of ['paintPolicyCard', 'paintPayCard', 'feeActs', 'paintFeeCard']) {
+    const b = body(name);
+    assert.ok(!/canManageTeam|canAdmin|\.role\b/.test(b), `${name} reads canEdit / canReview, not a role`);
+  }
+  assert.match(body('paintPolicyCard'), /c\.canEdit/);
+  assert.match(body('paintPayCard'), /c\.canEdit/);
+  assert.match(body('feeActs'), /feeData\.canReview/);
+  assert.match(body('loadFees'), /canReview/);
+});
+
+test('the policy save sends only what changed, in cents, and never a default fee', () => {
+  const { policyChanges, dollarsToCents } = lift(['dollarsToCents', 'policyChanges']);
+  assert.equal(dollarsToCents('25'), 2500);
+  assert.equal(dollarsToCents('$25.5'), 2550);
+  assert.equal(dollarsToCents('0.29'), 29);
+  assert.equal(dollarsToCents('1,025.50'), 102550);
+  assert.equal(dollarsToCents(''), null);
+  assert.ok(Number.isNaN(dollarsToCents('25.505')));
+  assert.ok(Number.isNaN(dollarsToCents('ten')));
+
+  const stored = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: ['dina', 'gone'], version: 3 };
+  const known = ['dina', 'kim'];
+  const form = { on: true, fee: '25.00', windowHours: '24', graceMin: '20', every: false, stylists: ['dina'] };
+  // Nothing typed differently: nothing sent, though "gone" (switched off) is
+  // in the stored list and not on screen.
+  assert.deepEqual(policyChanges(stored, form, known), { patch: {} });
+  // Only the fee changed: only the fee goes, as whole cents.
+  assert.deepEqual(policyChanges(stored, { ...form, fee: '30.50' }, known), { patch: { feeCents: 3050 } });
+  assert.deepEqual(policyChanges(stored, { ...form, stylists: ['kim', 'dina'] }, known), { patch: { stylists: ['dina', 'kim'] } });
+  assert.deepEqual(policyChanges(stored, { ...form, every: true }, known), { patch: { stylists: null } });
+  assert.deepEqual(policyChanges(stored, { ...form, on: false, stylists: [] }, known), { patch: { on: false, stylists: [] } });
+  assert.deepEqual(policyChanges(stored, { ...form, stylists: [] }, known),
+    { error: 'Choose at least one stylist, or switch the policy off' });
+  assert.ok(policyChanges(stored, { ...form, fee: 'abc' }, known).error);
+  // A salon that never set one: the box is empty, and an empty box sends no fee.
+  const never = { on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 };
+  assert.deepEqual(policyChanges(never, { on: false, fee: '', windowHours: '24', graceMin: '20', every: true, stylists: [] }, known), { patch: {} });
+  assert.match(body('policyForm'), /centsText\(p\.feeCents\)/);
+});
+
+test('the consent preview is word for word what guests agree to', () => {
+  const { consentPreview } = lift(['consentPreview']);
+  for (const [fee, hours] of [[2500, 24], [2550, 48], [100000, 1], [1, 168]]) {
+    assert.equal(consentPreview(fee, hours, 'Synergy Salon'), consentText({ feeCents: fee, windowHours: hours }, 'Synergy Salon'));
+  }
+  // Guests read it in English, whatever the console's language.
+  assert.match(body('paintPolicyCard'), /id="nsConsent" data-no-i18n/);
+});
+
+test('fees: every action is locked while in flight, refunds confirm and say what was refunded', () => {
+  const act = body('feeAct');
+  assert.match(act, /feeBusy\.has\(id\)\) return/);
+  assert.match(act, /feeBusy\.add\(id\)/);
+  assert.match(act, /finally \{\s*feeBusy\.delete\(id\)/);
+  assert.match(act, /REFUND_DONE/);
+  assert.match(act, /That refund already went through\./);
+  assert.match(act, /refreshFee\(id\)/);
+  assert.match(body('feeActs'), /feeBusy\.has\(f\.id\) \? ' disabled'/);
+  const panel = body('feeRefundPanel');
+  assert.match(panel, /Already refunded: /);
+  assert.match(panel, /refund-go/);
+  assert.match(panel, /refund-next/);
+  // Resend's notSent reasons are shown, share by share.
+  assert.match(act, /notSent/);
+  for (const code of ['paid_after_waive', 'stale_attempt_paid', 'charge_mismatch', 'payout_pending', 'payout_failed',
+    'payout_unknown', 'send_error', 'not_created', 'no_arrangement']) {
+    assert.match(html, new RegExp(`\\n  ${code}: '`), `${code} is explained in plain words`);
+  }
+});
+
+test('stylist pay: two-decimal percentages, rent by amount, period and start, never an account id', () => {
+  const row = body('payRow');
+  assert.match(row, /Connected/);
+  assert.match(row, /Not connected/);
+  assert.ok(!/stripe_account_id|acct_/.test(row));
+  assert.match(body('payFromRow'), /\\d\{1,2\}/);
+  for (const k of ['data-pay-pct', 'data-pay-rent', 'data-pay-period', 'data-pay-start']) assert.ok(row.includes(k), k);
+  assert.match(row, /rentDueCents/);
+  assert.match(row, /platformDueCents/);
+});
+
+test('the client step offers the card on file with its confirm tick, or a card link', () => {
+  const pane = html.slice(html.indexOf('<section class="bw-pane" data-step="client"'), html.indexOf('</section>', html.indexOf('id="bookCof"')));
+  assert.ok(pane.includes('id="bookCof"'));
+  assert.ok(pane.includes('Client confirmed the last 4'));
+  assert.ok(pane.includes('Send card link'));
+  assert.match(body('paintBookCof'), /Card on file: \$\{cardLabel\(card\)\}/);
+  const cof = body('bookCofBody');
+  assert.match(cof, /cardConfirmed: way === 'saved'/);
+  const submit = html.slice(html.indexOf("$('bookForm').onsubmit"), html.indexOf('// ───────────────────────────── Karen'));
+  assert.match(submit, /\.\.\.cof,/);
+  assert.match(submit, /CARD_NEEDED/);
+  assert.match(submit, /NO_SAVED_CARD/);
+  const { cardLabel } = lift(['cardLabel'], "const CARD_BRANDS = { visa: 'Visa', mastercard: 'Mastercard' };");
+  assert.equal(`Card on file: ${cardLabel({ brand: 'visa', last4: '4242' })}`, 'Card on file: Visa •••• 4242');
+});
+
+test('Karen carries the card choice through her steps to /api/staff/book', () => {
+  assert.match(body('kNext'), /kAskCard\(\)/);
+  assert.match(body('kAskCard'), /deskCardFor\(karen\.contact\)/);
+  const book = body('kDoBook');
+  assert.match(book, /card: karen\.card, cardConfirmed: karen\.card === 'saved'/);
+  assert.match(book, /CARD_NEEDED/);
+});
+
+test('the ticket Payment line handles every payment status', () => {
+  const pay = body('ticketPayment');
+  for (const status of ['not_tracked', 'awaiting_card', 'card_saved', 'fee_pending', 'fee_waived', 'fee_paid', 'fee_failed', 'fee_refunded']) {
+    // not_tracked is the default branch: everything before card on file.
+    if (status === 'not_tracked') assert.match(pay, /default: \{/);
+    else assert.ok(pay.includes(`case '${status}'`), status);
+  }
+  for (const words of ['Awaiting card · until ', 'Card saved · ', 'No-show fee awaiting review', "'Fee paid'", 'Fee failed: ', "'Waived'"]) {
+    assert.ok(pay.includes(words), words);
+  }
+  assert.ok(pay.includes('Send card link') && pay.includes('Use saved card'));
+  assert.match(html, /action: saved \? 'card-saved' : 'card-link'/);
+});
+
+test('Appt. Book marks a held visit "Awaiting card"', () => {
+  assert.match(body('dayCard'), /a\.awaitingCard \? '<span class="ln aw">Awaiting card<\/span>'/);
+  assert.match(body('cardMarks'), /a\.awaitingCard/);
+});
+
+const PHRASES = [
+  // The no-show policy
+  'No-show policy', 'Bookings with the stylists it covers need a card on file, and a client who misses the visit or cancels late can be charged the fee.',
+  'Card charges are not switched on yet, so no fee is charged. A card can still be saved.',
+  'A fee is never charged on its own: each one waits in Fees to review for a person to approve it.',
+  'Policy', 'On', 'Off', 'Fee', 'Not set', 'Cancel window (hours)', 'Grace period (minutes)', 'Stylists covered', 'Every stylist',
+  'None', 'What guests agree to', 'Only the salon owner or an admin can change this.', 'On: covered stylists’ bookings need a card.',
+  'Off: no card is asked for.', 'No-show policy on', 'In dollars and cents.', 'Only these', 'No stylists yet.',
+  'Type a fee to see what guests will agree to.', 'Save policy', 'Type the fee in dollars and cents, like 25 or 25.50.',
+  'Type the cancel window in whole hours.', 'Type the grace period in whole minutes.',
+  'Choose at least one stylist, or switch the policy off', 'Nothing has changed.', 'The no-show policy is saved.',
+  // Stylist pay
+  'Stylist pay', 'How each stylist is paid decides how a fee is split: a commission share, or booth rent the salon takes from their share.',
+  'Stripe', 'Rent owed', 'Owed to the platform', 'Pay', 'Commission', 'Booth renter', 'Stylist’s share (%)', 'Rent', 'Every', 'Starting',
+  'Who pays a dispute fee', 'The salon', 'The stylist', 'The platform', 'Unpaid rent carries forward',
+  'Off: only this period’s rent is taken from a fee.', 'Save pay settings',
+  'Type the stylist’s share as a percentage from 0 to 100, with up to two decimals.', 'Type the rent in dollars and cents.',
+  'Choose the day the rent starts.', 'Pay settings saved.', 'Saved.',
+  // Fees to review
+  'Fees to review', 'No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.',
+  'Card charges are not switched on yet, so Approve cannot charge anything yet.', 'Waiting', 'Decided',
+  'No fees waiting for a decision.', 'No fees decided yet.', 'The salon owner, an admin or a manager decides each fee.',
+  'No-show', 'Late cancel', 'Awaiting review', 'Charging', 'Needs the client’s bank', 'Waived', 'Refunded', 'Disputed',
+  'Refunded after a dispute', 'Approve', 'Waive', 'Try again', 'Refund', 'Resend payout', 'Amount to refund',
+  'Some of it was not sent:', 'That refund already went through.',
+  'Approved. The card is being charged.', 'Tried again. The card is being charged.', 'Waived. Nothing is charged.', 'Refunded.',
+  'Payout sent again.',
+  'The client was charged after this fee was waived. Check the payment in Stripe and refund it there if it should not stand.',
+  'An earlier try went through after the fee was tried again. Check the payment in Stripe before doing anything else.',
+  'What Stripe charged does not match this fee, so nothing was paid out. Check the payment in Stripe.',
+  'Paid. A share is waiting for the stylist or the salon to connect Stripe.',
+  'Paid, but Stripe refused a payout. Fix the account in Stripe, then press Resend payout.',
+  'Paid. Stripe did not answer about a payout, so the app checks with Stripe before sending it again.',
+  'Stripe refused this payout. Fix the account in Stripe, then press Resend payout.',
+  'This payout was never made. Press Resend payout to send it.',
+  'Paid, but the stylist had no pay set up, so nothing was split. The money waits for the salon to decide.',
+  // The desk, Karen and the ticket
+  'Client confirmed the last 4', 'Send card link', 'The time is held until they save a card. If they don’t, it goes back on the book.',
+  'This stylist needs a card on file.', 'A new client gets a card link.', 'No card on file for this client.',
+  'Their saved card cannot be reused: the app has no email or phone kept with it to check it is them.',
+  'Could not check their card on file.', 'Choose how the card comes in: their card on file, or a card link.',
+  'Tick “Client confirmed the last 4” first, or send a card link.', 'Did the client confirm the last 4 digits?',
+  'Yes, they confirmed the last 4', "I'll send them a card link. The time is held until they save a card.",
+  'Tap "Yes, they confirmed the last 4", or "Send card link".', 'Tap "Send card link" to hold the time and send it.',
+  'The time is held until they save a card.', 'Card', 'Card link sent.', 'Change something',
+  'The card link could not be sent: open the appointment to send it again.',
+  'Awaiting card', 'Card saved', 'No-show fee awaiting review', 'Late-cancel fee awaiting review', 'Fee paid', 'Fee refunded',
+  'Use saved card', 'Card saved. The appointment is confirmed.',
+];
+
+const PATTERNS = [
+  'Card on file: Visa •••• 4242', 'Card saved · Visa •••• 4242', 'Awaiting card · until 3:45 PM',
+  'Awaiting card · until Tomorrow, Nov 27, 3:45 PM', 'Fee failed: Your card was declined.',
+  'Fee failed: Paid, but Stripe refused a payout. Fix the account in Stripe, then press Resend payout.',
+  'Waiting (3)', 'Marked by Dina Lara', '$5.00 refunded', 'Already refunded: $5.00 of $25.00.', 'Refund $10.00?', 'Up to $20.00.',
+  'Type an amount from $0.01 to $20.00.', 'No-show policy: $25.00 if they miss it or cancel less than 24 hours before.',
+  'Held for Marian Test. Card link sent to m•••@g•••.com.', 'Held for Marian Test. Card link sent.',
+  'Held for Marian Test. The card link could not be sent: open the appointment to send it again.',
+  'Card link sent to m•••@g•••.com.',
+];
+
+test('every new English phrase is in the Spanish layer', () => {
+  const missing = PHRASES.filter((p) => !Object.hasOwn(dict.I18N_ES, p));
+  assert.deepEqual(missing, [], 'add these to I18N_ES by their exact English text');
+  for (const p of PHRASES) assert.ok(html.includes(p), `"${p}" is used on the page`);
+  for (const t of PATTERNS) {
+    const out = es(t);
+    assert.ok(out && out !== t, `"${t}" has a Spanish pattern`);
+    assert.ok(!/Awaiting|Card on file|Held for|Fee failed|Refund |refunded|Marked by|Waiting|Up to|No-show policy/.test(out), `"${out}" is all Spanish`);
+  }
+  // A reason the console wrote is translated inside "Fee failed:"; Stripe's own words stay as they came.
+  assert.ok(es('Fee failed: Paid, but Stripe refused a payout. Fix the account in Stripe, then press Resend payout.').includes('Stripe rechazó'));
+});
+
+test("Karen's guide knows the screens", () => {
+  for (const words of ['No-show policy', 'Fees to review', 'card link']) assert.ok(APP_GUIDE.includes(words), words);
+  assert.ok(APP_GUIDE.includes('Stylist pay'));
+  assert.ok(APP_GUIDE.includes('Client confirmed the last 4'));
+});

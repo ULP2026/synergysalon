@@ -231,7 +231,11 @@ export default handler({
                 AND ${GOOGLE_CONNECTED_SQL.replaceAll('to_jsonb(u)', 'to_jsonb(su)')}) AS shown,
               ${visitNameSql()} AS service_name,
               b.name AS booked_by_name,
-              ct.id AS contact_id
+              ct.id AS contact_id,
+              -- Held for the client's card (card on file): the card says
+              -- "Awaiting card" until one is saved or the hold runs out.
+              to_jsonb(a) ->> 'hold_until' AS hold_until,
+              (to_jsonb(a) ->> 'card_pm_id') IS NOT NULL AS has_card
          FROM appointments a
          JOIN stylists s ON s.id = a.stylist_id
          ${chairLoginJoin('s', 'su')}
@@ -284,6 +288,8 @@ export default handler({
         contactId: r.contact_id,
         createdAt: r.created_at,
         nextStartsAt: r.next_starts_at,
+        awaitingCard: r.status === 'booked' && Boolean(r.hold_until) && !r.has_card
+          && new Date(r.hold_until).getTime() > Date.now(),
       };
     });
 

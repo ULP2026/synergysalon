@@ -4,7 +4,15 @@
  *
  *   GET    any staff. The owner and admins get every stylist; anyone else
  *          only their own chair. Never a Stripe call: `hasStripeAccount`
- *          is read from the database.
+ *          is read from the database. `canEdit` and `canReview` say what
+ *          this person may change, and `chargesReady` whether card charges
+ *          are switched on at all, so the console follows the server's own
+ *          rules instead of guessing them from a role.
+ *   GET    ?card=<client id>: the desk's look at that client's card on file
+ *          (New appointment's client step, a held ticket): brand and last 4
+ *          only, and only when it can be reused (reusableCard): a card
+ *          with nowhere to send a code is never offered, and `reason` says
+ *          why. A client outside the person's book is 404.
  *   PATCH  owner and admins only (canManageTeam): exactly one of {policy},
  *          {paySettings} or {stylist: slug, arrangement}. Hiding a control
  *          never kept anybody out of the API, so the server is the gate.
@@ -30,14 +38,17 @@
 import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { query, transaction } from '../../_lib/db.js';
-import { approveFee, canReviewFees, getFee, listFees, waiveFee } from '../../_lib/fees.js';
+import { cardDestination } from '../../_lib/card-codes.js';
+import { savedCardFor } from '../../_lib/card-hold.js';
+import { UUID, approveFee, canReviewFees, getFee, listFees, waiveFee } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import {
   EMPTY_POLICY, arrangementFrom, paySettingsFrom, paySettingsPatch, policyFrom, policyPatch,
 } from '../../_lib/noshow-policy.js';
 import { accrueRent, ledgerDue, salonToday } from '../../_lib/rent.js';
-import { chairOf, seesAll } from '../../_lib/scope.js';
+import { assertClientInChair, chairOf, seesAll } from '../../_lib/scope.js';
 import { refundFee, resendFee } from '../../_lib/settlement.js';
+import { stripeReady } from '../../_lib/stripe.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 
 const STYLIST_ROW = `s.id, s.tenant_id, s.slug, s.name, s.pay_type, s.stylist_pct, s.rent_cents, s.rent_period,
@@ -88,6 +99,26 @@ function accruesFromAfter(row, a, today) {
   return same ? row.rent_accrues_from : today;
 }
 
+/**
+ * The client's card as the desk may see it. Staff read the last 4 back with
+ * the client, so they need them; nothing else about the card (never Stripe's
+ * id, never where a code would go) leaves the server. The same rule as
+ * reusableCard, split so the desk can say why a card cannot be used:
+ * 'none' (no card, or it has expired) or 'no_destination' (saved before the
+ * app kept where to reach the client, so nobody can prove it is them).
+ */
+async function deskCard(tenant, user, contactId) {
+  const notFound = () => new HttpError(404, 'No such client.');
+  if (!UUID.test(String(contactId || ''))) throw notFound();
+  const { rows } = await query('SELECT 1 FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid', [contactId, tenant.id]);
+  if (!rows[0]) throw notFound();
+  await assertClientInChair(user, contactId, await chairOf(user));
+  const card = await savedCardFor({ query }, contactId);
+  if (!card) return { card: null, reason: 'none' };
+  if (!await cardDestination({ query }, tenant.id, contactId)) return { card: null, reason: 'no_destination' };
+  return { card: { brand: card.brand || null, last4: card.last4 || null }, reason: null };
+}
+
 export default handler({
   async GET(req, res) {
     assertSameOrigin(req);
@@ -95,6 +126,7 @@ export default handler({
     const tenant = await tenantForUser(user);
     await ensureSchema();
     const q = new URL(req.url, 'http://localhost').searchParams;
+    if (q.has('card')) return json(res, 200, await deskCard(tenant, user, q.get('card')));
     if (q.has('fee')) return json(res, 200, { fee: await getFee(tenant, user, q.get('fee')), canReview: canReviewFees(user) });
     if (q.has('fees')) {
       const which = q.get('fees');
@@ -126,6 +158,9 @@ export default handler({
     return json(res, 200, {
       policy: policy || EMPTY_POLICY,
       policyActive: policyFrom(policy) !== null,
+      canEdit: canManageTeam(user),
+      canReview: canReviewFees(user),
+      chargesReady: stripeReady(),
       paySettings,
       stylists: rows.map((r) => ({
         slug: r.slug, name: r.name, arrangement: arrangementOf(r), hasStripeAccount: Boolean(r.has_account),

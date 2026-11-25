@@ -535,6 +535,53 @@ the real popup with a "test mode" badge, and adds `x-booking-preview` to its
 `/api/` calls, which the server accepts in place of `ONLINE_BOOKING`. Bookings
 made that way are real: name them ZZ and remove them.
 
+**Card on file** (branch `card-on-file`, built 2026-11-23 to 11-25, not
+live). A salon's no-show policy (`tenants.noshow_policy`, migration 065)
+covers some or all of its stylists; a booking with a covered stylist is
+held (`appointments.hold_until`) until a card is on it, and a client who
+misses the visit or cancels inside the window can be charged the fee they
+agreed to. **Charging stays off until Luis turns it on**: nothing charges
+without `STRIPE_SECRET_KEY`, and even then a fee is never charged on its
+own, only when a person approves it. There is no default fee, rent or
+percentage anywhere: a salon starts with the policy off and no amount
+(the cancel window's 24 hours is the one default). Money is whole cents.
+Where it lives in the console (Task 12):
+- **Settings, Money** has three cards, all from `/api/staff/money`
+  (`renderMoneyCards`). Who may change what is the server's answer
+  (`canEdit`: owner and admins; `canReview`: those plus a manager on their
+  own chair), never a role check in the console. **No-show policy**
+  (`#nsCard`, everyone reads it): on/off, fee typed in dollars and sent as
+  cents, cancel window, grace minutes, which stylists, and the words guests
+  agree to (`consentPreview`, kept word for word with `consentText` by
+  `tests/card-on-file-ui.test.js`). Save sends only the fields that changed
+  (`policyChanges`), so a switched-off stylist left in the stored list
+  never blocks a save. **Fees to review** (`#feeCard`): Waiting and Decided;
+  Approve, Waive, Try again, and for the owner and admins Refund (amount,
+  then a confirm showing what was already refunded; a 409 `REFUND_DONE`
+  says "That refund already went through." and reads the fee again) and
+  Resend payout (with `notSent`'s reasons). Every action locks its row
+  until the answer (`feeBusy`). Error codes are said in plain words
+  (`FEE_WHY`). **Stylist pay** (`#payCard`, owner and admins): commission %
+  (two decimals) or booth rent (amount, week or month, start), the rent
+  owed and what is owed to the platform, Stripe Connected or Not connected
+  (never an account id), and who pays a dispute fee and rent carry-forward.
+- **New appointment's client step** has a Card on file box for a covered
+  stylist (`paintBookCof`, coverage from the policy, or the server's 400
+  `CARD_NEEDED`): "Card on file: Visa •••• 4242" with "Client confirmed
+  the last 4" (`card: 'saved', cardConfirmed: true`), or Send card link
+  (`card: 'link'`). The card comes from `GET /api/staff/money?card=<id>`:
+  brand and last 4 only, within the person's book, and only when
+  `reusableCard` would reuse it; with no destination it is not offered and
+  the box says why. Karen in the app asks the same before she books
+  (`kAskCard`), and a held booking is not called booked.
+- **The ticket's Payment line** (`ticketPayment`) reads the server's
+  `payment`: "Awaiting card · until 3:45 PM" (`holdUntil` on the ticket)
+  with Send card link and Use saved card, "Card saved · Visa •••• 4242",
+  "No-show fee awaiting review", "Fee paid", "Fee failed: <reason>",
+  "Waived", "Fee refunded"; a visit with no policy and no card still reads
+  "Not recorded". **Appt. Book** marks a held visit "Awaiting card"
+  (`awaitingCard` from diary.js).
+
 ## Staff console
 
 - Home (`/staff`) is a grid of widgets the admin arranged. The Customize

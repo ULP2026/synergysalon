@@ -133,6 +133,9 @@ export async function ticketFor(tenant, ref, db = null) {
     // not_tracked for a visit with no policy and no card, as every visit
     // read before card on file; the card is its brand and last 4 only.
     payment: ticketPayment(r, fee || null),
+    // Until when the time is held for the client's card ("Awaiting card ·
+    // until 3:45 PM"); null once a card is saved or the hold is gone.
+    holdUntil: r.hold_until && !r.card_pm_id ? r.hold_until : null,
     transactions: [],
   };
 }

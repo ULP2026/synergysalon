@@ -2870,6 +2870,104 @@
   .fin-v small { display: block; font-weight: 400; color: var(--faint); font-size: var(--fs-xs); }
   .fin-note { display: flex; gap: 8px; align-items: flex-start; margin: 14px 0 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
   .fin-note .ic { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+  /* Card on file on Money (2026-11-25): the no-show policy, fees to review
+     and stylist pay. Every row wraps rather than overflowing: checked at
+     1440, 1024, 768, 390 and 360px. */
+  .cof-card label > span:first-child { display: block; }
+  .cof-off { margin: 0 0 12px; padding: 9px 12px; border-radius: 10px; font-size: var(--fs-xs); line-height: 1.45;
+             color: #7a5206; background: #fdf1d6; }
+  :root[data-theme="dark"] .cof-off { color: #f3d08b; background: rgba(217, 162, 27, .16); }
+  .cof-fine { margin: 12px 0 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
+  .cof-who { margin: 10px 0 0; }
+  .cof-hint { display: block; margin-top: 5px; font-size: var(--fs-xs); color: var(--faint); }
+  .cof-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .cof-money { position: relative; display: block; }
+  .cof-money > i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--muted); pointer-events: none; }
+  .cof-money > input { padding-left: 26px; width: 100%; }
+  .cof-radio, .cof-tick { display: flex; align-items: center; gap: 9px; margin: 0; cursor: pointer; min-width: 0; }
+  .cof-radio > span, .cof-tick > span, .cof-radio > b { display: inline; margin: 0; color: var(--ink); font-size: var(--fs-sm); font-weight: 500; overflow-wrap: anywhere; }
+  .cof-radio > b { font-weight: 650; }
+  .cof-radio input, .cof-tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--periwinkle); }
+  .ns-on { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 14px; padding: 10px 12px;
+           border: 1px solid var(--line); border-radius: 12px; }
+  .ns-on b { display: block; font-size: .9rem; font-weight: 600; }
+  .ns-on small { display: block; font-size: var(--fs-xs); color: var(--muted); }
+  .ns-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .ns-grid label { margin: 0 0 12px; min-width: 0; }
+  .ns-grid input { width: 100%; }
+  .ns-who { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 0 0 12px; min-width: 0; }
+  .ns-who legend { padding: 0 4px; font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
+  .ns-who > .cof-radio { display: inline-flex; margin: 4px 16px 6px 0; }
+  .ns-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 14px; margin-top: 6px; }
+  .ns-list.off { opacity: .5; }
+  .ns-consent { border-radius: 12px; padding: 10px 12px; background: var(--raise); }
+  .ns-consent small { display: block; font-size: var(--fs-xs); color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+  .ns-consent p { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+  .cof-kvs { display: grid; gap: 0; }
+  .cof-kv { display: flex; justify-content: space-between; gap: 12px; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+  .cof-kv span { color: var(--muted); }
+  .cof-kv b { text-align: right; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  .cof-kvs + .ns-consent { margin-top: 12px; }
+  .fee-list { display: grid; gap: 10px; }
+  .fee-row { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .fee-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .fee-who { display: grid; gap: 2px; min-width: 0; }
+  .fee-who b { font-size: .9rem; overflow-wrap: anywhere; }
+  .fee-who small { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+  .fee-amt { display: grid; justify-items: end; gap: 4px; flex: none; text-align: right; }
+  .fee-amt b { font-variant-numeric: tabular-nums; }
+  .fee-amt small { font-size: var(--fs-xs); color: var(--muted); }
+  .fee-why { margin: 8px 0 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink); }
+  .fee-row .note { margin: 8px 0 0; }
+  .fee-ns { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-xs); color: var(--muted); }
+  .fee-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .fee-acts:not(:empty) { margin-top: 10px; }
+  .fee-ref { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--raise); }
+  .fee-ref p { margin: 0 0 8px; }
+  .fee-ref label { margin: 0; }
+  .fee-ref .cof-money { max-width: 220px; }
+  .pay-list { display: grid; gap: 10px; }
+  .pay-row { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .pay-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pay-name { font-size: .92rem; overflow-wrap: anywhere; }
+  .pay-st { display: inline-flex; align-items: center; gap: 6px; }
+  .pay-st small { font-size: var(--fs-xs); color: var(--muted); }
+  .pay-figs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 10px; font-size: var(--fs-xs); color: var(--muted); }
+  .pay-figs em { font-style: normal; margin-right: 6px; }
+  .pay-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+  .pay-form label { margin: 0; flex: 1 1 140px; min-width: 0; }
+  .pay-form select, .pay-form input { width: 100%; }
+  .pay-form .btn { flex: none; }
+  .pay-form:not([data-type="commission"]) .pay-c, .pay-form:not([data-type="booth_renter"]) .pay-b { display: none; }
+  .pay-row .note { margin: 8px 0 0; }
+  .pay-set { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .pay-set > label { max-width: 320px; }
+  @media (max-width: 640px) {
+    .ns-grid { grid-template-columns: minmax(0, 1fr); }
+    .fee-top { flex-wrap: wrap; }
+    .fee-amt { justify-items: start; text-align: left; }
+    .cof-acts .btn, .fee-acts .btn { flex: 1 1 auto; }
+  }
+  /* New appointment's client step and the ticket: the card for a covered stylist. */
+  .bk-cof { margin-top: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); display: grid; gap: 10px; }
+  .bk-cof-h { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .bk-cof-h .ic { width: 17px; height: 17px; color: var(--periwinkle); }
+  .bk-cof-why, .bk-cof-none { margin: 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
+  .bk-cof-opt { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+  .bk-cof-opt .cof-tick { padding-left: 27px; }
+  .bk-cof-sub { font-size: var(--fs-xs); color: var(--muted); padding-left: 27px; line-height: 1.4; }
+  .tpay-card { display: grid; gap: 8px; margin-top: 10px; font-size: var(--fs-sm); }
+  .tpay-card b { overflow-wrap: anywhere; }
+  .tpay-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  #adPay .note { margin: 8px 0 0; }
+  .tkt-pay .chip { white-space: normal; text-align: right; }
+  /* Appt. Book: a visit held for the client's card. */
+  .dg-ev.held { border-left-style: dashed; }
+  .dg-ev .ln.aw { font-weight: 650; color: #8a5a00; }
+  .cal-ev span.aw { font-weight: 650; color: #ffd97a; opacity: 1; }
+  :root[data-theme="dark"] .dg-ev .ln.aw { color: #f3d08b; }
+  .dg-ev .st i.warn { background: #d9a21b; color: #fff; box-shadow: none; }
+  .cal-ev.held { outline: 2px dashed #ffd97a; outline-offset: -2px; }
   @media (max-width: 640px) {
     .fin-tiles { grid-template-columns: minmax(0, 1fr); }
     .fin-head { display: none; }
@@ -4846,6 +4944,16 @@
                renderSalonStripe(). Saved cards and no-show fees will use it. -->
           <section class="acard sst-card hidden" id="stripeCard" aria-labelledby="sstTitle"></section>
 
+          <!-- Card on file (2026-11-25): the no-show policy (everyone reads
+               it, the owner and admins change it), the fees waiting for a
+               person (the owner and admins every fee, a manager their own
+               chair, a stylist their own read-only) and how each stylist is
+               paid (the owner and admins). Who may do what comes from the
+               server's answer, never a role check here. renderMoneyCards(). -->
+          <section class="acard cof-card" id="nsCard" aria-labelledby="nsTitle"></section>
+          <section class="acard cof-card hidden" id="feeCard" aria-labelledby="feeTitle"></section>
+          <section class="acard cof-card hidden" id="payCard" aria-labelledby="payTitle"></section>
+
           <section class="acard hm-fin hidden" id="homeFin" aria-label="Finance"></section>
 
           <!-- Payroll (2026-11-05; "Cash out" from 2026-11-04, renamed on
@@ -4957,6 +5065,25 @@
           <label><span>Email</span><input type="email" id="bookEmail" autocomplete="off"></label>
         </div>
         <label><span>Notes</span><textarea id="bookNotes" rows="2" placeholder="Optional"></textarea></label>
+        <!-- Card on file (2026-11-25): a stylist the no-show policy covers
+             needs a card on the booking, or nothing is booked (book.js).
+             Shown by paintBookCof() only for such a stylist (or when the
+             server says so). The card on file is offered only when the
+             server says it can be reused, and only once the client has
+             read its last 4 back; otherwise a card link holds the time. -->
+        <div class="bk-cof hidden" id="bookCof" role="group" aria-labelledby="bookCofH">
+          <p class="bk-cof-h" id="bookCofH"><svg class="ic" aria-hidden="true"><use href="#i-card"/></svg><b>Card on file</b></p>
+          <p class="bk-cof-why" id="bookCofWhy"></p>
+          <div class="bk-cof-opt hidden" id="bookCofSavedOpt">
+            <label class="cof-radio"><input type="radio" name="bookCofWay" value="saved" id="bookCofSaved"><b id="bookCofCard"></b></label>
+            <label class="cof-tick"><input type="checkbox" id="bookCofOk"><span>Client confirmed the last 4</span></label>
+          </div>
+          <p class="bk-cof-none hidden" id="bookCofNone"></p>
+          <div class="bk-cof-opt">
+            <label class="cof-radio"><input type="radio" name="bookCofWay" value="link" id="bookCofLink"><b>Send card link</b></label>
+            <small class="bk-cof-sub">The time is held until they save a card. If they don’t, it goes back on the book.</small>
+          </div>
+        </div>
       </section>
     </div>
     <input type="hidden" id="bookStylist" value="any"><input type="hidden" id="bookDate"><input type="hidden" id="bookTime">
@@ -5952,6 +6079,101 @@ const I18N_ES = {
   'That day has already passed. Which day would work?': 'Ese día ya pasó. ¿Qué día te sirve?',
   'The earliest opening is the first one listed. Tap it, or tell me a day that suits them.': 'El primer espacio libre es el primero de la lista. Tócalo, o dime un día que le convenga.',
   'Would you like me to book something?': '¿Quieres que reserve algo?',
+  // Card on file (2026-11-25): Money's three cards, the desk and the ticket
+  'No-show policy': 'Política de ausencias',
+  'Bookings with the stylists it covers need a card on file, and a client who misses the visit or cancels late can be charged the fee.':
+    'Las reservas con las estilistas que cubre necesitan una tarjeta registrada, y a un cliente que falta o cancela tarde se le puede cobrar la tarifa.',
+  'Card charges are not switched on yet, so no fee is charged. A card can still be saved.':
+    'Los cobros con tarjeta aún no están activados, así que no se cobra ninguna tarifa. Igual se puede guardar una tarjeta.',
+  'A fee is never charged on its own: each one waits in Fees to review for a person to approve it.':
+    'Una tarifa nunca se cobra sola: cada una espera en Tarifas por revisar a que una persona la apruebe.',
+  'Policy': 'Política', 'On': 'Activada', 'Off': 'Desactivada', 'Fee': 'Tarifa', 'Not set': 'Sin definir',
+  'Cancel window (hours)': 'Plazo para cancelar (horas)', 'Grace period (minutes)': 'Tolerancia (minutos)',
+  'Stylists covered': 'Estilistas cubiertas', 'Every stylist': 'Todas las estilistas', 'None': 'Ninguna',
+  'What guests agree to': 'Lo que aceptan los clientes',
+  'Only the salon owner or an admin can change this.': 'Solo la dueña del salón o un administrador puede cambiar esto.',
+  'On: covered stylists’ bookings need a card.': 'Activada: las reservas con las estilistas cubiertas necesitan una tarjeta.',
+  'Off: no card is asked for.': 'Desactivada: no se pide tarjeta.', 'No-show policy on': 'Política de ausencias activada',
+  'In dollars and cents.': 'En dólares y centavos.', 'Only these': 'Solo estas', 'No stylists yet.': 'Aún no hay estilistas.',
+  'Type a fee to see what guests will agree to.': 'Escribe una tarifa para ver lo que aceptarán los clientes.',
+  'Save policy': 'Guardar política',
+  'Type the fee in dollars and cents, like 25 or 25.50.': 'Escribe la tarifa en dólares y centavos, como 25 o 25.50.',
+  'Type the cancel window in whole hours.': 'Escribe el plazo para cancelar en horas enteras.',
+  'Type the grace period in whole minutes.': 'Escribe la tolerancia en minutos enteros.',
+  'Choose at least one stylist, or switch the policy off': 'Elige al menos una estilista, o desactiva la política',
+  'Nothing has changed.': 'No ha cambiado nada.', 'The no-show policy is saved.': 'La política de ausencias está guardada.',
+  'Stylist pay': 'Pago de estilistas',
+  'How each stylist is paid decides how a fee is split: a commission share, or booth rent the salon takes from their share.':
+    'Cómo se le paga a cada estilista decide cómo se reparte una tarifa: una parte por comisión, o la renta de la silla que el salón toma de su parte.',
+  'Stripe': 'Stripe', 'Rent owed': 'Renta pendiente', 'Owed to the platform': 'Pendiente con la plataforma', 'Pay': 'Pago',
+  'Commission': 'Comisión', 'Booth renter': 'Renta de silla', 'Stylist’s share (%)': 'Parte de la estilista (%)', 'Rent': 'Renta',
+  'Every': 'Cada', 'Starting': 'Desde', 'Who pays a dispute fee': 'Quién paga la tarifa de una disputa',
+  'The salon': 'El salón', 'The stylist': 'La estilista', 'The platform': 'La plataforma',
+  'Unpaid rent carries forward': 'La renta sin pagar se acumula',
+  'Off: only this period’s rent is taken from a fee.': 'Desactivado: de una tarifa solo se toma la renta de este periodo.',
+  'Save pay settings': 'Guardar configuración de pagos',
+  'Type the stylist’s share as a percentage from 0 to 100, with up to two decimals.':
+    'Escribe la parte de la estilista como un porcentaje de 0 a 100, con hasta dos decimales.',
+  'Type the rent in dollars and cents.': 'Escribe la renta en dólares y centavos.',
+  'Choose the day the rent starts.': 'Elige el día en que empieza la renta.',
+  'Pay settings saved.': 'Configuración de pagos guardada.', 'Saved.': 'Guardado.',
+  'Fees to review': 'Tarifas por revisar',
+  'No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.':
+    'Las tarifas por ausencia y cancelación tardía esperan aquí a una persona. No se cobra nada hasta que alguien la apruebe.',
+  'Card charges are not switched on yet, so Approve cannot charge anything yet.':
+    'Los cobros con tarjeta aún no están activados, así que Aprobar todavía no puede cobrar nada.',
+  'Waiting': 'Pendientes', 'Decided': 'Decididas', 'No fees waiting for a decision.': 'No hay tarifas esperando una decisión.',
+  'No fees decided yet.': 'Aún no hay tarifas decididas.',
+  'The salon owner, an admin or a manager decides each fee.': 'La dueña del salón, un administrador o un gerente decide cada tarifa.',
+  'Late cancel': 'Cancelación tardía', 'Awaiting review': 'Por revisar', 'Charging': 'Cobrando',
+  'Needs the client’s bank': 'Necesita al banco del cliente', 'Waived': 'Perdonada', 'Refunded': 'Reembolsada',
+  'Disputed': 'En disputa', 'Refunded after a dispute': 'Reembolsada tras una disputa',
+  'Approve': 'Aprobar', 'Waive': 'Perdonar', 'Try again': 'Intentar de nuevo', 'Refund': 'Reembolsar',
+  'Resend payout': 'Reenviar pago', 'Amount to refund': 'Monto a reembolsar', 'Some of it was not sent:': 'Una parte no se envió:',
+  'That refund already went through.': 'Ese reembolso ya se hizo.',
+  'Approved. The card is being charged.': 'Aprobada. Se está cobrando la tarjeta.',
+  'Tried again. The card is being charged.': 'Intentada de nuevo. Se está cobrando la tarjeta.',
+  'Waived. Nothing is charged.': 'Perdonada. No se cobra nada.', 'Refunded.': 'Reembolsada.', 'Payout sent again.': 'Pago reenviado.',
+  'The client was charged after this fee was waived. Check the payment in Stripe and refund it there if it should not stand.':
+    'Se le cobró al cliente después de perdonar esta tarifa. Revisa el pago en Stripe y reembólsalo allí si no debe quedar.',
+  'An earlier try went through after the fee was tried again. Check the payment in Stripe before doing anything else.':
+    'Un intento anterior se cobró después de intentar la tarifa de nuevo. Revisa el pago en Stripe antes de hacer otra cosa.',
+  'What Stripe charged does not match this fee, so nothing was paid out. Check the payment in Stripe.':
+    'Lo que cobró Stripe no coincide con esta tarifa, así que no se pagó nada. Revisa el pago en Stripe.',
+  'Paid. A share is waiting for the stylist or the salon to connect Stripe.':
+    'Pagada. Una parte espera a que la estilista o el salón conecte Stripe.',
+  'Paid, but Stripe refused a payout. Fix the account in Stripe, then press Resend payout.':
+    'Pagada, pero Stripe rechazó un pago. Corrige la cuenta en Stripe y luego pulsa Reenviar pago.',
+  'Paid. Stripe did not answer about a payout, so the app checks with Stripe before sending it again.':
+    'Pagada. Stripe no respondió sobre un pago, así que la app lo consulta con Stripe antes de enviarlo de nuevo.',
+  'Stripe refused this payout. Fix the account in Stripe, then press Resend payout.':
+    'Stripe rechazó este pago. Corrige la cuenta en Stripe y luego pulsa Reenviar pago.',
+  'This payout was never made. Press Resend payout to send it.': 'Este pago nunca se hizo. Pulsa Reenviar pago para enviarlo.',
+  'Paid, but the stylist had no pay set up, so nothing was split. The money waits for the salon to decide.':
+    'Pagada, pero la estilista no tenía su pago configurado, así que no se repartió nada. El dinero espera a que el salón decida.',
+  'Client confirmed the last 4': 'El cliente confirmó los últimos 4', 'Send card link': 'Enviar enlace de tarjeta',
+  'The time is held until they save a card. If they don’t, it goes back on the book.':
+    'La hora queda reservada hasta que guarden una tarjeta. Si no, vuelve a la agenda.',
+  'This stylist needs a card on file.': 'Esta estilista necesita una tarjeta registrada.',
+  'A new client gets a card link.': 'A un cliente nuevo se le envía un enlace de tarjeta.',
+  'No card on file for this client.': 'Este cliente no tiene tarjeta registrada.',
+  'Their saved card cannot be reused: the app has no email or phone kept with it to check it is them.':
+    'Su tarjeta guardada no se puede volver a usar: la app no tiene un correo o teléfono guardado con ella para comprobar que es su tarjeta.',
+  'Could not check their card on file.': 'No se pudo revisar su tarjeta registrada.',
+  'Choose how the card comes in: their card on file, or a card link.': 'Elige cómo llega la tarjeta: su tarjeta registrada o un enlace de tarjeta.',
+  'Tick “Client confirmed the last 4” first, or send a card link.': 'Marca primero “El cliente confirmó los últimos 4”, o envía un enlace de tarjeta.',
+  'Did the client confirm the last 4 digits?': '¿El cliente confirmó los últimos 4 dígitos?',
+  'Yes, they confirmed the last 4': 'Sí, confirmó los últimos 4',
+  "I'll send them a card link. The time is held until they save a card.": 'Le enviaré un enlace de tarjeta. La hora queda reservada hasta que guarde una tarjeta.',
+  'Tap "Yes, they confirmed the last 4", or "Send card link".': 'Toca "Sí, confirmó los últimos 4" o "Enviar enlace de tarjeta".',
+  'Tap "Send card link" to hold the time and send it.': 'Toca "Enviar enlace de tarjeta" para reservar la hora y enviarlo.',
+  'The time is held until they save a card.': 'La hora queda reservada hasta que guarde una tarjeta.',
+  'Card': 'Tarjeta', 'Card link sent.': 'Enlace de tarjeta enviado.', 'Change something': 'Cambiar algo',
+  'The card link could not be sent: open the appointment to send it again.': 'No se pudo enviar el enlace de tarjeta: abre la cita para enviarlo de nuevo.',
+  'Awaiting card': 'Esperando tarjeta', 'Card saved': 'Tarjeta guardada',
+  'No-show fee awaiting review': 'Tarifa por ausencia por revisar', 'Late-cancel fee awaiting review': 'Tarifa por cancelación tardía por revisar',
+  'Fee paid': 'Tarifa pagada', 'Fee refunded': 'Tarifa reembolsada', 'Use saved card': 'Usar tarjeta guardada',
+  'Card saved. The appointment is confirmed.': 'Tarjeta guardada. La cita está confirmada.',
   // Sign in
   'Staff sign in': 'Acceso del equipo', 'Use the email and password the salon gave you.': 'Usa el correo y la contraseña que te dio el salón.',
   'Password': 'Contraseña', 'Sign in': 'Iniciar sesión', 'Request access': 'Solicitar acceso', 'New to the team?': '¿Nuevo en el equipo?',
@@ -6008,6 +6230,22 @@ const I18N_ES_RX = [
   [/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) (\d+) (January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})(?: · (\d+) appointments?)?$/,
     (m, d, n, mo, y, c) => `${DAYS_ES[d]} ${n} de ${MONTHS_ES[mo]} de ${y}${c ? ` · ${c} ${c === '1' ? 'cita' : 'citas'}` : ''}`],
   [/^(.+) · (\d+) appointments?$/, (m, a, c) => `${a} · ${c} ${c === '1' ? 'cita' : 'citas'}`],
+  // Card on file (2026-11-25).
+  [/^Card on file: (.+)$/, 'Tarjeta registrada: $1'], [/^Card saved · (.+)$/, 'Tarjeta guardada · $1'],
+  [/^Awaiting card · until (.+)$/, (m, r) => `Esperando tarjeta · hasta ${r.replace(/^Today, /, 'hoy, ').replace(/^Tomorrow, /, 'mañana, ')}`],
+  [/^Fee failed: (.+)$/, (m, r) => `Cobro fallido: ${I18N_ES[r] || r}`],
+  [/^Waiting \((\d+)\)$/, 'Pendientes ($1)'], [/^Marked by (.+)$/, 'Marcada por $1'],
+  [/^(\$[\d,.]+) refunded$/, '$1 reembolsado'],
+  [/^Already refunded: (\$[\d,.]+) of (\$[\d,.]+)\.$/, 'Ya reembolsado: $1 de $2.'],
+  [/^Refund (\$[\d,.]+)\?$/, '¿Reembolsar $1?'], [/^Up to (\$[\d,.]+)\.$/, 'Hasta $1.'],
+  [/^Type an amount from (\$[\d,.]+) to (\$[\d,.]+)\.$/, 'Escribe un monto de $1 a $2.'],
+  [/^No-show policy: (\$[\d,.]+) if they miss it or cancel less than (\d+) hours before\.$/,
+    'Política de ausencias: $1 si falta o cancela con menos de $2 horas de anticipación.'],
+  [/^Held for (.+)\. Card link sent to (.+)\.$/, 'Reservada para $1. Enlace de tarjeta enviado a $2.'],
+  [/^Held for (.+)\. Card link sent\.$/, 'Reservada para $1. Enlace de tarjeta enviado.'],
+  [/^Held for (.+)\. The card link could not be sent: open the appointment to send it again\.$/,
+    'Reservada para $1. No se pudo enviar el enlace de tarjeta: abre la cita para enviarlo de nuevo.'],
+  [/^Card link sent to (.+)\.$/, 'Enlace de tarjeta enviado a $1.'],
 ];
 function i18n(text) {
   if (LANG !== 'es' || !text) return null;
@@ -6081,6 +6319,7 @@ async function api(path, options = {}) {
     // (a removal refused with the appointments still booked, 2026-11-04).
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.code = data.code;
+    err.status = res.status;
     err.data = data;
     throw err;
   }
@@ -7810,6 +8049,630 @@ function confirmSalonStripeOff() {
   };
 }
 
+// ── Card on file: the no-show policy, fees to review, stylist pay ─────────
+//
+// Three cards on Money (2026-11-25). What each person may change is what the
+// server says (`canEdit`, `canReview` from GET /api/staff/money), never a
+// role check of the console's own: hiding a control keeps nobody out of the
+// API, and the server already refuses them. Every amount is typed in dollars
+// and cents and sent as whole cents; no amount is ever filled in for them,
+// because a salon starts with the policy off and no fee.
+let moneyCfg = null;          // GET /api/staff/money
+let moneyEdit = null;         // the policy form as typed, until saved
+let moneyBusy = false;        // a policy or pay-settings save in flight
+const payBusy = new Set();    // stylists whose pay is being saved
+let feeView = 'pending';      // 'pending' | 'recent'
+let feeData = { pending: null, recent: null, canReview: false };
+const feeBusy = new Set();    // fees with a request in flight: their buttons stay disabled
+const feeNotes = new Map();   // fee id -> { text, kind }, said under the row
+let feeRefund = null;         // { id, step: 'amount' | 'confirm', cents, text }
+
+const CARD_BRANDS = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover',
+  diners: 'Diners Club', jcb: 'JCB', unionpay: 'UnionPay' };
+/** "Visa •••• 4242": the brand and last 4 only, the way staff read it back to the client. */
+function cardLabel(card) {
+  if (!card) return '';
+  const b = String(card.brand || '').toLowerCase();
+  const brand = CARD_BRANDS[b] || (b ? b[0].toUpperCase() + b.slice(1) : 'Card');
+  return card.last4 ? `${brand} •••• ${card.last4}` : brand;
+}
+
+/**
+ * Dollars and cents as typed ("25", "25.5", "$1,025.50") to whole cents; null
+ * for an empty box, NaN for anything else. Worked out from the digits, never
+ * by multiplying a float, so 0.29 is 29 cents and not 28.999.
+ */
+function dollarsToCents(text) {
+  const t = String(text ?? '').trim().replace(/^\$\s*/, '').replace(/,/g, '');
+  if (t === '') return null;
+  const m = /^(\d{1,7})(?:\.(\d{0,2}))?$/.exec(t);
+  if (!m) return NaN;
+  return Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0'));
+}
+const centsText = (c) => (c == null ? '' : (c / 100).toFixed(2));
+
+/**
+ * What a guest agrees to when they save a card, as the website shows it: the
+ * same words as consentText in noshow-policy.js (tests/card-on-file-ui.test.js
+ * keeps the two the same), from the fee and window being typed.
+ */
+function consentPreview(feeCents, windowHours, salonName) {
+  const d = feeCents % 100 === 0 ? String(feeCents / 100) : (feeCents / 100).toFixed(2);
+  return `To book, save a card. It is not charged now. ${salonName} charges $${d} if you miss your appointment or cancel less than ${windowHours} hours before it.`;
+}
+
+/**
+ * The policy fields that changed, and only those: a save that sent the
+ * stylist list back untouched would carry a stylist since switched off, and
+ * the server would refuse the whole save for them. `known` are the stylists
+ * on screen; the stored list is compared as it was shown (those of it on
+ * screen). Returns { patch } or { error }.
+ */
+function policyChanges(stored, form, known) {
+  const s = stored || {};
+  const fee = dollarsToCents(form.fee);
+  if (Number.isNaN(fee)) return { error: 'Type the fee in dollars and cents, like 25 or 25.50.' };
+  const whole = (v) => (/^\d{1,4}$/.test(String(v ?? '').trim()) ? Number(String(v).trim()) : NaN);
+  const windowHours = whole(form.windowHours);
+  if (Number.isNaN(windowHours)) return { error: 'Type the cancel window in whole hours.' };
+  const graceMin = whole(form.graceMin);
+  if (Number.isNaN(graceMin)) return { error: 'Type the grace period in whole minutes.' };
+  const shown = new Set(known || []);
+  const stylists = form.every ? null : [...new Set(form.stylists || [])].filter((x) => shown.has(x)).sort();
+  const was = s.stylists == null ? null : s.stylists.filter((x) => shown.has(x)).sort();
+  const patch = {};
+  if (Boolean(form.on) !== (s.on === true)) patch.on = Boolean(form.on);
+  if (fee !== (s.feeCents ?? null)) patch.feeCents = fee;
+  if (windowHours !== s.windowHours) patch.windowHours = windowHours;
+  if (graceMin !== s.graceMin) patch.graceMin = graceMin;
+  if (JSON.stringify(stylists) !== JSON.stringify(was)) patch.stylists = stylists;
+  if (form.on && stylists && !stylists.length && ('stylists' in patch || patch.on === true)) {
+    return { error: 'Choose at least one stylist, or switch the policy off' };
+  }
+  return { patch };
+}
+
+/** Whether a booking with this stylist (or 'any', for these services) will need a card. */
+function cofCovers(slug, lines = []) {
+  const p = moneyCfg?.policyActive ? moneyCfg.policy : null;
+  if (!p) return false;
+  if (p.stylists == null) return true;
+  if (slug && slug !== 'any') return p.stylists.includes(slug);
+  // First available: the server picks, so ask whenever anyone it could pick is covered.
+  return bookStylistsFor(lines).some((s) => p.stylists.includes(s.slug));
+}
+
+/** GET /api/staff/money, kept for a minute: New appointment and Karen ask it on every open. */
+let moneyAt = 0;
+async function loadMoneyCfg(force = false) {
+  if (!force && moneyCfg && Date.now() - moneyAt < 60000) return moneyCfg;
+  try {
+    moneyCfg = await api('/api/staff/money');
+    moneyAt = Date.now();
+  } catch (err) {
+    if (err.message === 'signed out') throw err;
+    // Without it the desk cannot tell who is covered; the server still says,
+    // with "This stylist needs a card on file.", and the card step opens then.
+    if (!moneyCfg) moneyCfg = null;
+  }
+  return moneyCfg;
+}
+
+/** The desk's look at a client's card on file (brand and last 4), or why it cannot be used. */
+const deskCards = new Map();
+async function deskCardFor(contactId) {
+  if (!contactId) return { card: null, reason: 'new' };
+  if (deskCards.has(contactId)) return deskCards.get(contactId);
+  try {
+    const r = await api(`/api/staff/money?card=${encodeURIComponent(contactId)}`);
+    deskCards.set(contactId, r);
+    return r;
+  } catch (err) {
+    if (err.message === 'signed out') throw err;
+    return { card: null, reason: 'unknown', error: err.message };
+  }
+}
+/** Why the desk cannot use a client's card, in the salon's words. */
+const DESK_CARD_WHY = {
+  new: 'A new client gets a card link.',
+  none: 'No card on file for this client.',
+  no_destination: 'Their saved card cannot be reused: the app has no email or phone kept with it to check it is them.',
+  unknown: 'Could not check their card on file.',
+};
+
+async function renderMoneyCards() {
+  const ns = $('nsCard');
+  if (!moneyCfg) ns.innerHTML = `<h2 class="ahead" id="nsTitle">${ic('card')}No-show policy</h2>${skeleton(3)}`;
+  try {
+    moneyCfg = await api('/api/staff/money');
+    moneyAt = Date.now();
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    ns.innerHTML = `<h2 class="ahead" id="nsTitle">${ic('card')}No-show policy</h2><p class="muted small">${esc(err.message)}</p>`;
+    $('payCard').classList.add('hidden');
+    $('feeCard').classList.add('hidden');
+    return;
+  }
+  moneyEdit = null;
+  paintPolicyCard();
+  paintPayCard();
+  loadFees();
+}
+
+// ── the no-show policy ──
+
+function policyForm() {
+  const p = moneyCfg.policy || {};
+  if (!moneyEdit) {
+    moneyEdit = {
+      on: p.on === true, fee: centsText(p.feeCents), windowHours: String(p.windowHours ?? ''),
+      graceMin: String(p.graceMin ?? ''), every: p.stylists == null,
+      stylists: (p.stylists || []).filter((x) => (moneyCfg.stylists || []).some((s) => s.slug === x)),
+    };
+  }
+  return moneyEdit;
+}
+
+function paintConsent() {
+  const f = moneyEdit || policyForm();
+  const fee = dollarsToCents(f.fee);
+  const hours = Number(f.windowHours);
+  const el = $('nsConsent');
+  if (!el) return;
+  el.textContent = fee && Number.isInteger(hours) && hours > 0
+    ? consentPreview(fee, hours, me?.salon?.name || 'The salon')
+    : '';
+  $('nsConsentNone').classList.toggle('hidden', Boolean(el.textContent));
+}
+
+function paintPolicyCard() {
+  const host = $('nsCard');
+  const c = moneyCfg;
+  const p = c.policy || {};
+  const people = c.stylists || [];
+  const head = `<h2 class="ahead" id="nsTitle">${ic('card')}No-show policy</h2>
+    <p class="asub">Bookings with the stylists it covers need a card on file, and a client who misses the visit or cancels late can be charged the fee.</p>`;
+  const off = c.chargesReady ? '' : '<p class="cof-off">Card charges are not switched on yet, so no fee is charged. A card can still be saved.</p>';
+  const never = '<p class="cof-fine">A fee is never charged on its own: each one waits in Fees to review for a person to approve it.</p>';
+  if (!c.canEdit) {
+    const names = p.stylists == null ? null : people.filter((s) => p.stylists.includes(s.slug)).map((s) => s.name);
+    const row = (k, v) => `<div class="cof-kv"><span>${esc(k)}</span><b>${v}</b></div>`;
+    host.innerHTML = `${head}${off}
+      <div class="cof-kvs">
+        ${row('Policy', p.on ? '<span class="chip ok">On</span>' : '<span class="chip">Off</span>')}
+        ${row('Fee', p.feeCents != null ? esc(finMoney(p.feeCents)) : '<span class="muted">Not set</span>')}
+        ${row('Cancel window (hours)', esc(p.windowHours ?? ''))}
+        ${row('Grace period (minutes)', esc(p.graceMin ?? ''))}
+        ${row('Stylists covered', names == null ? 'Every stylist' : names.length ? esc(names.join(', ')) : '<span class="muted">None</span>')}
+      </div>
+      ${p.feeCents != null ? `<div class="ns-consent"><small>What guests agree to</small><p data-no-i18n>${esc(consentPreview(p.feeCents, p.windowHours, me?.salon?.name || 'The salon'))}</p></div>` : ''}
+      ${never}
+      <p class="small muted cof-who">Only the salon owner or an admin can change this.</p>`;
+    return;
+  }
+  const f = policyForm();
+  host.innerHTML = `${head}${off}
+    <div class="ns-on">
+      <span><b>Policy</b><small>${f.on ? 'On: covered stylists’ bookings need a card.' : 'Off: no card is asked for.'}</small></span>
+      <button type="button" class="switch" role="switch" id="nsOn" aria-checked="${f.on}" aria-label="No-show policy on"><span></span></button>
+    </div>
+    <div class="ns-grid">
+      <label><span>Fee</span><span class="cof-money"><i aria-hidden="true">$</i><input id="nsFee" inputmode="decimal" autocomplete="off" value="${esc(f.fee)}" aria-describedby="nsFeeHint"></span>
+        <small class="cof-hint" id="nsFeeHint">In dollars and cents.</small></label>
+      <label><span>Cancel window (hours)</span><input id="nsWindow" inputmode="numeric" autocomplete="off" value="${esc(f.windowHours)}"></label>
+      <label><span>Grace period (minutes)</span><input id="nsGrace" inputmode="numeric" autocomplete="off" value="${esc(f.graceMin)}"></label>
+    </div>
+    <fieldset class="ns-who">
+      <legend>Stylists covered</legend>
+      <label class="cof-radio"><input type="radio" name="nsWho" value="every"${f.every ? ' checked' : ''}><span>Every stylist</span></label>
+      <label class="cof-radio"><input type="radio" name="nsWho" value="some"${f.every ? '' : ' checked'}><span>Only these</span></label>
+      <div class="ns-list${f.every ? ' off' : ''}" id="nsList">${people.map((s) => `
+        <label class="cof-tick"><input type="checkbox" value="${esc(s.slug)}"${f.stylists.includes(s.slug) ? ' checked' : ''}${f.every ? ' disabled' : ''}><span>${esc(s.name)}</span></label>`).join('')
+        || '<p class="small muted">No stylists yet.</p>'}</div>
+    </fieldset>
+    <div class="ns-consent"><small>What guests agree to</small><p id="nsConsent" data-no-i18n></p>
+      <p class="small muted hidden" id="nsConsentNone">Type a fee to see what guests will agree to.</p></div>
+    ${never}
+    <p class="note hidden" id="nsNote"></p>
+    <div class="cof-acts"><button type="button" class="btn" id="nsSave">Save policy</button></div>`;
+  paintConsent();
+}
+
+$('nsCard').addEventListener('input', (e) => {
+  if (!moneyEdit) return;
+  const id = e.target.id;
+  if (id === 'nsFee') moneyEdit.fee = e.target.value;
+  else if (id === 'nsWindow') moneyEdit.windowHours = e.target.value;
+  else if (id === 'nsGrace') moneyEdit.graceMin = e.target.value;
+  else return;
+  note($('nsNote'), '');
+  paintConsent();
+});
+$('nsCard').addEventListener('change', (e) => {
+  if (!moneyEdit) return;
+  if (e.target.name === 'nsWho') {
+    moneyEdit.every = e.target.value === 'every';
+    paintPolicyCard();
+    return;
+  }
+  if (e.target.closest('#nsList')) {
+    moneyEdit.stylists = [...$('nsList').querySelectorAll('input:checked')].map((x) => x.value);
+    note($('nsNote'), '');
+  }
+});
+$('nsCard').addEventListener('click', async (e) => {
+  if (e.target.closest('#nsOn')) {
+    moneyEdit.on = !moneyEdit.on;
+    paintPolicyCard();
+    return;
+  }
+  const save = e.target.closest('#nsSave');
+  if (!save || moneyBusy) return;
+  const out = policyChanges(moneyCfg.policy, moneyEdit, (moneyCfg.stylists || []).map((s) => s.slug));
+  if (out.error) { note($('nsNote'), out.error); return; }
+  if (!Object.keys(out.patch).length) { note($('nsNote'), 'Nothing has changed.', 'ok'); return; }
+  moneyBusy = true;
+  save.disabled = true;
+  try {
+    const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ policy: out.patch }) });
+    moneyCfg.policy = r.policy;
+    moneyCfg.policyActive = r.policyActive;
+    moneyEdit = null;
+    paintPolicyCard();
+    note($('nsNote'), 'The no-show policy is saved.', 'ok');
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    note($('nsNote'), err.message);
+  } finally {
+    moneyBusy = false;
+    if ($('nsSave')) $('nsSave').disabled = false;
+  }
+});
+
+// ── stylist pay ──
+
+const PAY_PERIODS = [['week', 'Week'], ['month', 'Month']];
+function payRow(s) {
+  const a = s.arrangement || {};
+  const type = a.payType || '';
+  const busy = payBusy.has(s.slug);
+  return `<div class="pay-row" data-pay="${esc(s.slug)}">
+    <div class="pay-top">
+      <b class="pay-name">${esc(s.name)}</b>
+      <span class="pay-st"><small>Stripe</small>${s.hasStripeAccount ? '<span class="chip ok">Connected</span>' : '<span class="chip">Not connected</span>'}</span>
+    </div>
+    <div class="pay-figs">
+      <span><em>Rent owed</em>${esc(finMoney(s.rentDueCents || 0))}</span>
+      <span><em>Owed to the platform</em>${esc(finMoney(s.platformDueCents || 0))}</span>
+    </div>
+    <div class="pay-form" data-type="${esc(type)}">
+      <label><span>Pay</span><select data-pay-type>
+        <option value=""${type ? '' : ' selected'}>Not set</option>
+        <option value="commission"${type === 'commission' ? ' selected' : ''}>Commission</option>
+        <option value="booth_renter"${type === 'booth_renter' ? ' selected' : ''}>Booth renter</option></select></label>
+      <label class="pay-c"><span>Stylist’s share (%)</span><input data-pay-pct inputmode="decimal" autocomplete="off" value="${esc(a.stylistPct ?? '')}"></label>
+      <label class="pay-b"><span>Rent</span><span class="cof-money"><i aria-hidden="true">$</i><input data-pay-rent inputmode="decimal" autocomplete="off" value="${esc(centsText(a.rentCents))}"></span></label>
+      <label class="pay-b"><span>Every</span><select data-pay-period>${PAY_PERIODS.map(([k, l]) =>
+        `<option value="${k}"${a.rentPeriod === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="pay-b"><span>Starting</span><input type="date" data-pay-start value="${esc(a.rentStartsOn || '')}"></label>
+      <button type="button" class="btn sm" data-pay-save${busy ? ' disabled' : ''}>Save</button>
+    </div>
+    <p class="note hidden" data-pay-note></p>
+  </div>`;
+}
+
+function paintPayCard() {
+  const host = $('payCard');
+  const c = moneyCfg;
+  // The owner and admins only, as the server answers PATCH; the list is
+  // theirs too (anyone else is sent only their own chair).
+  host.classList.toggle('hidden', !c.canEdit);
+  if (!c.canEdit) { host.innerHTML = ''; return; }
+  const ps = c.paySettings || {};
+  host.innerHTML = `<h2 class="ahead" id="payTitle">${ic('users-plus')}Stylist pay</h2>
+    <p class="asub">How each stylist is paid decides how a fee is split: a commission share, or booth rent the salon takes from their share.</p>
+    <div class="pay-list">${(c.stylists || []).map(payRow).join('') || '<p class="small muted">No stylists yet.</p>'}</div>
+    <div class="pay-set">
+      <label><span>Who pays a dispute fee</span><select id="payDispute">
+        ${[['salon', 'The salon'], ['stylist', 'The stylist'], ['platform', 'The platform']].map(([k, l]) =>
+          `<option value="${k}"${ps.disputeFeePayer === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="ns-on">
+        <span><b>Unpaid rent carries forward</b><small>Off: only this period’s rent is taken from a fee.</small></span>
+        <button type="button" class="switch" role="switch" id="payCarry" aria-checked="${ps.rentCarryForward !== false}" aria-label="Unpaid rent carries forward"><span></span></button>
+      </div>
+      <p class="note hidden" id="payNote"></p>
+      <div class="cof-acts"><button type="button" class="btn quiet" id="paySetSave">Save pay settings</button></div>
+    </div>`;
+}
+
+/** The arrangement as typed in one stylist's row, or { error }. */
+function payFromRow(row) {
+  const type = row.querySelector('[data-pay-type]').value;
+  if (!type) return { arrangement: null };
+  if (type === 'commission') {
+    const t = row.querySelector('[data-pay-pct]').value.trim();
+    const n = /^\d{1,3}(?:\.\d{1,2})?$/.test(t) ? Number(t) : NaN;
+    if (!(n >= 0 && n <= 100)) return { error: 'Type the stylist’s share as a percentage from 0 to 100, with up to two decimals.' };
+    return { arrangement: { payType: 'commission', stylistPct: n } };
+  }
+  const rentCents = dollarsToCents(row.querySelector('[data-pay-rent]').value);
+  if (rentCents == null || Number.isNaN(rentCents)) return { error: 'Type the rent in dollars and cents.' };
+  const start = row.querySelector('[data-pay-start]').value;
+  if (!start) return { error: 'Choose the day the rent starts.' };
+  return { arrangement: { payType: 'booth_renter', rentCents, rentPeriod: row.querySelector('[data-pay-period]').value, rentStartsOn: start } };
+}
+
+$('payCard').addEventListener('change', (e) => {
+  const sel = e.target.closest('[data-pay-type]');
+  if (sel) sel.closest('.pay-form').dataset.type = sel.value;
+});
+$('payCard').addEventListener('click', async (e) => {
+  if (e.target.closest('#payCarry')) {
+    const b = $('payCarry');
+    b.setAttribute('aria-checked', String(b.getAttribute('aria-checked') !== 'true'));
+    return;
+  }
+  if (e.target.closest('#paySetSave')) {
+    if (moneyBusy) return;
+    const btn = $('paySetSave');
+    const want = { disputeFeePayer: $('payDispute').value, rentCarryForward: $('payCarry').getAttribute('aria-checked') === 'true' };
+    const had = moneyCfg.paySettings || {};
+    const patch = Object.fromEntries(Object.entries(want).filter(([k, v]) => had[k] !== v));
+    if (!Object.keys(patch).length) { note($('payNote'), 'Nothing has changed.', 'ok'); return; }
+    moneyBusy = true;
+    btn.disabled = true;
+    try {
+      const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ paySettings: patch }) });
+      moneyCfg.paySettings = r.paySettings;
+      note($('payNote'), 'Pay settings saved.', 'ok');
+    } catch (err) {
+      if (err.message === 'signed out') return;
+      note($('payNote'), err.message);
+    } finally { moneyBusy = false; btn.disabled = false; }
+    return;
+  }
+  const save = e.target.closest('[data-pay-save]');
+  if (!save) return;
+  const row = save.closest('[data-pay]');
+  const slug = row.dataset.pay;
+  if (payBusy.has(slug)) return;
+  const say = row.querySelector('[data-pay-note]');
+  const out = payFromRow(row);
+  if (out.error) { note(say, out.error); return; }
+  payBusy.add(slug);
+  save.disabled = true;
+  try {
+    await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ stylist: slug, arrangement: out.arrangement }) });
+    // The rent owed may have moved with it: read the figures again.
+    payBusy.delete(slug);
+    moneyCfg = await api('/api/staff/money');
+    moneyAt = Date.now();
+    paintPayCard();
+    const again = $('payCard').querySelector(`[data-pay="${CSS.escape(slug)}"] [data-pay-note]`);
+    if (again) note(again, 'Saved.', 'ok');
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    note(say, err.message);
+  } finally {
+    payBusy.delete(slug);
+    const b = $('payCard').querySelector(`[data-pay="${CSS.escape(slug)}"] [data-pay-save]`);
+    if (b) b.disabled = false;
+  }
+});
+
+// ── fees to review ──
+
+const FEE_KIND = { no_show: 'No-show', late_cancel: 'Late cancel' };
+const FEE_STATUS = {
+  pending_review: ['pending', 'Awaiting review'], charging: ['pending', 'Charging'],
+  failed: ['warn', 'Failed'], requires_action: ['warn', 'Needs the client’s bank'],
+  succeeded: ['ok', 'Paid'], waived: ['', 'Waived'], refunded: ['', 'Refunded'],
+  disputed: ['warn', 'Disputed'], dispute_lost: ['warn', 'Refunded after a dispute'],
+};
+/**
+ * What a fee's error code means, in plain words. Anything else on a fee is
+ * the card's own refusal as Stripe worded it ("Your card was declined."),
+ * shown as it came.
+ */
+const FEE_WHY = {
+  paid_after_waive: 'The client was charged after this fee was waived. Check the payment in Stripe and refund it there if it should not stand.',
+  stale_attempt_paid: 'An earlier try went through after the fee was tried again. Check the payment in Stripe before doing anything else.',
+  charge_mismatch: 'What Stripe charged does not match this fee, so nothing was paid out. Check the payment in Stripe.',
+  payout_pending: 'Paid. A share is waiting for the stylist or the salon to connect Stripe.',
+  payout_failed: 'Paid, but Stripe refused a payout. Fix the account in Stripe, then press Resend payout.',
+  payout_unknown: 'Paid. Stripe did not answer about a payout, so the app checks with Stripe before sending it again.',
+  send_error: 'Stripe refused this payout. Fix the account in Stripe, then press Resend payout.',
+  not_created: 'This payout was never made. Press Resend payout to send it.',
+  no_arrangement: 'Paid, but the stylist had no pay set up, so nothing was split. The money waits for the salon to decide.',
+};
+const feeWhy = (code) => (code ? FEE_WHY[code] || code : '');
+const RESENDABLE = ['payout_pending', 'payout_failed', 'payout_unknown', 'send_error', 'not_created'];
+
+async function loadFees() {
+  const host = $('feeCard');
+  host.classList.remove('hidden');
+  if (!feeData[feeView]) paintFeeCard(true);
+  try {
+    const [p, r] = await Promise.all([api('/api/staff/money?fees=pending'), api('/api/staff/money?fees=recent')]);
+    feeData = { pending: p.fees, recent: r.fees, canReview: Boolean(p.canReview) };
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    host.innerHTML = `<h2 class="ahead" id="feeTitle">${ic('dollar')}Fees to review</h2><p class="muted small">${esc(err.message)}</p>`;
+    return;
+  }
+  paintFeeCard();
+}
+
+function feeActs(f) {
+  const busy = feeBusy.has(f.id) ? ' disabled' : '';
+  const b = (act, label, solid) => `<button type="button" class="btn sm${solid ? '' : ' quiet'}" data-fee-act="${act}"${busy}>${esc(label)}</button>`;
+  const out = [];
+  if (feeData.canReview) {
+    if (f.status === 'pending_review') out.push(b('approve', 'Approve', true), b('waive', 'Waive'));
+    if (f.status === 'failed' || f.status === 'requires_action') out.push(b('retry', 'Try again', true), b('waive', 'Waive'));
+  }
+  // Refund and Resend are the owner's and admins' (settlement.js), the same
+  // people the server lets change the settings.
+  if (moneyCfg?.canEdit) {
+    // While its own refund panel is open, the panel's buttons are the ones to press.
+    if (f.status === 'succeeded' && (f.refundedCents || 0) < f.amountCents && feeRefund?.id !== f.id) out.push(b('refund', 'Refund'));
+    if (RESENDABLE.includes(f.error)) out.push(b('resend', 'Resend payout'));
+  }
+  return out.join('');
+}
+
+function feeRefundPanel(f) {
+  if (!feeRefund || feeRefund.id !== f.id) return '';
+  const done = f.refundedCents || 0;
+  const left = f.amountCents - done;
+  const busy = feeBusy.has(f.id) ? ' disabled' : '';
+  const already = `<p class="small">Already refunded: ${esc(finMoney(done))} of ${esc(finMoney(f.amountCents))}.</p>`;
+  if (feeRefund.step === 'confirm') {
+    return `<div class="fee-ref">${already}
+      <p><b>Refund ${esc(finMoney(feeRefund.cents))}?</b></p>
+      <div class="cof-acts"><button type="button" class="btn quiet sm" data-fee-act="refund-back"${busy}>Back</button>
+        <button type="button" class="btn sm" data-fee-act="refund-go"${busy}>Refund</button></div></div>`;
+  }
+  return `<div class="fee-ref">${already}
+    <label><span>Amount to refund</span><span class="cof-money"><i aria-hidden="true">$</i><input data-fee-amt inputmode="decimal" autocomplete="off" value="${esc(feeRefund.text || '')}"></span>
+      <small class="cof-hint">Up to ${esc(finMoney(left))}.</small></label>
+    <div class="cof-acts"><button type="button" class="btn quiet sm" data-fee-act="refund-cancel">Cancel</button>
+      <button type="button" class="btn sm" data-fee-act="refund-next">Next</button></div></div>`;
+}
+
+function feeRow(f) {
+  const [cls, label] = FEE_STATUS[f.status] || ['', f.status];
+  const said = feeNotes.get(f.id);
+  const why = feeWhy(f.error);
+  return `<div class="fee-row" data-fee="${esc(f.id)}">
+    <div class="fee-top">
+      <span class="fee-who"><b>${esc(f.client || 'Client')}</b>
+        <small><span>${esc(FEE_KIND[f.kind] || f.kind)}</span>${f.stylist ? ` · <span>${esc(f.stylist)}</span>` : ''} · <span>${esc(fmtWhen(f.flaggedAt, { month: 'short', day: 'numeric' }))}</span></small>
+        ${f.flaggedBy ? `<small>Marked by ${esc(f.flaggedBy)}</small>` : ''}</span>
+      <span class="fee-amt"><b>${esc(finMoney(f.amountCents))}</b><span class="chip ${cls}">${esc(label)}</span>
+        ${f.refundedCents ? `<small>${esc(finMoney(f.refundedCents))} refunded</small>` : ''}</span>
+    </div>
+    ${why ? `<p class="fee-why">${esc(why)}</p>` : ''}
+    ${said ? `<p class="note ${said.kind || 'bad'}">${esc(said.text)}</p>${(said.list || []).length ? `<ul class="fee-ns">${said.list.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}` : ''}
+    ${feeRefundPanel(f)}
+    <div class="fee-acts">${feeActs(f)}</div>
+  </div>`;
+}
+
+function paintFeeCard(loading = false) {
+  const host = $('feeCard');
+  const list = feeData[feeView] || [];
+  const waiting = feeData.pending?.length || 0;
+  host.innerHTML = `<h2 class="ahead" id="feeTitle">${ic('dollar')}Fees to review</h2>
+    <p class="asub">No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.</p>
+    ${moneyCfg && !moneyCfg.chargesReady ? '<p class="cof-off">Card charges are not switched on yet, so Approve cannot charge anything yet.</p>' : ''}
+    <div class="seg wrapseg fin-seg" id="feeSeg" role="group" aria-label="Fees">
+      <button type="button" data-fee-view="pending" aria-pressed="${feeView === 'pending'}">Waiting${waiting ? ` (${waiting})` : ''}</button>
+      <button type="button" data-fee-view="recent" aria-pressed="${feeView === 'recent'}">Decided</button>
+    </div>
+    <div class="fee-list">${loading ? skeleton(2) : list.length ? list.map(feeRow).join('')
+      : `<p class="au-empty">${feeView === 'pending' ? 'No fees waiting for a decision.' : 'No fees decided yet.'}</p>`}</div>
+    ${feeData.canReview ? '' : '<p class="small muted cof-who">The salon owner, an admin or a manager decides each fee.</p>'}`;
+}
+
+function replaceFee(fee) {
+  if (!fee) return;
+  for (const k of ['pending', 'recent']) {
+    if (!feeData[k]) continue;
+    feeData[k] = feeData[k].filter((x) => x.id !== fee.id);
+  }
+  // Where it belongs now: still waiting for a person, or decided.
+  const pending = ['pending_review', 'failed', 'requires_action'].includes(fee.status);
+  const into = pending ? 'pending' : 'recent';
+  if (feeData[into]) feeData[into] = pending ? [...feeData[into], fee] : [fee, ...feeData[into]];
+}
+const findFee = (id) => [...(feeData.pending || []), ...(feeData.recent || [])].find((x) => x.id === id);
+
+/** One fee read again from the server, after something else may have changed it. */
+async function refreshFee(id) {
+  try {
+    const r = await api(`/api/staff/money?fee=${encodeURIComponent(id)}`);
+    replaceFee(r.fee);
+  } catch (err) {
+    if (err.message === 'signed out') throw err;
+  }
+}
+
+const FEE_DONE = {
+  approve: 'Approved. The card is being charged.', retry: 'Tried again. The card is being charged.',
+  waive: 'Waived. Nothing is charged.', refund: 'Refunded.', resend: 'Payout sent again.',
+};
+const SHARE_NAME = { stylist: 'Stylist’s share', salon: 'Salon’s share', booth_rent: 'Booth rent' };
+
+/**
+ * One fee action. Its row's buttons are disabled from the click until the
+ * answer (feeBusy, and the button itself at once): a second click must never
+ * send a second request, a refund above all.
+ */
+async function feeAct(id, action, extra = {}) {
+  if (feeBusy.has(id)) return;
+  feeBusy.add(id);
+  feeNotes.delete(id);
+  paintFeeCard();
+  try {
+    const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ fee: id, action, ...extra }) });
+    replaceFee(r.fee);
+    const list = (r.notSent || []).map((x) => `${SHARE_NAME[x.share] || x.share}: ${x.reason}`);
+    feeNotes.set(id, list.length
+      ? { text: 'Some of it was not sent:', kind: 'bad', list }
+      : { text: FEE_DONE[action], kind: 'ok' });
+    if (action === 'refund') feeRefund = null;
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    if (err.code === 'REFUND_DONE') {
+      // Stripe already made this refund (the salon's dashboard, or an
+      // earlier click whose answer was lost): say so and show the fee as it is.
+      feeRefund = null;
+      feeNotes.set(id, { text: 'That refund already went through.', kind: 'ok' });
+      await refreshFee(id);
+    } else {
+      feeNotes.set(id, { text: err.message, kind: 'bad' });
+      // Somebody else decided it meanwhile: show what it is now.
+      if (err.code === 'FEE_STATE') await refreshFee(id);
+    }
+  } finally {
+    feeBusy.delete(id);
+    paintFeeCard();
+  }
+}
+
+$('feeCard').addEventListener('click', (e) => {
+  const v = e.target.closest('[data-fee-view]');
+  if (v) { feeView = v.dataset.feeView; paintFeeCard(); return; }
+  const b = e.target.closest('button[data-fee-act]');
+  if (!b || b.disabled) return;
+  const id = b.closest('[data-fee]').dataset.fee;
+  const f = findFee(id);
+  if (!f) return;
+  const act = b.dataset.feeAct;
+  if (act === 'refund') { feeRefund = { id, step: 'amount', text: '' }; feeNotes.delete(id); paintFeeCard(); return; }
+  if (act === 'refund-cancel') { feeRefund = null; paintFeeCard(); return; }
+  if (act === 'refund-back') { feeRefund = { ...feeRefund, step: 'amount' }; paintFeeCard(); return; }
+  if (act === 'refund-next') {
+    const text = b.closest('.fee-ref').querySelector('[data-fee-amt]').value;
+    const cents = dollarsToCents(text);
+    const left = f.amountCents - (f.refundedCents || 0);
+    if (!cents || Number.isNaN(cents) || cents > left) {
+      feeNotes.set(id, { text: `Type an amount from $0.01 to ${finMoney(left)}.`, kind: 'bad' });
+      feeRefund = { ...feeRefund, text };
+      paintFeeCard();
+      return;
+    }
+    feeNotes.delete(id);
+    feeRefund = { id, step: 'confirm', cents, text };
+    paintFeeCard();
+    return;
+  }
+  b.disabled = true;
+  if (act === 'refund-go') { feeAct(id, 'refund', { amountCents: feeRefund.cents }); return; }
+  feeAct(id, act);
+});
+
 async function renderFinance() {
   // On Money, above Subscription, since 2026-11-03 (Home before that), for
   // owners, admins and managers only; anybody else never sees the card (and
@@ -7821,6 +8684,7 @@ async function renderFinance() {
   host.classList.remove('hidden');
   $('subCard').classList.toggle('hidden', !me?.user?.canManageTeam);
   renderSalonStripe();
+  renderMoneyCards();
   renderPayroll();
   const periods = [['month', 'This month'], ['last', 'Last month'], ['30', 'Last 30 days'], ['year', 'This year']];
   host.innerHTML = `
@@ -8902,6 +9766,7 @@ function dayColumns(d) {
 /** Small round status marks for the top of a card, from what the row actually says. */
 function cardMarks(a) {
   const m = [];
+  if (a.awaitingCard) m.push(['warn', 'card', 'Awaiting card']);
   if (a.status === 'no_show') m.push(['bad', 'x', 'Didn’t show up']);
   else if (a.status === 'completed') m.push(['ok', 'thumbs', 'Done']);
   else if (a.checkedInAt) m.push(['ok', 'user-check', 'Checked in']);
@@ -8933,12 +9798,14 @@ function dayCard(a, top, height, len = a.durationMin) {
   // cut short), the client's name and their phone; the status marks sit in
   // the bottom-right corner. Everything else is on the ticket a click opens.
   const cls = [height < DG_SHORT ? 'short' : '', a.checkedInAt && a.status === 'booked' ? 'here' : '',
-    a.status === 'completed' ? 'done' : '', a.status === 'no_show' ? 'noshow' : '', canMove(a) ? 'dg-mv' : ''].join(' ');
+    a.status === 'completed' ? 'done' : '', a.status === 'no_show' ? 'noshow' : '', canMove(a) ? 'dg-mv' : '',
+    a.awaitingCard ? 'held' : ''].join(' ');
   return `<button type="button" class="dg-ev ${cls}" data-ref="${esc(a.ref)}" style="top:${top}px;height:${height}px"
-      title="${esc(`${a.time} to ${a.endTime} · ${a.guestName} · ${a.service}${canMove(a) ? ' · Drag to move' : ''}`)}">
+      title="${esc(`${a.time} to ${a.endTime} · ${a.guestName} · ${a.service}${a.awaitingCard ? ' · Awaiting card' : ''}${canMove(a) ? ' · Drag to move' : ''}`)}">
     <span class="tm">${cardTime(salonMinutes(a.startsAt), len)}</span>
     <span class="svc">${esc(a.service)}${len < a.durationMin ? ' · Start' : ''}</span>
     <b>${esc(a.guestName)}</b>
+    ${a.awaitingCard ? '<span class="ln aw">Awaiting card</span>' : ''}
     ${a.guestPhone ? `<span class="ln m">${esc(showPhone(a.guestPhone))}</span>` : ''}
     <div class="st">${cardMarks(a)}</div>
   </button>`;
@@ -9804,6 +10671,9 @@ let ticketSeq = 0;
 function openAppt(a) { if (a) openTicket(a.ref, a); }
 async function openTicket(ref, seed = null) {
   const seq = ++ticketSeq;
+  // A client's card may have been saved since it was last looked up.
+  tktCards.clear();
+  deskCards.clear();
   priceEdit = null;
   svcEdit = null;
   paintTicket(seed || { ref, guestName: '', status: 'booked', loading: true });
@@ -10016,13 +10886,95 @@ $('apptDlg').addEventListener('click', (e) => {
   if (priceEdit) priceBoxes()[0]?.focus();
 });
 
-/** What was paid. Nothing is recorded by the app yet, and it says so. */
+/**
+ * The ticket's Payment line (card on file, 2026-11-25), from the server's
+ * `payment` (ticketPayment in fees.js): a visit held for a card, a card
+ * saved, or the no-show or late-cancel fee on it. A visit with no policy and
+ * no card (not_tracked) reads as it always did: the app takes no payments.
+ * A held visit also offers Send card link and Use saved card; the card on
+ * file is offered only when the server says it can be reused, and only once
+ * the client has read its last 4 back.
+ */
+const tktCards = new Map();   // contact id -> { card, reason }, for a held ticket
+let tpayBusy = false;
+function holdUntilText(iso) {
+  const at = exactClock(salonMinutes(iso));
+  const on = minutesDate(iso);
+  return on === salonToday() ? at : `${dateLabel(on)}, ${at}`;
+}
 function ticketPayment(a) {
   if (a.loading || !a.payment) return a.loading ? skeleton(1) : '';
-  const tx = a.transactions || [];
-  return `<div class="tkt-pay"><span>Status</span><span class="chip">Not recorded</span></div>
+  const p = a.payment;
+  const line = (cls, text) => `<div class="tkt-pay"><span>Status</span><span class="chip ${cls}">${esc(text)}</span></div>`;
+  const card = p.card ? `<p class="tkt-hint">${esc(`Card saved · ${cardLabel(p.card)}`)}</p>` : '';
+  const kind = p.fee?.kind === 'late_cancel' ? 'Late-cancel fee awaiting review' : 'No-show fee awaiting review';
+  switch (p.status) {
+    case 'awaiting_card': {
+      const head = line('pending', a.holdUntil ? `Awaiting card · until ${holdUntilText(a.holdUntil)}` : 'Awaiting card');
+      if (a.status !== 'booked') return head;
+      const info = a.contactId ? tktCards.get(a.contactId) : { card: null, reason: 'new' };
+      if (a.contactId && !info) {
+        // Looked up once, then the section is drawn again with it.
+        deskCardFor(a.contactId).then((r) => {
+          tktCards.set(a.contactId, r);
+          if ($('apptDlg').open && apptOpen?.ref === a.ref) $('adPay').innerHTML = ticketPayment(apptOpen);
+        }).catch(() => {});
+        return `${head}${skeleton(1)}`;
+      }
+      const busy = tpayBusy ? ' disabled' : '';
+      return `${head}
+        ${info.card ? `<div class="tpay-card"><b>${esc(`Card on file: ${cardLabel(info.card)}`)}</b>
+          <label class="cof-tick"><input type="checkbox" id="tpayOk"><span>Client confirmed the last 4</span></label></div>`
+          : `<p class="tkt-hint">${esc(DESK_CARD_WHY[info.reason] || DESK_CARD_WHY.none)}</p>`}
+        <div class="tpay-acts">
+          <button type="button" class="btn quiet sm" data-tpay="link"${busy}>Send card link</button>
+          ${info.card ? `<button type="button" class="btn sm" data-tpay="saved"${busy}>Use saved card</button>` : ''}
+        </div>
+        <p class="note hidden" id="tpayNote"></p>`;
+    }
+    case 'card_saved': return line('ok', p.card ? `Card saved · ${cardLabel(p.card)}` : 'Card saved');
+    case 'fee_pending': return line('pending', kind) + card;
+    case 'fee_paid': return line('ok', 'Fee paid') + card;
+    case 'fee_failed': return line('warn', `Fee failed: ${feeWhy(p.fee?.error) || 'the card did not go through.'}`) + card;
+    case 'fee_waived': return line('', 'Waived') + card;
+    case 'fee_refunded': return line('', 'Fee refunded') + card;
+    default: {
+      const tx = a.transactions || [];
+      return `<div class="tkt-pay"><span>Status</span><span class="chip">Not recorded</span></div>
     <p class="tkt-hint">${tx.length ? '' : 'No transactions. '}Payments are not taken or recorded in this app yet; card payments arrive with Stripe, which is not connected.</p>`;
+    }
+  }
 }
+
+$('adPay').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-tpay]');
+  if (!b || b.disabled || !apptOpen || tpayBusy) return;
+  const a = apptOpen;
+  const saved = b.dataset.tpay === 'saved';
+  if (saved && !$('tpayOk')?.checked) { note($('tpayNote'), 'Tick “Client confirmed the last 4” first, or send a card link.'); return; }
+  tpayBusy = true;
+  for (const x of $('adPay').querySelectorAll('button[data-tpay]')) x.disabled = true;
+  try {
+    const r = await api('/api/staff/appointment', {
+      method: 'POST',
+      body: JSON.stringify({ ref: a.ref, action: saved ? 'card-saved' : 'card-link', ...(saved ? { cardConfirmed: true } : {}) }),
+    });
+    tpayBusy = false;
+    toast(saved ? 'Card saved. The appointment is confirmed.' : heldToast(a.guestName || 'the client', r.cardLink));
+    const t = await api(`/api/staff/appointment?ref=${encodeURIComponent(a.ref)}`);
+    if ($('apptDlg').open && apptOpen?.ref === a.ref) paintTicket(t);
+    if (page === 'appointments') refreshDiary();
+  } catch (err) {
+    tpayBusy = false;
+    if (err.message === 'signed out') return;
+    if (err.code === 'NO_SAVED_CARD' && a.contactId) tktCards.set(a.contactId, { card: null, reason: 'no_destination' });
+    if (err.code === 'NO_SAVED_CARD' || err.code === 'HOLD_RELEASED') {
+      // Drawn again as it now is, with the reason under it.
+      try { const t = await api(`/api/staff/appointment?ref=${encodeURIComponent(a.ref)}`); if (apptOpen?.ref === a.ref) paintTicket(t); } catch { /* the toast says it */ }
+    } else if (apptOpen?.ref === a.ref) $('adPay').innerHTML = ticketPayment(apptOpen);
+    if ($('tpayNote')) note($('tpayNote'), err.message); else toast(err.message, 'bad');
+  }
+});
 
 function paintTicket(a) {
   apptOpen = a;
@@ -10344,9 +11296,9 @@ function renderMonth(d) {
   while (cells.length > 35 && cells.slice(35).every((c) => c.out)) cells.length = 35;
 
   const chip = (a) => {
-    const cls = a.status === 'cancelled' ? 'off' : '';
+    const cls = a.status === 'cancelled' ? 'off' : a.awaitingCard ? 'held' : '';
     const title = `${a.time} · ${a.guestName} · ${a.service} with ${a.stylist}`
-      + (a.status === 'cancelled' ? ' (cancelled)' : '');
+      + (a.status === 'cancelled' ? ' (cancelled)' : '') + (a.awaitingCard ? ' · Awaiting card' : '');
     const mv = canMove(a) ? ' cal-mv' : '';
     return `<button class="cal-ev ${cls}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
               title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><b>${esc(exactClock(salonMinutes(a.startsAt)))}</b> ${esc(a.guestName)}</button>`;
@@ -10690,9 +11642,9 @@ function renderWeek(d) {
   const chip = (a) => {
     const off = a.status === 'cancelled';
     const mv = canMove(a) ? ' cal-mv' : '';
-    const title = `${a.time} · ${a.guestName} · ${a.service} with ${a.stylist}${off ? ' (cancelled)' : ''}`;
-    return `<button class="cal-ev wk-ev ${off ? 'off' : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
-              title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${cardTime(salonMinutes(a.startsAt), a.durationMin)}</i><b>${esc(a.guestName)}</b><span>${esc(a.service)}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span></button>`;
+    const title = `${a.time} · ${a.guestName} · ${a.service} with ${a.stylist}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
+    return `<button class="cal-ev wk-ev ${off ? 'off' : ''}${a.awaitingCard ? ' held' : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
+              title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${cardTime(salonMinutes(a.startsAt), a.durationMin)}</i><b>${esc(a.guestName)}</b><span>${esc(a.service)}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span>${a.awaitingCard ? '<span class="aw">Awaiting card</span>' : ''}</button>`;
   };
   // A part of a color (2026-11-09): its own times, and Start or Finish
   // beside the service. Only the Start drags, so a visit moves by its head.
@@ -10779,10 +11731,10 @@ function renderWeekGrid(d, days, byDate) {
     const off = a.status === 'cancelled';
     const mv = canMove(a) && (!part || part.kind === 'start') ? ' cal-mv' : '';
     const h = Math.max(22, (len / 60) * WK_HOUR - 5);
-    const title = `${exactClock(s0)} to ${exactClock(s0 + len)} · ${a.guestName} · ${a.service}${part ? ` (${PART_LABEL[part.kind]})` : ''}${a.stylist ? ` with ${a.stylist}` : ''}${off ? ' (cancelled)' : ''}`;
+    const title = `${exactClock(s0)} to ${exactClock(s0 + len)} · ${a.guestName} · ${a.service}${part ? ` (${PART_LABEL[part.kind]})` : ''}${a.stylist ? ` with ${a.stylist}` : ''}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
     const pos = `top:${px(s0) + 1}px;height:${h}px;left:calc(${(lane / lanes) * 100}% + 3px);width:calc(${100 / lanes}% - 6px)`;
-    return `<button class="cal-ev wk-ev wkt-ev${off ? ' off' : ''}${h < 44 ? ' short' : ''}${part ? ` wk-part ${part.kind}` : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
-      style="${pos}" title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i><b>${part?.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)}${part ? ` · ${PART_LABEL[part.kind]}` : ''}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span></button>`;
+    return `<button class="cal-ev wk-ev wkt-ev${off ? ' off' : ''}${a.awaitingCard ? ' held' : ''}${h < 44 ? ' short' : ''}${part ? ` wk-part ${part.kind}` : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
+      style="${pos}" title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i><b>${part?.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)}${part ? ` · ${PART_LABEL[part.kind]}` : ''}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span>${a.awaitingCard && h >= 44 ? '<span class="aw">Awaiting card</span>' : ''}</button>`;
   };
   const cols = days.map((iso) => {
     const dt = new Date(`${iso}T12:00:00`);
@@ -12644,6 +13596,7 @@ function paintBookSummary() {
     + `<div class="bw-facts"><span><em>When</em> ${esc(date + time)}</span>`
     + `<span><em>About</em> ${esc(bookMins(bookVisitMins()))}</span>`
     + (price != null ? `<span><em>From</em> $${price}</span>` : '') + '</div>';
+  paintBookCof();
 }
 
 // ── the client: found from the third letter ──────────────────────────────
@@ -12655,6 +13608,8 @@ function hideBookSugg() {
 
 function linkBookContact(c) {
   bookContact = c;
+  // Their card on file (or why there is none) is looked up again for them.
+  if (BOOK_STEPS[bookStep] === 'client' && $('bookDlg').open) paintBookCof();
   $('bookLinked').classList.toggle('hidden', !c);
   if (c) {
     const visits = Number(c.visits) || 0;
@@ -12662,6 +13617,77 @@ function linkBookContact(c) {
       + `${visits ? ` · ${visits} visit${visits === 1 ? '' : 's'}` : ''}`
       + ' <button type="button" class="tk-link" id="bookUnlink">Not them?</button>';
   }
+}
+
+// ── the client step: the client's card, for a stylist the policy covers ──
+//
+// A booking with a covered stylist is held until a card is on it (book.js):
+// the client's card on file, read back with them (the last 4 confirmed), or
+// a card link sent to them. Only a card the server says can be reused is
+// offered (reusableCard: a card with nowhere to send a code is never used),
+// and the desk is told why when it cannot be.
+let bookCofForced = false;     // the server said this booking needs a card
+let bookCofInfo = null;        // { card, reason } for the linked client
+let bookCofSeq = 0;
+
+function bookCofNeeded() {
+  return bookCofForced || cofCovers($('bookStylist').value, bookLines);
+}
+
+function bookCofReset() {
+  bookCofForced = false;
+  deskCards.clear();
+  bookCofInfo = null;
+  for (const r of document.querySelectorAll('input[name="bookCofWay"]')) r.checked = false;
+  $('bookCofOk').checked = false;
+}
+
+async function paintBookCof() {
+  const need = bookCofNeeded();
+  $('bookCof').classList.toggle('hidden', !need);
+  if (!need) return;
+  const p = moneyCfg?.policy;
+  $('bookCofWhy').textContent = p?.feeCents
+    ? `No-show policy: ${finMoney(p.feeCents)} if they miss it or cancel less than ${p.windowHours} hours before.`
+    : 'This stylist needs a card on file.';
+  const seq = ++bookCofSeq;
+  const id = bookContact?.id || null;
+  if (!bookCofInfo || bookCofInfo.contactId !== id) {
+    if (id) $('bookCofCard').textContent = 'Checking…';
+    const got = await deskCardFor(id).catch(() => ({ card: null, reason: 'unknown' }));
+    if (seq !== bookCofSeq) return;
+    bookCofInfo = { ...got, contactId: id };
+  }
+  const card = bookCofInfo.card;
+  $('bookCofSavedOpt').classList.toggle('hidden', !card);
+  $('bookCofNone').classList.toggle('hidden', Boolean(card));
+  if (card) {
+    $('bookCofCard').textContent = `Card on file: ${cardLabel(card)}`;
+  } else {
+    $('bookCofNone').textContent = DESK_CARD_WHY[bookCofInfo.reason] || DESK_CARD_WHY.none;
+    // A card link is the only way in, so it is chosen for them.
+    $('bookCofLink').checked = true;
+    $('bookCofOk').checked = false;
+  }
+}
+
+/** The card part of the booking, or { error } when the choice is not finished. */
+function bookCofBody() {
+  if ($('bookCof').classList.contains('hidden')) return {};
+  const way = document.querySelector('input[name="bookCofWay"]:checked')?.value;
+  if (!way) return { error: 'Choose how the card comes in: their card on file, or a card link.' };
+  if (way === 'saved' && !$('bookCofOk').checked) return { error: 'Tick “Client confirmed the last 4” first, or send a card link.' };
+  return { card: way, cardConfirmed: way === 'saved' };
+}
+
+// Ticking the confirmation chooses the card on file.
+$('bookCofOk').onchange = () => { if ($('bookCofOk').checked) $('bookCofSaved').checked = true; note($('bookNote'), ''); };
+$('bookCof').addEventListener('change', () => note($('bookNote'), ''));
+
+/** What the desk is told once a held booking is made. */
+function heldToast(name, link) {
+  if (link?.sent) return link.hint ? `Held for ${name}. Card link sent to ${link.hint}.` : `Held for ${name}. Card link sent.`;
+  return `Held for ${name}. The card link could not be sent: open the appointment to send it again.`;
 }
 
 async function searchBookClients() {
@@ -12796,6 +13822,9 @@ function openBooking(contact, preset = null) {
   $('bookPhone').value = contact?.phone || '';
   $('bookEmail').value = contact?.email || '';
   $('bookNotes').value = '';
+  bookCofReset();
+  // Who the no-show policy covers, read before the client step needs it.
+  loadMoneyCfg().catch(() => {});
   linkBookContact(contact?.id ? contact : null);
   hideBookSugg();
   // A column on the grid answers the stylist; anything else asks.
@@ -12909,11 +13938,14 @@ $('bookForm').onsubmit = async (e) => {
     $('bookPhone').focus();
     return;
   }
+  const cof = bookCofBody();
+  if (cof.error) { note($('bookNote'), cof.error); $('bookCof').scrollIntoView({ block: 'nearest' }); return; }
   $('bookSubmit').disabled = true;
   try {
-    await api('/api/staff/book', {
+    const r = await api('/api/staff/book', {
       method: 'POST',
       body: JSON.stringify({
+        ...cof,
         contact: bookContact?.id || null,
         name: $('bookName').value,
         phone: $('bookPhone').value,
@@ -12927,10 +13959,21 @@ $('bookForm').onsubmit = async (e) => {
     });
     closeDialog($('bookDlg'));
     day = $('bookDate').value;
-    toast(`Booked ${$('bookName').value}.`);
+    toast(r?.cardRequired ? heldToast($('bookName').value, r.cardLink) : `Booked ${$('bookName').value}.`);
     go('appointments');
   } catch (err) {
+    if (err.message === 'signed out') return;
     note($('bookNote'), err.message);
+    // The server knows who the policy covers best (a first-available booking
+    // landed on a covered stylist, or the policy changed): ask for the card.
+    if (err.code === 'CARD_NEEDED') { bookCofForced = true; paintBookCof(); return; }
+    // Their card cannot be reused after all: a card link is what is left.
+    if (err.code === 'NO_SAVED_CARD') {
+      bookCofInfo = { card: null, reason: 'no_destination', contactId: bookContact?.id || null };
+      if (bookContact?.id) deskCards.set(bookContact.id, { card: null, reason: 'no_destination' });
+      paintBookCof();
+      return;
+    }
     // Somebody took it while this was open: back to the times, fresh, with
     // everything else answered kept.
     if (/taken|available|free/i.test(err.message)) {
@@ -13444,7 +14487,12 @@ function kReset() {
     kind: null, svc: null, extras: [], extrasAsked: false, multi: false, pendingKinds: [],
     stylist: null, date: null, time: null, wantTime: null,
     name: '', phone: null, email: null, days: null, daysKey: '', done: false,
+    // Card on file: 'saved' or 'link' once asked; cardForced when the
+    // server said the booking needs one; cardInfo is the client's card.
+    card: null, cardForced: false, cardInfo: null,
   };
+  // Who the no-show policy covers, read before the card question needs it.
+  loadMoneyCfg().catch(() => {});
 }
 
 function openKaren() {
@@ -13572,7 +14620,43 @@ function kNext() {
   if (!karen.name) return kAskName();
   if (karen.phone === null) return kAskPhone();
   if (karen.email === null) return kAskEmail();
+  if (!karen.card && (karen.cardForced || cofCovers(karen.stylist, kAll()))) return kAskCard();
   return kConfirm();
+}
+
+/**
+ * A stylist the no-show policy covers needs a card on the booking (book.js),
+ * so Karen asks how it comes in before she books, as New appointment does:
+ * the client's card on file once they have read its last 4 back, or a card
+ * link that holds the time. Only a card the server says can be reused is
+ * offered.
+ */
+async function kAskCard() {
+  const run = karenRun;
+  const info = karen.contact ? await deskCardFor(karen.contact).catch(() => ({ card: null, reason: 'unknown' })) : { card: null, reason: 'new' };
+  if (run !== karenRun) return;
+  karen.cardInfo = info;
+  kSay('<p>This stylist needs a card on file.</p>');
+  if (info.card) {
+    kSay(`<p>${esc(`Card on file: ${cardLabel(info.card)}`)}</p><p>Did the client confirm the last 4 digits?</p>`);
+    kAsk([
+      { label: 'Yes, they confirmed the last 4', solid: true, run: () => { karen.card = 'saved'; kNext(); } },
+      { label: 'Send card link', run: () => { karen.card = 'link'; kNext(); } },
+    ], (t) => {
+      if (/\blink\b|send/.test(t)) { karen.card = 'link'; kNext(); return true; }
+      if (/\b(yes|yep|yeah|confirm(ed)?|correct|right|matches)\b/.test(t) && !/\b(no|not)\b/.test(t)) { karen.card = 'saved'; kNext(); return true; }
+      return false;
+    }, 'Tap "Yes, they confirmed the last 4", or "Send card link".', 'card');
+    return;
+  }
+  kSay(`<p>${esc(DESK_CARD_WHY[info.reason] || DESK_CARD_WHY.none)}</p><p>I'll send them a card link. The time is held until they save a card.</p>`);
+  kAsk([
+    { label: 'Send card link', solid: true, run: () => { karen.card = 'link'; kNext(); } },
+    { label: 'Change something', run: kChange },
+  ], (t) => {
+    if (/\b(yes|ok(ay)?|sure|send|link|go ahead)\b/.test(t)) { karen.card = 'link'; kNext(); return true; }
+    return false;
+  }, 'Tap "Send card link" to hold the time and send it.', 'card');
 }
 
 function kAskKind() {
@@ -13870,6 +14954,7 @@ function kSummary() {
   return `<div class="kd-card"><dl>${row('Client', karen.name)}${row('Phone', karen.phone)}${row('Email', karen.email)}`
     + `${row(karen.extras.length ? 'Services' : 'Service', kVisit())}${row('With', who)}`
     + `${row('When', `${kDate(karen.date)}, ${bookTimeLabel(karen.time)}`)}`
+    + `${karen.card ? row('Card', karen.card === 'saved' ? `Card on file: ${cardLabel(karen.cardInfo?.card)}` : 'Send card link') : ''}`
     + `${priced.length === kAll().length && priced.length ? row('From', `$${priced.reduce((n, s) => n + Number(s.price), 0)}`) : ''}</dl></div>`;
 }
 
@@ -13887,9 +14972,9 @@ function kConfirm() {
 
 function kChange() {
   const svc = () => { Object.assign(karen, { svc: null, kind: null, extras: [], extrasAsked: false, multi: false, date: null, time: null, days: null }); if (karen.stylist !== 'any') karen.stylist = null; kNext(); };
-  const sty = () => { Object.assign(karen, { stylist: null, date: null, time: null, days: null }); kNext(); };
+  const sty = () => { Object.assign(karen, { stylist: null, date: null, time: null, days: null, card: null }); kNext(); };
   const when = () => { Object.assign(karen, { date: null, time: null }); kNext(); };
-  const who = () => { Object.assign(karen, { name: '', phone: null, email: null }); kNext(); };
+  const who = () => { Object.assign(karen, { name: '', phone: null, email: null, card: null, cardInfo: null }); kNext(); };
   const add = () => { Object.assign(karen, { extrasAsked: false, multi: true, date: null, time: null, days: null }); kNext(); };
   kSay('<p>No problem. What would you like to change?</p>');
   kAsk([
@@ -13927,6 +15012,7 @@ async function kDoBook() {
         notes: '',
         // Recorded as Karen's booking, so the client's history says so.
         via: 'karen',
+        ...(karen.card ? { card: karen.card, cardConfirmed: karen.card === 'saved' } : {}),
       }),
     });
     if (run !== karenRun) return;
@@ -13935,12 +15021,18 @@ async function kDoBook() {
     if (karen.fromTicket && $('bookDlg').open) closeDialog($('bookDlg'));
     const when = `${kDate(karen.date)}, ${bookTimeLabel(r?.startsAt || karen.time)}`;
     const row = (k, v) => (v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : '');
-    kSay('<p class="kd-ok"><svg class="ic"><use href="#i-check"/></svg>You\'re all set!</p>'
+    // Held for a card link: not booked until they save a card, so it is not
+    // called booked (no confirmation goes until then).
+    const held = Boolean(r?.cardRequired);
+    kSay((held ? '<p class="kd-ok"><svg class="ic"><use href="#i-check"/></svg>The time is held until they save a card.</p>'
+      : '<p class="kd-ok"><svg class="ic"><use href="#i-check"/></svg>You\'re all set!</p>')
       + `<div class="kd-card"><dl>${row('Client', karen.name)}${row(karen.extras.length ? 'Services' : 'Service', kVisit())}`
       + `${row('With', r?.stylist || (karen.stylist === 'any' ? '' : me.stylists.find((s) => s.slug === karen.stylist)?.name))}`
       + `${row('When', when)}</dl></div>`
-      + (karen.email ? `<p>A confirmation email is on its way to ${esc(karen.email)}.</p>` : ''));
-    toast(`Booked ${karen.name}.`);
+      + (held ? `<p>${esc(r.cardLink?.sent ? (r.cardLink.hint ? `Card link sent to ${r.cardLink.hint}.` : 'Card link sent.')
+        : 'The card link could not be sent: open the appointment to send it again.')}</p>`
+        : karen.email ? `<p>A confirmation email is on its way to ${esc(karen.email)}.</p>` : ''));
+    toast(held ? heldToast(karen.name, r.cardLink) : `Booked ${karen.name}.`);
     if (page === 'appointments') refreshDiary();
     else if (page === 'home') loadHome();
     const date = karen.date;
@@ -13956,6 +15048,14 @@ async function kDoBook() {
     }, 'Tap "Book another" to start a new one, or "See it on Appt. Book".', 'done');
   } catch (err) {
     if (run !== karenRun) return;
+    // The server says this booking needs a card (first available landed on
+    // a covered stylist, or the policy changed): ask, then book.
+    if (err.code === 'CARD_NEEDED' || err.code === 'NO_SAVED_CARD') {
+      if (err.code === 'NO_SAVED_CARD' && karen.contact) deskCards.set(karen.contact, { card: null, reason: 'no_destination' });
+      Object.assign(karen, { card: null, cardForced: true });
+      kNext();
+      return;
+    }
     if (/taken|available|free/i.test(err.message)) {
       kSay('<p>Oh no, somebody just took that time. Here is what is still open.</p>');
       karen.time = null;

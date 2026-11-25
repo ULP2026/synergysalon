@@ -364,9 +364,27 @@ gtag('config', 'G-JR6491GP6D');
     <!-- 7 -->
     <section id="payments">
       <h2><span class="n">7</span>Payments and Card on File</h2>
-      <p>SynergyApp does not take or record payments yet. Each appointment&rsquo;s Payment panel says so; prices are kept on the services and the appointments so the salon can see what its visits are worth.</p>
+      <p>SynergyApp does not take or record payments yet. Each appointment&rsquo;s Payment panel says so (or, under a no-show policy, whether a card is on file and any fee, below); prices are kept on the services and the appointments so the salon can see what its visits are worth.</p>
       <h3>Card on file</h3>
       <p>The <span class="ui">Card on file</span> switch, under <span class="ui">Payments</span> in a client&rsquo;s window, records that the salon holds a card for that client. It is a note for the team; the app does not store or charge the card.</p>
+      <h3>No-show policy</h3>
+      <p><span class="ui">Settings</span>, <span class="ui">Money</span>, <span class="ui">No-show policy</span> sets whether bookings need a card on file: on or off, the <span class="ui">Fee</span> in dollars and cents, the <span class="ui">Cancel window (hours)</span>, the <span class="ui">Grace period (minutes)</span> and the <span class="ui">Stylists covered</span> (<span class="ui">Every stylist</span> or <span class="ui">Only these</span>). It shows <span class="ui">What guests agree to</span>, the words a client reads before saving a card. Everyone can read it; the Owner and Admins change it with <span class="ui">Save policy</span>. There is no fee until the salon types one.</p>
+      <div class="note"><p>Card charges stay off until Luis turns them on. Until then nothing is charged, and even afterwards a fee is never charged on its own: each one waits in <span class="ui">Fees to review</span> for a person to approve it.</p></div>
+      <p>When a stylist is covered, <span class="ui">New appointment</span>&rsquo;s client step asks how the client&rsquo;s card comes in: the card on file (shown as its brand and last 4, for example <span class="ui">Card on file: Visa &bull;&bull;&bull;&bull; 4242</span>) once the client has read the last 4 back and <span class="ui">Client confirmed the last 4</span> is ticked, or <span class="ui">Send card link</span>, which holds the time until the client saves a card. A held visit reads <span class="ui">Awaiting card</span> on Appt. Book, and its Payment line offers <span class="ui">Send card link</span> and <span class="ui">Use saved card</span>.</p>
+      <h3>Fees to review</h3>
+      <p><span class="ui">Fees to review</span> lists each no-show or late-cancel fee under <span class="ui">Waiting</span> and <span class="ui">Decided</span>. Owners and Admins see every fee, a Manager the fees on their own chair, and a Stylist their own clients&rsquo; fees without the buttons.</p>
+      <div class="tbl"><table>
+        <thead><tr><th>Button</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Approve</td><td>Charges the card saved on that visit for the fee the client agreed to.</td></tr>
+          <tr><td>Waive</td><td>Drops the fee; nothing is charged.</td></tr>
+          <tr><td>Try again</td><td>Charges again after the card was refused.</td></tr>
+          <tr><td>Refund</td><td>Owners and Admins: asks for the amount, shows what was already refunded, then refunds once confirmed.</td></tr>
+          <tr><td>Resend payout</td><td>Owners and Admins: sends again a stylist&rsquo;s or the salon&rsquo;s share that Stripe refused.</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Stylist pay</h3>
+      <p><span class="ui">Stylist pay</span> (Owners and Admins) sets how each stylist is paid, which decides how a fee is split: <span class="ui">Commission</span> with the <span class="ui">Stylist&rsquo;s share (%)</span>, or <span class="ui">Booth renter</span> with the <span class="ui">Rent</span>, <span class="ui">Every</span> week or month, and <span class="ui">Starting</span> date. Each stylist shows <span class="ui">Rent owed</span>, <span class="ui">Owed to the platform</span> and whether their Stripe is <span class="ui">Connected</span>. Under the list: <span class="ui">Who pays a dispute fee</span> and <span class="ui">Unpaid rent carries forward</span>.</p>
       <h3>Finance</h3>
       <p><span class="ui">Settings</span>, <span class="ui">Money</span> opens <span class="ui">Finance</span>: what visits were worth, by stylist, for <span class="ui">This month</span>, <span class="ui">Last month</span>, <span class="ui">Last 30 days</span> or <span class="ui">This year</span>. Owners, Admins and Managers see the whole salon; everybody else sees their own.</p>
       <div class="tbl"><table>
