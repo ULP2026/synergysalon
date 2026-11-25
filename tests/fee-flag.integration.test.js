@@ -402,6 +402,42 @@ test('undone: Done after a no-show and Reopen after a cancel remove a fee still 
   });
 });
 
+test('only a visit still waiting for its guest owes a fee: relabelling anything else goes through and flags nothing', { skip }, async () => {
+  await withFixtures(async (db, f) => {
+    const expectNoFee = async (a, action, why) => {
+      const r = await act(f, a.ref, action);
+      assert.equal(r.status, 200, `${why}: ${JSON.stringify(r.body)}`);
+      assert.equal((await feesOf(db, a.id)).length, 0, why);
+    };
+
+    // Cancelled after the start: the desk tidying up, not a late cancel (and
+    // no way round the early no-show rule).
+    await expectNoFee(await visit(db, f, -5), 'cancel', 'a cancel after the start');
+
+    const doneAhead = await visit(db, f, 120);
+    assert.equal((await act(f, doneAhead.ref, 'complete')).status, 200);
+    await expectNoFee(doneAhead, 'cancel', 'a cancel on a completed visit');
+
+    const donePast = await visit(db, f, -30);
+    assert.equal((await act(f, donePast.ref, 'complete')).status, 200);
+    await expectNoFee(donePast, 'no_show', 'a no-show on a completed visit');
+
+    const inTime = await visit(db, f, 30 * 60);
+    await expectNoFee(inTime, 'cancel', 'a cancel in good time');
+    await expectNoFee(inTime, 'no_show', 'a no-show on a visit cancelled in good time');
+
+    const arrived = await visit(db, f, -50);
+    assert.equal((await act(f, arrived.ref, 'check_in')).status, 200);
+    await expectNoFee(arrived, 'no_show', 'a no-show on a checked-in visit');
+
+    // Checked in ten minutes after the start: relabelling is allowed as
+    // before, without the grace rule, since no fee is at stake.
+    const early = await visit(db, f, -15);
+    assert.equal((await act(f, early.ref, 'check_in')).status, 200);
+    await expectNoFee(early, 'no_show', 'a checked-in visit inside the grace');
+  });
+});
+
 test('a visit with a fee cannot be deleted, and its Google copy stays', { skip }, async () => {
   await withFixtures(async (db, f) => {
     const a = await visit(db, f, -30);

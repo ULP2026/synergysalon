@@ -32,14 +32,23 @@ export function agreedPolicy(appt) {
 }
 
 /**
+ * Only a visit still waiting for its guest becomes a no-show that owes a fee:
+ * booked, nobody checked in. Marking anything else a no-show (a visit already
+ * done, cancelled, or checked in) is the desk relabelling it, as it always
+ * could, and owes nothing.
+ */
+const awaitingGuest = (appt) => appt.status === 'booked' && !appt.checked_in_at;
+
+/**
  * A no-show on a visit with a card under a policy can be marked only once the
  * grace period has run: earlier, the guest may simply be running late, and
  * marking it would put a fee up for review that they never owed. Any other
- * visit is marked as it always was.
+ * visit, and any relabelling that owes no fee, is marked as it always was.
+ * `appt` is the row as locked before the change.
  */
 export function assertNoShowOpen(appt, now = new Date()) {
   const p = agreedPolicy(appt);
-  if (p && !noShowFlagOpen(new Date(appt.starts_at), now, p)) {
+  if (p && awaitingGuest(appt) && !noShowFlagOpen(new Date(appt.starts_at), now, p)) {
     throw new HttpError(409, `A no-show can be marked ${p.graceMin} minutes after the start.`, 'NO_SHOW_EARLY');
   }
 }
@@ -64,20 +73,31 @@ async function arrangementNow(db, stylistId) {
 
 /**
  * Put a no-show or a late cancel up for review, at the fee the guest agreed
- * to. Returns the new row, or null when nothing is owed (no card, no
- * snapshot, a cancel in good time) or the visit already has a fee: one fee
- * per visit (unique on appointment_id), and a second press or a retried
- * request must not replace the first.
+ * to. Returns the new row, or null when nothing is owed or the visit already
+ * has a fee: one fee per visit (unique on appointment_id), and a second press
+ * or a retried request must not replace the first.
  *
- * A late cancel is judged now, at the cancel itself. Moves never come here:
- * a late reschedule is not a late cancel (Luis, 2026-11-23).
+ * `appt` is the row as it was locked BEFORE the status change: whether a fee
+ * is owed depends on what the visit was, not what it has just become. Owed:
+ *   - no_show: from booked with nobody checked in, after the grace;
+ *   - late_cancel: from booked, before the start, inside the window (the
+ *     guest page's own rule, lateCancelFeeCents). After the start a cancel
+ *     is the desk tidying up, and a no-show is how a missed visit is marked.
+ * Every other change (relabelling a done, cancelled or checked-in visit)
+ * owes nothing and still goes through, as it always did.
+ *
+ * Moves never come here: a late reschedule is not a late cancel (Luis,
+ * 2026-11-23).
  */
 export async function flagFee(db, tenant, appt, kind, { userId = null, via, now = new Date() } = {}) {
   if (kind !== 'no_show' && kind !== 'late_cancel') throw new Error(`Unknown fee kind: ${kind}`);
   if (!['staff', 'guest', 'karen'].includes(via)) throw new Error(`Unknown fee channel: ${via}`);
   const p = agreedPolicy(appt);
   if (!p) return null;
-  if (kind === 'late_cancel' && !isLateCancel(new Date(appt.starts_at), now, p)) return null;
+  const starts = new Date(appt.starts_at);
+  if (kind === 'no_show' && !(awaitingGuest(appt) && noShowFlagOpen(starts, now, p))) return null;
+  if (kind === 'late_cancel'
+    && !(appt.status === 'booked' && starts.getTime() > now.getTime() && isLateCancel(starts, now, p))) return null;
   const tenantId = tenant?.id || appt.tenant_id;
   if (appt.tenant_id && tenantId !== appt.tenant_id) throw new Error('That appointment belongs to another salon.');
   const arrangement = await arrangementNow(db, appt.stylist_id);

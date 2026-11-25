@@ -190,11 +190,12 @@ export async function applyAppointmentAction(tenant, user, ref, action, { via = 
         return done;
       }
       case 'no_show': {
-        // Too early only for a visit with a card under a policy; any other
-        // visit is marked as it always was.
+        // Too early only for a visit with a card under a policy that is
+        // still waiting for its guest; any other visit is marked as it always
+        // was. Both are judged on the row as it was before this change.
         assertNoShowOpen(appt);
         const marked = await mark("status = 'no_show'");
-        await flagFee(client, tenant, marked.appt, 'no_show', { userId: user?.id || null, via });
+        await flagFee(client, tenant, appt, 'no_show', { userId: user?.id || null, via });
         return marked;
       }
 
@@ -205,8 +206,9 @@ export async function applyAppointmentAction(tenant, user, ref, action, { via = 
         const updated = await set("status = 'cancelled', cancelled_at = now()");
         // Inside the window the guest agreed to, the fee goes up for review,
         // whoever presses Cancel: the desk taking the guest's call is still
-        // the guest cancelling late. flagFee judges the window itself.
-        await flagFee(client, tenant, updated, 'late_cancel', { userId: user?.id || null, via });
+        // the guest cancelling late. flagFee judges the window itself, on
+        // the row as it was before this change.
+        await flagFee(client, tenant, appt, 'late_cancel', { userId: user?.id || null, via });
         return { appt: updated, cancelled: true };
       }
 

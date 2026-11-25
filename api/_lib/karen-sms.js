@@ -716,9 +716,10 @@ async function cancelIt(ctx, a) {
     );
     // A late cancel by text, the client's or a team member's on their behalf,
     // puts its fee up for review as the manage page and the desk do, in the
-    // same transaction as the cancel.
+    // same transaction as the cancel. flagFee judges the row as it was
+    // before: the UPDATE's own WHERE proves it was booked and not yet started.
     if (rows[0]) {
-      await flagFee(client, tenant, rows[0], 'late_cancel', {
+      await flagFee(client, tenant, { ...rows[0], status: 'booked' }, 'late_cancel', {
         userId: ctx.who.kind === 'staff' ? ctx.who.id : null, via: 'karen',
       });
     }

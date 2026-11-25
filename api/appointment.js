@@ -371,7 +371,7 @@ export default handler({
       // The guest was told the fee and cancelled anyway (late=ok): it goes up
       // for review at that figure, in this transaction, so the cancel never
       // commits without it. A cancel in good time carries none.
-      if (fee != null) await flagFee(client, tenant, rows[0], 'late_cancel', { via: 'guest' });
+      if (fee != null) await flagFee(client, tenant, current, 'late_cancel', { via: 'guest' });
       return {
         ...rows[0],
         stylist_name: current.stylist_name,
