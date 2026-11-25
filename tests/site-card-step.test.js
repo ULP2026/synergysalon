@@ -95,7 +95,10 @@ test('the manage page offers the card step and names the salon, never Karen', ()
   assert.ok(html.includes('813.654.2055'));
   // A link is sent with card-use only once the server called it good: an
   // expired one would refuse a card the guest has just proved with a code.
-  assert.ok(html.includes('linkOk = Boolean(link && d.linkValid === true)'));
+  // Only a link of the saved scope: one that only adds a new card never
+  // offers the card on file (desk-card.integration.test.js).
+  assert.ok(html.includes("linkOk = Boolean(link && d.linkValid === true && d.linkScope === 'saved')"));
+  assert.ok(html.includes('!appt.canUseSavedCard || newOnly'));
   assert.ok(html.includes("linkOk ? { action: 'card-use', c: link } : { action: 'card-use' }"));
   assert.ok(!html.includes("link ? { action: 'card-use'"), 'never just because the address had one');
 });

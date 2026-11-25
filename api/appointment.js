@@ -100,21 +100,24 @@ const CARD_DOWN = 'Online booking is unavailable right now. Please call 813.654.
 
 /**
  * The card step's part of the page. The saved card's brand and last four are
- * here only with a valid signed link (`withCard`); without one the page learns
+ * here only with a valid signed link of the saved scope; without one the page learns
  * only that a card could be used, and sees it after a code.
  */
-async function cardFields(db, tenant, appt, { withCard = false, linkGiven = false } = {}) {
+async function cardFields(db, tenant, appt, { linkGiven = false, link = null } = {}) {
   const held = isHeld(appt);
+  // A link that may only add a new card (sent to an address typed for this
+  // booking) offers nothing else: no saved card, and no code for one.
+  const newOnly = Boolean(link && !link.saved);
   // Only a card that can be proved (a code to where it was saved) is offered.
-  const saved = held ? await reusableCard(db, tenant.id, appt.contact_id) : null;
+  const saved = held && !newOnly ? await reusableCard(db, tenant.id, appt.contact_id) : null;
   return {
     cardSaved: Boolean(appt.card_pm_id),
     holdUntil: held ? appt.hold_until : null,
     lateCancelFeeCents: lateCancelFeeCents(appt),
     canUseSavedCard: Boolean(saved),
     consentText: held ? consentFor(tenant, appt.stylist_slug) : null,
-    ...(linkGiven ? { linkValid: withCard } : {}),
-    ...(withCard && saved ? { savedCard: saved } : {}),
+    ...(linkGiven ? { linkValid: Boolean(link), ...(link ? { linkScope: link.saved ? 'saved' : 'new' } : {}) } : {}),
+    ...(link?.saved && saved ? { savedCard: saved } : {}),
   };
 }
 
@@ -163,12 +166,12 @@ export default handler({
 
     return transaction(async (client) => {
       const appt = await load(client, req, tenant);
-      const withCard = link != null && readCardLink(link, appt.id);
+      const scope = link != null ? readCardLink(link, appt.id) : null;
       const out = {
         ...present(appt),
         // The page writes the hold's end on the salon's clock.
         timezone: tenant.timezone,
-        ...await cardFields(client, tenant, appt, { withCard, linkGiven: link != null }),
+        ...await cardFields(client, tenant, appt, { link: scope, linkGiven: link != null }),
       };
       const from = url.searchParams.get('from');
       if (from && appt.status !== 'cancelled' && new Date(appt.starts_at) > new Date()) {
@@ -241,8 +244,14 @@ export default handler({
 
     if (action === 'card-use') {
       const link = body.c ?? url.searchParams.get('c');
-      if (link != null && !readCardLink(link, appt.id)) {
+      const scope = link != null ? readCardLink(link, appt.id) : null;
+      if (link != null && !scope) {
         throw new HttpError(403, 'This link has expired. Please ask the salon for a new one, or add a new card.', 'BAD_LINK');
+      }
+      // Sent to an address typed for this booking: it was never proof of
+      // whose card is on file, so it cannot attach one.
+      if (scope && !scope.saved) {
+        throw new HttpError(403, 'This link is for adding a new card.', 'LINK_NEW_ONLY');
       }
       await useSavedCard(db, tenant, appt.id, { source: link != null ? 'saved_link' : 'saved_code' });
       const now = await load(db, req, tenant);

@@ -175,7 +175,7 @@ async function contactFor(client, tenant, { contactId, guestName, guestEmail, gu
 export async function createBooking(client, tenant, {
   serviceSlug, stylistSlug, start, guestName, guestEmail = '', guestPhone = '',
   notes = '', channel = 'online', bookedBy = null, contactId = null, minLeadMin,
-  extraServiceSlugs = [], via = null,
+  extraServiceSlugs = [], via = null, holdMin = null,
 }) {
   const startsAt = DateTime.fromISO(start, { setZone: true }).setZone(tenant.timezone);
   if (!startsAt.isValid) throw new HttpError(400, 'That appointment time is not valid.');
@@ -214,14 +214,17 @@ export async function createBooking(client, tenant, {
     contactId, guestName, guestEmail, guestPhone, channel,
   });
 
-  // Online guests of a stylist the no-show policy covers are held until a card
-  // is saved. Karen's online bookings (via) and the desk are wired separately;
-  // until then they book without a hold, as before.
+  // A booking with a stylist the no-show policy covers is held until a card
+  // is saved: an online guest's for as long as Stripe's page lasts, and the
+  // desk's or Karen's for as long as the caller asks (`holdMin`, a link sent
+  // to the client). Only the stylist actually booked decides, so "first
+  // available" may land on one who is not covered and book as before.
   const holds = new Map();
-  if (channel === 'online' && !via) {
+  const heldFor = holdMin ?? (channel === 'online' && !via ? HOLD_MIN.online : null);
+  if (heldFor != null) {
     const withIt = await withPolicy(client, tenant);
     const { rows: named } = await client.query('SELECT id, slug FROM stylists WHERE id = ANY($1::uuid[])', [order]);
-    for (const st of named) if (holdApplies(withIt, st.slug)) holds.set(st.id, HOLD_MIN.online);
+    for (const st of named) if (holdApplies(withIt, st.slug)) holds.set(st.id, heldFor);
   }
 
   const ctx = {

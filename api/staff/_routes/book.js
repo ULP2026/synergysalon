@@ -9,10 +9,20 @@
  * the minimum lead time is dropped: a guest should not book online for ten
  * minutes' time, but a member of staff looking at the person in front of them
  * absolutely can.
+ *
+ * With a stylist the no-show policy covers, the desk says how the client's
+ * card comes in (`card`), and without it nothing is booked:
+ *   'saved'  the client's card on file, read back with them (`cardConfirmed:
+ *            true`): attached and confirmed at once, in the same transaction
+ *            as the booking.
+ *   'link'   held for HOLD_MIN.staff and the card link sent to the client
+ *            (sendCardLink, card-codes.js); it confirms when they save one.
  */
 import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { assertClientInChair, bookableSlug, chairOf } from '../../_lib/scope.js';
 import { createBooking } from '../../_lib/booking.js';
+import { attachSavedCard, sendCardLink } from '../../_lib/card-codes.js';
+import { HOLD_MIN, publicOrigin } from '../../_lib/card-hold.js';
 import { query, transaction } from '../../_lib/db.js';
 import { sendConfirmation } from '../../_lib/email.js';
 import { emailProblem } from '../../_lib/email-check.js';
@@ -31,6 +41,18 @@ export default handler({
     const body = await readJson(req);
 
     const contactId = typeof body.contact === 'string' && body.contact ? body.contact : null;
+    const card = body.card == null || body.card === '' ? null : String(body.card);
+    if (card && !CARD_WAYS.includes(card)) throw new HttpError(400, 'Choose the card on file or send the client a card link.', 'BAD_CARD');
+    // Staff read the last 4 digits back with the client; the server cannot
+    // check that, so it is at least never assumed.
+    if (card === 'saved' && body.cardConfirmed !== true) {
+      throw new HttpError(400, 'Confirm the last 4 digits of the card with the client first.', 'CARD_NOT_CONFIRMED');
+    }
+    // A saved card belongs to a client already in this person's book (checked
+    // below), never to whoever a typed phone or email happens to match.
+    if (card === 'saved' && !contactId) {
+      throw new HttpError(400, 'Choose the client from Clients to use their card on file.', 'CARD_NEEDS_CLIENT');
+    }
     // Into their own chair only, for anyone but the owner, and for a client
     // already in their book (scope.js); a new client is made as before.
     const stylistSlug = await bookableSlug(user, body.stylist && body.stylist !== 'any'
@@ -86,10 +108,33 @@ export default handler({
         bookedBy: user.id,
         contactId,
         minLeadMin: 0,
+        holdMin: HOLD_MIN.staff,
       });
 
+      // Held: the stylist booked is one the policy covers. Refusing here
+      // rolls the booking back with the rest of the transaction.
+      if (booked.hold_until) {
+        if (!card) throw new HttpError(400, 'This stylist needs a card on file.', 'CARD_NEEDED');
+        if (card === 'saved') {
+          await attachSavedCard(client, tenant, booked.id, { source: 'saved_desk', confirmedBy: user.id });
+          return { ...booked, hold_until: null, cardSaved: true };
+        }
+      }
       return booked;
     });
+
+    // Waiting for the client's card: no confirmation and no welcome until it
+    // is saved (the card's own confirmation goes then), only the link.
+    if (appointment.hold_until) {
+      const cardLink = await sendCardLink({ query }, tenant, appointment.id, { origin: publicOrigin(req, tenant) });
+      await mirrorToGoogle().catch((err) => console.error('google mirror deferred for', appointment.ref, err));
+      return json(res, 201, {
+        ...summary(appointment),
+        cardRequired: true,
+        holdUntil: appointment.hold_until,
+        cardLink,
+      });
+    }
 
     // A phone-only booking is normal at a front desk: sendConfirmation then
     // only texts, and only a client who agreed to texts (sms-notify.js).
@@ -105,16 +150,22 @@ export default handler({
     // which puts right anything that fails here.
     await mirrorToGoogle().catch((err) => console.error('google mirror deferred for', appointment.ref, err));
 
-    return json(res, 201, {
-      ref: appointment.ref,
-      startsAt: appointment.starts_at,
-      service: appointment.service_name,
-      stylist: appointment.stylist_name,
-      durationMin: appointment.duration_min,
-      guestName: appointment.guest_name,
-    });
+    return json(res, 201, { ...summary(appointment), ...(appointment.cardSaved ? { cardSaved: true } : {}) });
   },
 });
+
+const CARD_WAYS = ['saved', 'link'];
+
+function summary(appointment) {
+  return {
+    ref: appointment.ref,
+    startsAt: appointment.starts_at,
+    service: appointment.service_name,
+    stylist: appointment.stylist_name,
+    durationMin: appointment.duration_min,
+    guestName: appointment.guest_name,
+  };
+}
 
 /**
  * Queue the new guest welcome, if this really is their first booking.

@@ -27,6 +27,7 @@
  * The functions that touch the book are handed in by karen-sms.js (`deps`)
  * rather than imported, because that file calls this one.
  */
+import { holdApplies, withPolicy } from './card-hold.js';
 import { hoursLines } from './hours.js';
 import { instructionsBlock } from './karen-instructions.js';
 import Anthropic from '@anthropic-ai/sdk';
@@ -338,7 +339,16 @@ export async function aiReply(ctx, st, deps, client) {
         kind: 'book', service: service.slug, stylist: stylist?.slug || null, start: input.start, name, summary,
         ...(who.kind === 'staff' ? { contactId: client.contactId || null, phone: client.phone || '', email: client.email || '' } : {}),
       };
-      return { proposed: summary, next: 'Ask them to reply YES to confirm, or NO.' };
+      // A stylist the no-show policy covers is never booked outright on YES:
+      // the time is held and the client confirms a card from a link. Said
+      // here so the model asks for the right thing and promises nothing more.
+      const covered = stylist && holdApplies(await withPolicy(ctx.db, tenant), stylist.slug);
+      return {
+        proposed: summary,
+        next: covered
+          ? 'Ask them to reply YES, or NO. This stylist needs a card on file: on YES the time is held and the client gets a link to confirm a card, so do not call it booked.'
+          : 'Ask them to reply YES to confirm, or NO.',
+      };
     },
 
     async propose_move(input) {

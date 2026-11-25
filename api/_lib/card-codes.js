@@ -9,7 +9,9 @@
  *   - a six-digit code, sent to the email on the client's record (or, with no
  *     email, by text to the number they agreed to texts on), never to anything
  *     typed in this booking; or
- *   - a signed link (`c=`) the desk or Karen sent to that same record.
+ *   - a signed link (`c=`) the desk or Karen sent to that same record. A
+ *     link sent anywhere else (the address typed for this booking) carries
+ *     the scope 'new' and only lets them add a new card.
  *
  * Only a hash of each code is kept, a code lasts ten minutes, five wrong tries
  * spend it, and three may be sent per booking per hour. A code that matched
@@ -18,12 +20,20 @@
  */
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 
-import { appointmentForEmail, holdApplies, inTransaction, isHeld, savedCardFor } from './card-hold.js';
-import { sendCardCodeEmail, sendConfirmation } from './email.js';
+import { DateTime } from 'luxon';
+
+import { appointmentForEmail, holdApplies, inTransaction, isHeld, savedCardFor, withPolicy } from './card-hold.js';
+import { logClientText } from './client-texts.js';
+import { shopFrom } from './config.js';
+import {
+  manageUrl, prettyWhen, sendCardCodeEmail, sendCardLinkEmail, sendConfirmation,
+} from './email.js';
+import { emailProblem } from './email-check.js';
 import { mirrorToGoogle } from './google-mirror.js';
 import { HttpError } from './http.js';
 import { consentText } from './noshow-policy.js';
 import { sendText } from './twilio.js';
+import { visitNameSql } from './visit.js';
 
 export const CODE_MIN = 10;
 export const SENDS_PER_HOUR = 3;
@@ -205,77 +215,218 @@ async function spendProof(q, appointment) {
   return rowCount > 0;
 }
 
-// ── Card links, sent by the desk or Karen to the contact on record ────────
+// ── Card links, sent by the desk or Karen ─────────────────────────────────
 
 function linkSecret() {
   return process.env.SESSION_SECRET || process.env.TOKEN_KEY || '';
 }
 
-const linkMac = (appointmentId, exp) =>
-  createHmac('sha256', linkSecret()).update(`card-link.${appointmentId}.${exp}`).digest('base64url');
+// What a link may do, signed into it. 'saved' shows the client's saved card
+// without a code, so it is minted only for the place that card was saved
+// under (cardDestination). 'new' lets them add a new card and nothing more:
+// it goes to the address typed for this booking, which anybody could type.
+const LINK_SCOPES = ['saved', 'new'];
 
-/** A `c=` value for this appointment, good until `expiresAt`. */
-export function cardLinkToken(appointmentId, expiresAt) {
+const linkMac = (appointmentId, exp, scope) =>
+  createHmac('sha256', linkSecret()).update(`card-link.${appointmentId}.${exp}.${scope}`).digest('base64url');
+
+/**
+ * A `c=` value for this appointment, good until `expiresAt`. `saved` must be
+ * said every time, so a link that reaches the saved card is never a default.
+ */
+export function cardLinkToken(appointmentId, expiresAt, { saved } = {}) {
+  if (typeof saved !== 'boolean') throw new Error('A card link must say whether it may show the saved card.');
   if (!linkSecret()) throw new Error('SESSION_SECRET or TOKEN_KEY is needed to sign a card link.');
   const exp = Math.floor(new Date(expiresAt).getTime() / 1000);
   if (!Number.isFinite(exp)) throw new Error('A card link needs an expiry.');
-  return `${exp}.${linkMac(appointmentId, exp)}`;
-}
-
-/** Whether `token` is a link for this appointment that has not run out. */
-export function readCardLink(token, appointmentId, now = Date.now()) {
-  const parts = String(token || '').split('.');
-  if (parts.length !== 2 || !linkSecret() || !/^\d{1,12}$/.test(parts[0])) return false;
-  const exp = Number(parts[0]);
-  if (!sameHash(parts[1], linkMac(appointmentId, exp))) return false;
-  return exp * 1000 > now;
+  const scope = saved ? 'saved' : 'new';
+  return `${exp}.${scope}.${linkMac(appointmentId, exp, scope)}`;
 }
 
 /**
- * Attaches the client's saved card to this held appointment, confirms it, and
- * sends the confirmation. `source` is 'saved_code' (a matched code is spent
- * in the same transaction) or 'saved_link' (the caller checked the link).
- * The consent is recorded afresh: the guest agreed to the policy as it stands
- * now, beside the button they pressed. Refused with 409 once the hold is gone.
+ * `{ saved }` when `token` is a link for this appointment that has not run
+ * out, else null. The scope is part of what is signed, so changing 'new' to
+ * 'saved' in the address breaks the link instead of widening it.
  */
-export async function useSavedCard(db, tenant, appointmentId, { source }) {
-  if (!['saved_code', 'saved_link'].includes(source)) throw new Error(`unknown card source ${source}`);
-  await inTransaction(db, async (q) => {
-    const { rows } = await q.query(
-      `SELECT a.id, a.contact_id, a.status, a.hold_until, a.card_pm_id, s.slug AS stylist_slug
-         FROM appointments a JOIN stylists s ON s.id = a.stylist_id
-        WHERE a.id = $1::uuid AND a.tenant_id = $2::uuid
-        FOR UPDATE OF a`,
-      [appointmentId, tenant.id],
-    );
-    const a = rows[0];
-    if (!isHeld(a)) throw new HttpError(409, 'Your held time was released. Please book again.', 'HOLD_RELEASED');
-    if (source === 'saved_code' && !await spendProof(q, a)) {
-      throw new HttpError(403, 'Please enter the code we sent you first.', 'CODE_NEEDED');
-    }
-    const card = await reusableCard(q, tenant.id, a.contact_id);
-    const { rows: [pm] } = await q.query('SELECT card_pm_id FROM contacts WHERE id = $1::uuid', [a.contact_id]);
-    if (!card || !pm?.card_pm_id) {
-      throw new HttpError(409, 'There is no card on file to use. Please add a new card.', 'NO_SAVED_CARD');
-    }
-    const policy = holdApplies(tenant, a.stylist_slug);
-    const text = policy ? consentText(policy, tenant.name) : null;
-    const { rowCount } = await q.query(
-      `UPDATE appointments
-          SET card_pm_id = $2::text, card_brand = $3::text, card_last4 = $4::text,
-              card_saved_at = now(), card_source = $5::text,
-              consent_at = now(), policy = $6::jsonb, hold_until = NULL, updated_at = now()
-        WHERE id = $1::uuid AND status = 'booked' AND hold_until > now() AND card_pm_id IS NULL`,
-      [a.id, pm.card_pm_id, card.brand, card.last4, source, policy ? JSON.stringify({ ...policy, consent: text }) : null],
-    );
-    if (!rowCount) throw new HttpError(409, 'Your held time was released. Please book again.', 'HOLD_RELEASED');
-  });
+export function readCardLink(token, appointmentId, now = Date.now()) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || !linkSecret() || !/^\d{1,12}$/.test(parts[0]) || !LINK_SCOPES.includes(parts[1])) return null;
+  const exp = Number(parts[0]);
+  if (!sameHash(parts[2], linkMac(appointmentId, exp, parts[1]))) return null;
+  return exp * 1000 > now ? { saved: parts[1] === 'saved' } : null;
+}
 
-  // After the commit: a refused email must not undo a confirmed booking.
+/** The manage page's card step for this held booking, with a link of the given scope that ends with the hold. */
+export function cardLinkUrl(appt, { saved, origin = '' }) {
+  const c = cardLinkToken(appt.id, appt.hold_until, { saved });
+  return `${manageUrl({ site: origin }, appt.ref, appt.manage_token)}&card=choose&c=${encodeURIComponent(c)}`;
+}
+
+const SOURCES = ['saved_code', 'saved_link', 'saved_desk'];
+
+/**
+ * Attaches the client's saved card to this held appointment and confirms it,
+ * inside the caller's transaction (`q`); nothing is sent. `source` is
+ * 'saved_code' (a matched code is spent here too), 'saved_link' (the caller
+ * checked the link) or 'saved_desk' (staff read the last 4 back with the
+ * client; `confirmedBy` is their login). Only a card with somewhere it was
+ * saved under (reusableCard) can be used, at the desk as on the page. The
+ * consent is recorded afresh: the policy as it stands now is what was agreed
+ * to. One guarded UPDATE, so it races safely with releaseExpiredHolds and
+ * with a card being saved at Stripe for the same booking.
+ */
+export async function attachSavedCard(q, tenant, appointmentId, { source, confirmedBy = null }) {
+  if (!SOURCES.includes(source)) throw new Error(`unknown card source ${source}`);
+  const desk = source === 'saved_desk';
+  if (desk && !confirmedBy) throw new Error('A card used at the desk needs the login that confirmed it.');
+  const released = () => (desk
+    ? new HttpError(409, 'This visit is no longer waiting for a card.', 'HOLD_RELEASED')
+    : new HttpError(409, 'Your held time was released. Please book again.', 'HOLD_RELEASED'));
+  const salon = await withPolicy(q, tenant);
+  const { rows } = await q.query(
+    `SELECT a.id, a.contact_id, a.status, a.hold_until, a.card_pm_id, s.slug AS stylist_slug
+       FROM appointments a JOIN stylists s ON s.id = a.stylist_id
+      WHERE a.id = $1::uuid AND a.tenant_id = $2::uuid
+      FOR UPDATE OF a`,
+    [appointmentId, tenant.id],
+  );
+  const a = rows[0];
+  if (!isHeld(a)) throw released();
+  if (source === 'saved_code' && !await spendProof(q, a)) {
+    throw new HttpError(403, 'Please enter the code we sent you first.', 'CODE_NEEDED');
+  }
+  const card = await reusableCard(q, tenant.id, a.contact_id);
+  const { rows: [pm] } = await q.query('SELECT card_pm_id FROM contacts WHERE id = $1::uuid', [a.contact_id]);
+  if (!card || !pm?.card_pm_id) {
+    throw desk
+      ? new HttpError(409, 'This client has no card on file that can be used here. Send them a card link instead.', 'NO_SAVED_CARD')
+      : new HttpError(409, 'There is no card on file to use. Please add a new card.', 'NO_SAVED_CARD');
+  }
+  const policy = holdApplies(salon, a.stylist_slug);
+  const text = policy ? consentText(policy, tenant.name) : null;
+  const { rowCount } = await q.query(
+    `UPDATE appointments
+        SET card_pm_id = $2::text, card_brand = $3::text, card_last4 = $4::text,
+            card_saved_at = now(), card_source = $5::text, card_confirmed_by = $7::uuid,
+            consent_at = now(), policy = $6::jsonb, hold_until = NULL, updated_at = now()
+      WHERE id = $1::uuid AND status = 'booked' AND hold_until > now() AND card_pm_id IS NULL`,
+    [a.id, pm.card_pm_id, card.brand, card.last4, source,
+      policy ? JSON.stringify({ ...policy, consent: text }) : null, desk ? confirmedBy : null],
+  );
+  if (!rowCount) throw released();
+}
+
+/**
+ * attachSavedCard in a transaction of its own, then the confirmation (once,
+ * after the commit, so a refused email cannot undo a confirmed booking) and
+ * the stylist's Google copy.
+ */
+export async function useSavedCard(db, tenant, appointmentId, { source, confirmedBy = null }) {
+  await inTransaction(db, (q) => attachSavedCard(q, tenant, appointmentId, { source, confirmedBy }));
   const appt = await appointmentForEmail(db, appointmentId).catch(() => null);
   if (appt) {
     await sendConfirmation(appt, tenant).catch((err) => console.error('confirmation email failed for', appt.ref, err.message));
   }
   await mirrorToGoogle({ tenantId: tenant.id, appointmentId })
     .catch((err) => console.error('google mirror deferred', err.message));
+}
+
+/**
+ * Where a link that only adds a new card may go: the booking's own email, as
+ * entered for it, else a text to its phone when the client agreed to texts
+ * on that very number (the A2P rule: only people who opted in are texted).
+ * Never used for the saved scope: that is cardDestination's alone.
+ */
+async function bookingAddress(db, tenantId, a) {
+  const email = String(a.guest_email || '').trim().toLowerCase();
+  if (email.includes('@') && !emailProblem(email)) {
+    return { channel: 'email', to: email, name: a.guest_name, hint: maskEmail(email) };
+  }
+  const phone = String(a.guest_phone || '').replace(/\D/g, '').slice(-10);
+  if (phone.length !== 10 || !a.contact_id) return null;
+  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return null;
+  const { rows: [c] } = await db.query(
+    `SELECT to_jsonb(c) ->> 'sms_consent_at' AS consent_at,
+            to_jsonb(c) ->> 'sms_consent_phone' AS consent_phone,
+            to_jsonb(c) ->> 'sms_ok' AS sms_ok,
+            to_jsonb(t) ->> 'karen_phone' AS karen_phone
+       FROM contacts c JOIN tenants t ON t.id = c.tenant_id
+      WHERE c.id = $1::uuid AND c.tenant_id = $2::uuid`,
+    [a.contact_id, tenantId],
+  );
+  if (!c?.consent_at || c.consent_phone !== phone || c.sms_ok === 'false' || !c.karen_phone) return null;
+  return { channel: 'sms', to: phone, from: c.karen_phone, name: a.guest_name, hint: maskPhone(phone) };
+}
+
+const LINK_PLACEHOLDER = '[card link]';
+const shortWhen = (iso, zone) => DateTime.fromJSDate(new Date(iso)).setZone(zone).toFormat("ccc, LLL d 'at' h:mm a");
+
+/** The text that carries a card link. */
+export function cardLinkText(tenant, { service, stylist, when, url }) {
+  return `${tenant.name}: your ${service} with ${stylist} on ${when} is held for you. `
+    + `Tap to confirm your card: ${url} Reply STOP to opt out.`;
+}
+
+/**
+ * Sends the card link for a held booking (the desk, a ticket, a team member
+ * booking by text). Returns { sent, saved, channel, hint }, never the link:
+ * whoever asked for it does not need it, and must not be able to pass it on.
+ *
+ * With a saved card that can be reused, the link that shows it goes only to
+ * where that card was saved (cardDestination), whatever was typed for this
+ * booking. Otherwise the link only adds a new card, and goes to the booking's
+ * own email or consented phone. Call it after any transaction: a slow
+ * provider then holds no lock, and a failure only leaves the hold to run out.
+ */
+export async function sendCardLink(db, tenant, appointmentId, { origin = shopFrom(tenant).site, text = sendText } = {}) {
+  const { rows: [a] } = await db.query(
+    `SELECT a.id, a.ref, a.manage_token, a.contact_id, a.status, a.hold_until, a.card_pm_id, a.starts_at,
+            a.guest_name, a.guest_email, a.guest_phone, s.name AS stylist_name, ${visitNameSql()} AS service_name
+       FROM appointments a
+       JOIN stylists s ON s.id = a.stylist_id
+       JOIN services v ON v.id = a.service_id
+      WHERE a.id = $1::uuid AND a.tenant_id = $2::uuid`,
+    [appointmentId, tenant.id],
+  );
+  if (!isHeld(a)) return { sent: false, saved: false, reason: 'not held' };
+  let to = null;
+  let saved = false;
+  if (a.contact_id && await reusableCard(db, tenant.id, a.contact_id)) {
+    to = await cardDestination(db, tenant.id, a.contact_id);
+    saved = Boolean(to);
+  }
+  if (!to) to = await bookingAddress(db, tenant.id, a);
+  if (!to) return { sent: false, saved: false, reason: 'nowhere' };
+
+  const zone = tenant.timezone;
+  const stylist = String(a.stylist_name || '').trim().split(/\s+/)[0] || 'your stylist';
+  const out = { saved, channel: to.channel, hint: to.hint };
+  try {
+    const url = cardLinkUrl(a, { saved, origin });
+    if (to.channel === 'email') {
+      const sent = await sendCardLinkEmail({
+        to: to.to, name: to.name || a.guest_name, url, service: a.service_name, stylist,
+        when: prettyWhen(a.starts_at, zone), until: shortWhen(a.hold_until, zone),
+      }, tenant);
+      if (!sent?.sent) throw new Error('no email provider');
+    } else {
+      const body = cardLinkText(tenant, { service: a.service_name, stylist, url, when: shortWhen(a.starts_at, zone) });
+      await text({ to: `+1${to.to}`, from: to.from, body });
+      // On the client's Activity, without the link: it is a working key to
+      // their booking, and the Activity is read by the whole desk.
+      await logClientText(db, {
+        tenantId: tenant.id, contactId: a.contact_id, direction: 'out', kind: 'card_link', phone: to.to,
+        body: withoutLinks(body, [url]),
+      });
+    }
+  } catch (err) {
+    console.error('card link not sent for', a.ref, to.channel, err.message);
+    return { ...out, sent: false, reason: 'failed' };
+  }
+  return { ...out, sent: true };
+}
+
+/** `text` with each of `secrets` (card links) taken out, for anything kept, logged or read by a model. */
+export function withoutLinks(text, secrets = []) {
+  return secrets.filter(Boolean).reduce((s, x) => s.split(x).join(LINK_PLACEHOLDER), String(text ?? ''));
 }

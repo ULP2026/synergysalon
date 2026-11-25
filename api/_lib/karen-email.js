@@ -29,6 +29,7 @@
 import { DateTime } from 'luxon';
 
 import { canManageTeam } from './auth.js';
+import { withoutLinks } from './card-codes.js';
 import { query } from './db.js';
 import { APP_SENDERS, sendKarenEmail } from './email.js';
 import { karenAi } from './karen-ai.js';
@@ -341,7 +342,10 @@ export async function handleEmail(raw, tenant, {
                                  subject, body, status, answers)
      VALUES ($1::uuid, $2::uuid, 'out', $3, $4, $5, 'Karen', $6, $7, $8, 'sending', $9::uuid)
      ON CONFLICT DO NOTHING RETURNING id`,
-    [tenant.id, threadId, m.messageId, references, tenant.reply_to || tenant.email || '', m.from.email, subject, text, msg.id],
+    // Kept without a card link (karen-sms.js, heldForCard): it is a working
+    // key to the client's booking, and the Email Inbox is read by the salon.
+    [tenant.id, threadId, m.messageId, references, tenant.reply_to || tenant.email || '', m.from.email, subject,
+      withoutLinks(text, out.secrets), msg.id],
   );
   if (!claim) return { duplicate: true };
   try {

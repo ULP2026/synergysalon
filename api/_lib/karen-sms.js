@@ -34,7 +34,9 @@ import { DateTime } from 'luxon';
 
 import { availableSlots } from './availability.js';
 import { createBooking } from './booking.js';
-import { ONLINE_BOOKING } from './config.js';
+import { cardLinkUrl, reusableCard, sendCardLink, withoutLinks } from './card-codes.js';
+import { HOLD_MIN, releaseHold } from './card-hold.js';
+import { ONLINE_BOOKING, shopFrom } from './config.js';
 import { EXCLUSION_VIOLATION, query, transaction } from './db.js';
 import { sendCancellation, sendConfirmation, sendKarenAlert, sendReschedule } from './email.js';
 import { emailProblem } from './email-check.js';
@@ -262,10 +264,11 @@ export async function karenReply(tenant, from, text, db = { query }, { ai = kare
     await logKaren(tenant.id, who, 'text', [{ role: 'user', text: ctx.raw }, { role: 'karen', text: reply }], db);
   }
   // A client's conversation with Karen is on their Activity, under SMS
-  // (2026-10-31), beside whatever the team texted them.
+  // (2026-10-31), beside whatever the team texted them. A card link is kept
+  // out of it: the link is a working key to the booking, for the client only.
   if (who.kind === 'client' && out.say) {
     await logClientText(db, { tenantId: tenant.id, contactId: who.id, direction: 'in', kind: 'karen', phone: key, body: ctx.raw });
-    await logClientText(db, { tenantId: tenant.id, contactId: who.id, direction: 'out', kind: 'karen', phone: key, body: reply });
+    await logClientText(db, { tenantId: tenant.id, contactId: who.id, direction: 'out', kind: 'karen', phone: key, body: withoutLinks(reply, out.secrets) });
   }
   return reply;
 }
@@ -290,9 +293,15 @@ async function smart(ctx, st, ai) {
 
   if (base.pending && PLAIN_YES.test(ctx.t)) {
     const done = await carryOut(ctx, base.pending);
-    // Told to the model next time, so it knows the "All set" was real.
-    const record = done.taken ? base.done || [] : [...(base.done || []), base.pending.summary].slice(-5);
-    return { say: done.say, greeted: true, state: remember(done.say, { ...base, pending: null, done: record }) };
+    // Told to the model next time, so it knows the "All set" was real. A
+    // booking held for a card is told as held, not booked, and its link
+    // never reaches the model's history.
+    const told = done.held ? `${base.pending.summary} (held until the client confirms a card)` : base.pending.summary;
+    const record = done.taken ? base.done || [] : [...(base.done || []), told].slice(-5);
+    return {
+      say: done.say, secrets: done.secrets, greeted: true,
+      state: remember(withoutLinks(done.say, done.secrets), { ...base, pending: null, done: record }),
+    };
   }
   if (base.pending && PLAIN_NO.test(ctx.t)) {
     const say = 'No problem, nothing has changed. Anything else I can help with?';
@@ -864,10 +873,29 @@ async function deskBook(ctx, service, p) {
       bookedBy: who.id,
       via: 'karen',
       minLeadMin: 0,
+      holdMin: HOLD_MIN.staff,
     }));
   } catch (err) {
     if (err.status !== 409) throw err;
     return { say: 'Sorry, that time was just taken. Want me to find another one?', taken: true, state: {} };
+  }
+  // A stylist the no-show policy covers: held, and the link goes to the
+  // client (where their saved card was saved, else the booking's own
+  // address; sendCardLink). The team member is told it waits for the card
+  // and is never given the link, which is the client's alone.
+  if (appt.hold_until) {
+    const link = await sendCardLink(ctx.db, tenant, appt.id);
+    await mirrorToGoogle().catch((err) => console.error('google mirror deferred for', appt.ref, err));
+    const how = link.channel === 'sms' ? 'by text' : 'by email';
+    return {
+      say: "Booked, waiting for the client's card. "
+        + `${first(p.name)}'s ${service.name} with ${first(appt.stylist_name)} on ${when(appt.starts_at, tenant.timezone)} `
+        + `is held until ${when(appt.hold_until, tenant.timezone)}. `
+        + (link.sent ? `I sent them a link ${how} to confirm their card.`
+          : "I couldn't send them the link: there's no email, or no texting consent, on file. Send it from the visit in the app."),
+      held: true,
+      state: {},
+    };
   }
   try { await sendConfirmation(appt, tenant); } catch (err) { console.error('karen-sms confirmation failed for', appt.ref, err); }
   await mirrorToGoogle().catch((err) => console.error('google mirror deferred for', appt.ref, err));
@@ -934,6 +962,7 @@ async function bookIt(ctx, service, start, name, { stylistSlug = null, offerAgai
       notes: byEmail(ctx) ? 'Booked by email with Karen.' : 'Booked by text with Karen.',
       channel: 'online',
       via: 'karen',
+      holdMin: HOLD_MIN.staff,
     }));
   } catch (err) {
     if (err.status !== 409) throw err;
@@ -941,11 +970,56 @@ async function bookIt(ctx, service, start, name, { stylistSlug = null, offerAgai
     const again = await offerBook(ctx, service);
     return { say: `Sorry, that time was just taken. ${again.say}`, state: again.state };
   }
+  // A stylist the no-show policy covers: not confirmed but held, and the
+  // link goes back in this very conversation. No confirmation until the card.
+  if (appt.hold_until) return heldForCard(ctx, appt, service, name);
   try { await sendConfirmation(appt, tenant); } catch (err) { console.error('karen-sms confirmation failed for', appt.ref, err); }
   await mirrorToGoogle().catch((err) => console.error('google mirror deferred for', appt.ref, err));
   return {
     say: `You're booked, ${first(name)}! ${service.name} with ${first(appt.stylist_name)} on ${when(appt.starts_at, tenant.timezone)}. `
       + `${writeMe(ctx)} any time to move or cancel it.`,
+    state: {},
+  };
+}
+
+/**
+ * The reply for a booking held for a card. The link may show the client's
+ * saved card only when this conversation is with the place that card was
+ * saved under (its phone by text, its email by email): a contact is found by
+ * phone or email alone, so anything else is no proof of whose card it is,
+ * and gets a link that only adds a new card. The link is returned in
+ * `secrets` too, so nothing kept (the Activity, the model's history) holds it.
+ */
+async function heldForCard(ctx, appt, service, name) {
+  const { tenant, db } = ctx;
+  const zone = tenant.timezone;
+  let saved = false;
+  if (appt.contact_id && await reusableCard(db, tenant.id, appt.contact_id)) {
+    const { rows: [c] } = await db.query(
+      `SELECT to_jsonb(c) ->> 'card_email' AS card_email, to_jsonb(c) ->> 'card_phone' AS card_phone
+         FROM contacts c WHERE c.id = $1::uuid AND c.tenant_id = $2::uuid`,
+      [appt.contact_id, tenant.id],
+    );
+    saved = byEmail(ctx)
+      ? Boolean(ctx.email) && String(c?.card_email || '').trim().toLowerCase() === String(ctx.email).trim().toLowerCase()
+      : Boolean(ctx.key) && phoneKey(c?.card_phone) === ctx.key;
+  }
+  let url;
+  try {
+    url = cardLinkUrl(appt, { saved, origin: shopFrom(tenant).site });
+  } catch (err) {
+    // Nowhere to send them: the time goes back rather than sitting held for
+    // somebody who cannot finish.
+    console.error('card link unavailable for', appt.ref, err.message);
+    await releaseHold(db, appt.id, 'card unavailable');
+    return { say: "Sorry, I couldn't hold that time for you just now. Please call the salon at 813.654.2055 and they'll book you.", state: {} };
+  }
+  await mirrorToGoogle().catch((err) => console.error('google mirror deferred for', appt.ref, err));
+  return {
+    say: `Almost done, ${first(name)}! Your ${service.name} with ${first(appt.stylist_name)} on ${when(appt.starts_at, zone)} `
+      + `is held for you until ${when(appt.hold_until, zone)}. Tap to confirm your card: ${url}`,
+    secrets: [url],
+    held: true,
     state: {},
   };
 }

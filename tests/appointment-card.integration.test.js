@@ -455,10 +455,10 @@ test('a signed link shows the card without a code; a tampered or expired one is 
     const email = 'zz-cof-m6@example.com';
     const a = await hold(db, tenant, { email, phone: '8135550176', session: 'zzcofm06', hour: 12 });
     await saveCardOnContact(db, a.contact_id);
-    const good = cardLinkToken(a.id, new Date(Date.now() + 3600000));
+    const good = cardLinkToken(a.id, new Date(Date.now() + 3600000), { saved: true });
     const tampered = `${good.slice(0, -2)}${good.endsWith('AA') ? 'BB' : 'AA'}`;
-    const expired = cardLinkToken(a.id, new Date(Date.now() - 1000));
-    const forOther = cardLinkToken('00000000-0000-4000-8000-000000000000', new Date(Date.now() + 3600000));
+    const expired = cardLinkToken(a.id, new Date(Date.now() - 1000), { saved: true });
+    const forOther = cardLinkToken('00000000-0000-4000-8000-000000000000', new Date(Date.now() + 3600000), { saved: true });
 
     for (const bad of [tampered, expired, forOther]) {
       const r = await get(a, `&c=${encodeURIComponent(bad)}`);
@@ -499,7 +499,7 @@ test('the late-cancel fee shows 23 hours before and not 25, and cancelling insid
     stripe({ calls: [] });
     const a = await hold(db, tenant, { email: 'zz-cof-m7@example.com', phone: '8135550177', session: 'zzcofm07', hour: 17 });
     await saveCardOnContact(db, a.contact_id);
-    const link = cardLinkToken(a.id, new Date(Date.now() + 3600000));
+    const link = cardLinkToken(a.id, new Date(Date.now() + 3600000), { saved: true });
     assert.equal((await post(a, { action: 'card-use', c: link })).status, 200);
     const at = async (hours) => db.query(
       `UPDATE appointments SET starts_at = now() + make_interval(hours => $2::int),
@@ -585,7 +585,7 @@ test('a card with nowhere kept to send a code is not offered for reuse', { skip 
     const a = await hold(db, tenant, { email: 'zz-cof-m9@example.com', phone: '8135550179', session: 'zzcofm09', hour: 11 });
     // Saved before the card kept its own address.
     await saveCardOnContact(db, a.contact_id, { email: null });
-    const link = cardLinkToken(a.id, new Date(Date.now() + 3600000));
+    const link = cardLinkToken(a.id, new Date(Date.now() + 3600000), { saved: true });
     const r = await get(a, `&card=choose&c=${encodeURIComponent(link)}`);
     assert.equal(r.body.canUseSavedCard, false);
     assert.equal(r.body.savedCard, undefined);
@@ -615,7 +615,7 @@ test('with a link that has run out, the card on file still works with a code', {
     const email = 'zz-cof-m10@example.com';
     const a = await hold(db, tenant, { email, phone: '8135550180', session: 'zzcofm10', hour: 12 });
     await saveCardOnContact(db, a.contact_id);
-    const expired = cardLinkToken(a.id, new Date(Date.now() - 1000));
+    const expired = cardLinkToken(a.id, new Date(Date.now() - 1000), { saved: true });
     const r = await get(a, `&card=choose&c=${encodeURIComponent(expired)}`);
     assert.equal(r.body.linkValid, false);
     assert.equal(r.body.canUseSavedCard, true);

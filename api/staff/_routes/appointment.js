@@ -6,6 +6,10 @@
  *   move ({ start, stylist? }): dragged to a new time or chair on Appt. Book
  *   price ({ prices } or { total }): the price typed on the ticket
  *   services ({ services: [slug...] }): add, remove or change the visit's services
+ *   card-link: a visit held for a card: held again for HOLD_MIN.staff and the
+ *              card link sent to the client (sendCardLink, card-codes.js)
+ *   card-saved ({ cardConfirmed: true }): the client's card on file, read back
+ *              with them, attached to a held visit and the visit confirmed
  *
  * Cancelling is the only action that gives the slot back. A completed or
  * no-show appointment still occupied the stylist's time, and letting the
@@ -22,7 +26,9 @@ import { DateTime } from 'luxon';
 import { availableSlots } from '../../_lib/availability.js';
 import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
 import { chairOf, inChair } from '../../_lib/scope.js';
-import { EXCLUSION_VIOLATION, hasColumn, query, transaction } from '../../_lib/db.js';
+import { sendCardLink, useSavedCard } from '../../_lib/card-codes.js';
+import { HOLD_MIN, publicOrigin } from '../../_lib/card-hold.js';
+import { EXCLUSION_VIOLATION, hasColumn, pool, query, transaction } from '../../_lib/db.js';
 import { mirrorToGoogle, removeGoogleCopies } from '../../_lib/google-mirror.js';
 import { sendCancellation, sendReschedule } from '../../_lib/email.js';
 import { at, cancelFor, enqueue } from '../../_lib/scheduled.js';
@@ -618,6 +624,38 @@ export async function assertMyAppointment(user, tenant, ref, { toStylist = null 
   if (toStylist && !chair.slugs.includes(toStylist)) throw new HttpError(403, 'You can only move it within your own chair.');
 }
 
+/**
+ * The card for a visit held waiting for one (card on file), from the ticket.
+ * The caller has already checked the visit is in this person's chair
+ * (assertMyAppointment). A link holds the time again for as long as a desk
+ * booking's, since the client is only now being sent it; a card read back
+ * with the client confirms the visit and sends the one confirmation.
+ */
+export async function cardAction(tenant, user, ref, action, body, origin) {
+  const { rows: [a] } = await query(
+    'SELECT id FROM appointments WHERE tenant_id = $1::uuid AND ref = $2::text', [tenant.id, ref],
+  );
+  if (!a) throw new HttpError(404, 'No appointment with that reference.');
+  if (action === 'card-saved') {
+    if (body.cardConfirmed !== true) {
+      throw new HttpError(400, 'Confirm the last 4 digits of the card with the client first.', 'CARD_NOT_CONFIRMED');
+    }
+    await useSavedCard(pool(), tenant, a.id, { source: 'saved_desk', confirmedBy: user.id });
+    return { ref, action, status: 'booked', cardSaved: true };
+  }
+  const { rows: [held] } = await query(
+    `UPDATE appointments
+        SET hold_until = GREATEST(hold_until, now() + make_interval(mins => $2::int)), updated_at = now()
+      WHERE id = $1::uuid AND status = 'booked' AND hold_until IS NOT NULL AND hold_until > now()
+        AND card_pm_id IS NULL
+      RETURNING hold_until`,
+    [a.id, HOLD_MIN.staff],
+  );
+  if (!held) throw new HttpError(409, 'This visit is no longer waiting for a card.', 'HOLD_RELEASED');
+  const cardLink = await sendCardLink({ query }, tenant, a.id, { origin });
+  return { ref, action, holdUntil: held.hold_until, cardLink };
+}
+
 export default handler({
   async GET(req, res) {
     const user = await requireStaff(req);
@@ -646,6 +684,9 @@ export default handler({
     await assertMyAppointment(user, tenant, ref, { toStylist: action === 'move' ? body.stylist || null : null });
     if (action === 'price') return json(res, 200, await setVisitPrice(tenant, user, ref, body));
     if (action === 'services') return json(res, 200, await setVisitServices(tenant, user, ref, body));
+    if (action === 'card-link' || action === 'card-saved') {
+      return json(res, 200, await cardAction(tenant, user, ref, action, body, publicOrigin(req, tenant)));
+    }
     if (action === 'move') {
       // Notifying is the default; only an explicit false keeps it quiet.
       const notify = body.notify !== false;

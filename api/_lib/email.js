@@ -649,6 +649,23 @@ export function sendCardCodeEmail({ to, name, code, minutes }, tenant = {}) {
   });
 }
 
+/**
+ * The link the desk or Karen sends to finish a booking held for a card
+ * (card-codes.js, sendCardLink). Not an automation, and not kept in Email
+ * History, because it holds a working link to the booking.
+ */
+export function sendCardLinkEmail({ to, name, url, service, stylist, when, until }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  return send(shop, to, `Confirm your card to finish booking with ${shop.name}`, {
+    heading: `Hi ${first(name)},`,
+    intro: `Your ${service} with ${stylist} is held for you until ${until}. `
+      + 'Confirm your card to finish booking.',
+    rows: [['When', when], ['Service', service], ['Stylist', stylist]],
+    action: { label: 'Confirm my card', href: url },
+    footnote: 'If you did not ask for this booking, ignore this email: the time is released and nothing is charged.',
+  });
+}
+
 /** A sent welcome or reminder rebuilt from its log row (Email History), with a placeholder for the link that is never kept. */
 export function previewInvite(kept, tenant = {}) {
   return welcomeEmail({ ...kept, link: null }, tenant);

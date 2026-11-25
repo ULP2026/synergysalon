@@ -175,6 +175,9 @@
   // Stripe's Back button, and c= a link the salon sent to their own record.
   var step = q.get('card') || '', session = q.get('cs') || '', link = q.get('c') || '';
   var linkOk = false;   // set from the server's answer, never from the address alone
+  // A link that only adds a new card: the saved card is never offered on it,
+  // even after a later reload of the booking that does not carry the link.
+  var newOnly = false;
   var SALON_PHONE = '813.654.2055';
   function held() { return appt && appt.status === 'booked' && appt.holdUntil && !appt.cardSaved; }
   function linkArg() { return link ? '&c=' + encodeURIComponent(link) : ''; }
@@ -217,7 +220,7 @@
     $('cardStep').classList.toggle('hidden', !waiting);
     if (!waiting) return;
     $('cardConsent').textContent = appt.consentText || '';
-    $('useSaved').classList.toggle('hidden', !appt.canUseSavedCard);
+    $('useSaved').classList.toggle('hidden', !appt.canUseSavedCard || newOnly);
     if (!shownCard) cardPart('cardChoose');
   }
   var shownCard = null;
@@ -255,7 +258,8 @@
     call('GET', extra).then(function (d) {
       appt = d;
       zone = d.timezone || zone;
-      linkOk = Boolean(link && d.linkValid === true);
+      linkOk = Boolean(link && d.linkValid === true && d.linkScope === 'saved');
+      newOnly = Boolean(link && d.linkValid === true && d.linkScope === 'new');
       if (back) { waitForCard(0); return; }
       paint();
       if (link && d.linkValid === false) say('This link has expired. You can still add a new card, or use the one on file with a code.', true);
