@@ -1,0 +1,96 @@
+/**
+ * The website's card step (card on file), read from the nine pages as they
+ * are served. The booking adapter lives in each page's static head, because a
+ * script inside the design export's template never runs; it is one block,
+ * applied by scripts/card-step-adapter.mjs, so it must be identical on every
+ * page and must never end up inside a template (an export would drop it).
+ */
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const ROOT = new URL('../', import.meta.url);
+const PAGES = [
+  'hair-color-valrico.html', 'hair-salon-brandon.html', 'hair-salon-fishhawk.html',
+  'hair-salon-riverview.html', 'hair-styling-valrico.html', 'hair-treatments-valrico.html',
+  'haircuts-valrico.html', 'index.html', 'scalp-analysis-valrico.html',
+];
+const START = '// ss-card-step:start';
+const END = '// ss-card-step:end';
+const HOOK = 'if (cardStep(res.ok, d)) return;';
+const CARD_DOWN = 'Online booking is unavailable right now. Please call 813.654.2055.';
+
+const read = (name) => readFileSync(new URL(name, ROOT), 'utf8').replace(/\r\n/g, '\n');
+
+/** The booking adapter: the static script that starts with its own guard. */
+function adapter(html) {
+  const at = html.indexOf('if (window.__ssBooking) return;');
+  assert.ok(at > 0, 'the page has the booking adapter');
+  const start = html.lastIndexOf('<script>', at);
+  const end = html.indexOf('</script>', at);
+  return html.slice(start, end);
+}
+
+/** The design export's template, which a script inside never runs. */
+function template(html) {
+  const open = '<script type="__bundler/template">';
+  const at = html.indexOf(open);
+  if (at < 0) return '';
+  return html.slice(at, html.indexOf('</script>', at + open.length));
+}
+
+test('the nine pages with the popup are exactly these', () => {
+  const found = readdirSync(ROOT).filter((f) => f.endsWith('.html') && read(f).includes('ss-bk-confirm')).sort();
+  assert.deepEqual(found, [...PAGES].sort());
+});
+
+test('all nine pages carry one identical adapter, card step included', () => {
+  const blocks = PAGES.map((p) => adapter(read(p)));
+  for (let i = 1; i < blocks.length; i += 1) {
+    assert.equal(blocks[i], blocks[0], `${PAGES[i]} has the same adapter as ${PAGES[0]}`);
+  }
+  const a = blocks[0];
+  assert.equal(a.split(START).length, 2, 'the card step block is there once');
+  assert.equal(a.split(END).length, 2);
+  assert.ok(a.indexOf(START) < a.indexOf(END));
+  assert.equal(a.split(HOOK).length, 2, 'send() hands the reply to the card step once');
+});
+
+test('the card step follows cardUrl, says to call on card_unavailable, and puts the consent line back', () => {
+  const a = adapter(read('index.html'));
+  const block = a.slice(a.indexOf(START), a.indexOf(END));
+  assert.ok(block.includes('ss-bk-consent'), 'the consent line');
+  assert.ok(block.includes('d.cardUrl'), 'reads the card step from the reply');
+  assert.ok(block.includes('window.location.href = d.cardUrl'), 'and goes there');
+  assert.ok(block.includes("'card_unavailable'"));
+  assert.ok(block.includes(CARD_DOWN));
+  assert.ok(block.includes('cardPolicy'), 'the policy comes from /api/services');
+  assert.ok(block.includes('setInterval'), 'redrawn whenever the template drops it');
+  // The hook runs before the popup is answered, so a held booking gets no
+  // confetti: answering is what makes the popup say "booked".
+  const send = a.slice(a.indexOf('function send(complete, snap)'), a.indexOf('function later()'));
+  assert.ok(send.indexOf(HOOK) > 0 && send.indexOf(HOOK) < send.indexOf('answer(res.ok ?'), 'checked before answering');
+});
+
+test('no page has the consent line inside its template', () => {
+  for (const p of PAGES) {
+    const t = template(read(p));
+    assert.ok(t.length > 1000, `${p} has its template`);
+    assert.ok(!t.includes('ss-bk-consent'), `${p}: not in the template`);
+    assert.ok(!t.includes('ss-card-step'), `${p}: nor the card step`);
+  }
+});
+
+test('no page brings back the old booking widget', () => {
+  for (const p of PAGES) assert.ok(!read(p).includes('leadconnectorhq'), p);
+});
+
+test('the manage page offers the card step and names the salon, never Karen', () => {
+  const html = read('appointment.html');
+  for (const action of ["'card'", "'card-code'", "'card-verify'", "'card-use'"]) {
+    assert.ok(html.includes(action), `posts ${action}`);
+  }
+  assert.ok(html.includes('Use my card on file'));
+  assert.ok(html.includes('Add a new card'));
+  assert.ok(html.includes('813.654.2055'));
+});

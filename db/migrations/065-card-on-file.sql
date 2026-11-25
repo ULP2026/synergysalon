@@ -126,3 +126,9 @@ CREATE TABLE IF NOT EXISTS card_codes (
 CREATE INDEX IF NOT EXISTS card_codes_appointment_idx ON card_codes (appointment_id);
 -- Finds the holds to release without scanning every appointment.
 CREATE INDEX IF NOT EXISTS appointments_hold_until_idx ON appointments (hold_until) WHERE hold_until IS NOT NULL;
+-- Opening the manage page's card step gives the guest a fresh hold, once:
+-- marked here, so reloading the page cannot keep a time held for ever.
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_extended_at timestamptz;
+-- A code that matched: card-use asks for one verified in the last minutes and
+-- not yet spent (used_at), so the proof is the server's, never the browser's.
+ALTER TABLE card_codes ADD COLUMN IF NOT EXISTS verified_at timestamptz;

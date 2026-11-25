@@ -623,6 +623,11 @@ END $$`,
 )`,
   `CREATE INDEX IF NOT EXISTS card_codes_appointment_idx ON card_codes (appointment_id)`,
   `CREATE INDEX IF NOT EXISTS appointments_hold_until_idx ON appointments (hold_until) WHERE hold_until IS NOT NULL`,
+  // 065: the manage page's card step extends a hold once (marked here, so a
+  // reload cannot hold a time for ever), and a code that matched is the
+  // server's own proof for card-use until it is spent.
+  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_extended_at timestamptz`,
+  `ALTER TABLE card_codes ADD COLUMN IF NOT EXISTS verified_at timestamptz`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

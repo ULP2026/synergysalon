@@ -1,0 +1,495 @@
+/**
+ * The guest's manage page finishes a booking held for a card (card on file):
+ * Add a new card (Stripe's Checkout, confirmed on the way back), or Use my
+ * card on file, only after a code sent to the contact on record or a signed
+ * link. Driven through the real /api/appointment handler with a stand-in
+ * Stripe and a stand-in Resend, so nothing leaves the machine. A ZZ stylist is
+ * the only one the policy covers. Rows are named zz-cof- / ZZCOF and removed
+ * before and after; the policy the salon had is put back.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
+
+import { DateTime } from 'luxon';
+
+import { cardLinkToken, maskEmail, maskPhone, sendCardCode, verifyCardCode } from '../api/_lib/card-codes.js';
+import { releaseHold } from '../api/_lib/card-hold.js';
+import { pool } from '../api/_lib/db.js';
+import { ensureSchema } from '../api/_lib/ensure-schema.js';
+import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
+import { StripeError, setStripeTransport } from '../api/_lib/stripe.js';
+import appointmentRoute from '../api/appointment.js';
+import enquiry from '../api/enquiry.js';
+import services from '../api/services.js';
+
+const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
+takeTurnsWithCardFixtures();
+const SLUG = 'zz-cof-m';
+const POLICY = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
+const CHECKOUT_URL = 'https://checkout.stripe.test/c/pay/cs_zz_cof_m';
+const SESSION = 'cs_zz_cof_m';
+const SAVED_PM = 'pm_zz_cof_saved';
+const NEW_PM = 'pm_zz_cof_new';
+const CARD_DOWN = 'Online booking is unavailable right now. Please call 813.654.2055.';
+const SENDERS = ['RESEND_API_KEY', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET', 'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'SESSION_SECRET'];
+
+/** Clears every key that could reach a real provider, and puts them back. */
+function quietEnv() {
+  const saved = Object.fromEntries(SENDERS.map((k) => [k, process.env[k]]));
+  for (const k of SENDERS) delete process.env[k];
+  // Signs the card links; a test value, never a real one.
+  process.env.SESSION_SECRET = 'zz-cof-link-secret';
+  return () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  };
+}
+
+/** Every email the app tries to send is kept here; the client is a stand-in, so nothing leaves. */
+function mailbox() {
+  const mails = [];
+  const savedClient = globalThis.__synergyResend;
+  process.env.RESEND_API_KEY = 're_test_zz';
+  globalThis.__synergyResend = { emails: { send: async (m) => { mails.push(m); return { data: { id: 'zz' }, error: null }; } } };
+  return { mails, restore() { globalThis.__synergyResend = savedClient; } };
+}
+
+function callRoute(route, url, body, method = 'POST') {
+  return new Promise((resolve) => {
+    const out = {
+      statusCode: 200, headers: {},
+      status(c) { this.statusCode = c; return this; },
+      setHeader(k, v) { this.headers[k.toLowerCase()] = v; return this; },
+      end(text) { resolve({ status: this.statusCode, body: text ? JSON.parse(text) : null }); },
+    };
+    route({ method, url, headers: { host: 'localhost', origin: 'http://localhost' }, body }, out);
+  });
+}
+
+const page = (a, extra = '') => `/api/appointment?salon=synergy&ref=${a.ref}&t=${encodeURIComponent(a.manage_token)}${extra}`;
+const get = (a, extra) => callRoute(appointmentRoute, page(a, extra), undefined, 'GET');
+const post = (a, body, extra) => callRoute(appointmentRoute, page(a, extra), body, 'POST');
+
+async function cleanup(db) {
+  await db.query(`DELETE FROM card_codes WHERE appointment_id IN (SELECT id FROM appointments WHERE guest_email LIKE 'zz-cof-%')
+                     OR contact_id IN (SELECT id FROM contacts WHERE email LIKE 'zz-cof-%')`);
+  await db.query("DELETE FROM message_sends WHERE to_email LIKE 'zz-cof-%'");
+  await db.query("DELETE FROM appointments WHERE guest_email LIKE 'zz-cof-%'");
+  await db.query("DELETE FROM contacts WHERE email LIKE 'zz-cof-%'");
+  await db.query("DELETE FROM stylist_hours WHERE stylist_id IN (SELECT id FROM stylists WHERE slug LIKE 'zz-cof-%')");
+  await db.query("DELETE FROM stylist_services WHERE stylist_id IN (SELECT id FROM stylists WHERE slug LIKE 'zz-cof-%')");
+  await db.query("DELETE FROM stylists WHERE slug LIKE 'zz-cof-%'");
+  await db.query("DELETE FROM staff_users WHERE email LIKE 'zz-cof-%'");
+}
+
+async function setup(db) {
+  await ensureSchema();
+  const { rows: [t] } = await db.query(
+    "SELECT id, slug, name, timezone, to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy FROM tenants WHERE slug = 'synergy'",
+  );
+  const { rows: [u] } = await db.query(
+    `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at, google_ics)
+     VALUES ($1, 'zz-cof-m@example.com', 'x', 'ZZ Cof M', 'stylist', now(), 'x') RETURNING id`, [t.id]);
+  const { rows: [s] } = await db.query(
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
+     VALUES ($1, $2, 'ZZ Cof M', $3, true, '{"lunch": false}'::jsonb) RETURNING id`, [t.id, SLUG, u.id]);
+  await db.query(
+    `INSERT INTO stylist_services (stylist_id, service_id)
+     SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [s.id, t.id]);
+  for (let d = 0; d <= 6; d += 1) {
+    await db.query("INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1, $2, '07:00', '21:00')", [s.id, d]);
+  }
+  await db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid', [t.id, JSON.stringify(POLICY)]);
+  setGoogleReaderForTests(async () => []);
+  return { tenant: { ...t, noshow_policy: POLICY }, saved: t.noshow_policy };
+}
+
+const restorePolicy = (db, tenantId, p) => db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid',
+  [tenantId, p ? JSON.stringify(p) : null]);
+
+/** A stand-in Stripe: the customer, the Checkout, and the finished session naming `state.forAppointment`. */
+function stripe(state) {
+  setStripeTransport(async (method, path, params) => {
+    state.calls.push({ method, path, params });
+    if (state.down) throw new StripeError('Stripe is having a moment', { status: 500 });
+    if (path === '/customers') return { id: 'cus_zz_cof_m' };
+    if (method === 'POST' && path === '/checkout/sessions') {
+      state.metadata = params.metadata;
+      state.successUrl = params.success_url;
+      return { id: SESSION, url: CHECKOUT_URL };
+    }
+    if (method === 'GET' && path === `/checkout/sessions/${SESSION}`) {
+      return {
+        id: SESSION, object: 'checkout.session', mode: 'setup', status: 'complete',
+        metadata: { ...state.metadata, ...(state.forAppointment ? { appointment_id: state.forAppointment } : {}) },
+        setup_intent: {
+          id: 'seti_zz_cof_m', status: 'succeeded', metadata: state.metadata,
+          payment_method: { id: NEW_PM, card: { brand: 'mastercard', last4: '4444', exp_month: 9, exp_year: 2032 } },
+        },
+      };
+    }
+    throw new Error(`unexpected Stripe call ${method} ${path}`);
+  });
+}
+
+/** A booking held for a card through the survey, with its manage token. */
+async function hold(db, tenant, { email, name = 'ZZ Cof Manage', phone, session, hour, days = 12 }) {
+  const day = DateTime.now().setZone(tenant.timezone).plus({ days }).set({ hour, minute: 0, second: 0, millisecond: 0 });
+  const r = await callRoute(enquiry, '/api/enquiry?salon=synergy', {
+    sessionId: session, name, email, phone, complete: true, stylistSlug: SLUG,
+    serviceLabel: "Women's cut", services: ["Women's cut"],
+    month: day.toFormat('LLLL yyyy'), day: String(day.day), time: day.toFormat('h:mm a'),
+  });
+  assert.equal(r.body.cardRequired, true, `the booking is held for a card (${JSON.stringify(r.body)})`);
+  const { rows: [a] } = await db.query(
+    `SELECT id, ref, manage_token, contact_id, hold_until FROM appointments
+      WHERE guest_email = $1 ORDER BY created_at DESC LIMIT 1`, [email]);
+  return a;
+}
+
+/** The client's card on their record, as an earlier visit left it. */
+const saveCardOnContact = (db, contactId, { year = new Date().getUTCFullYear() + 2 } = {}) => db.query(
+  `UPDATE contacts SET card_pm_id = $2, card_brand = 'visa', card_last4 = '4242', card_exp_month = 8,
+                       card_exp_year = $3, card_saved_at = now(), card_on_file = true
+    WHERE id = $1::uuid`, [contactId, SAVED_PM, year]);
+
+const row = async (db, id) => (await db.query(
+  `SELECT status, hold_until, card_pm_id, card_brand, card_last4, card_source, consent_at, policy,
+          to_jsonb(appointments) ->> 'hold_extended_at' AS hold_extended_at
+     FROM appointments WHERE id = $1`, [id])).rows[0];
+const confirmations = (box, email) => box.mails.filter((m) => [].concat(m.to).includes(email) && /^You are booked in/.test(m.subject)).length;
+const codeIn = (mail) => (String(mail.text || mail.html).match(/\b(\d{6})\b/) || [])[1];
+const leaks = (body) => ['visa', '4242', 'brand', 'last4', 'expmonth', SAVED_PM].filter((w) => JSON.stringify(body).toLowerCase().includes(w.toLowerCase()));
+
+test('masks say where a code went without saying the address', () => {
+  assert.equal(maskEmail('jane.doe@gmail.com'), 'j•••@g•••.com');
+  assert.equal(maskEmail('a@mail.example.co.uk'), 'a•••@m•••.uk');
+  assert.equal(maskPhone('8135550170'), '•••-0170');
+});
+
+test('/api/services says which stylists the policy covers and what a guest agrees to', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const { tenant, saved } = await setup(db);
+  try {
+    const on = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
+    assert.deepEqual(on.body.salon.cardPolicy.stylists, [SLUG]);
+    assert.match(on.body.salon.cardPolicy.consentText, /\$25 if you miss your appointment or cancel less than 24 hours/);
+    await restorePolicy(db, tenant.id, null);
+    const off = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
+    assert.equal(off.body.salon.cardPolicy, null);
+  } finally {
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('Add a new card: a URL on a live hold, the hold extended once, and 409 once released', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const a = await hold(db, tenant, { email: 'zz-cof-m1@example.com', phone: '8135550171', session: 'zzcofm01', hour: 9 });
+
+    // Opening the card step gives the guest a fresh hold, once.
+    await db.query("UPDATE appointments SET hold_until = now() + interval '5 minutes' WHERE id = $1", [a.id]);
+    const opened = await get(a, '&card=choose');
+    assert.equal(opened.status, 200);
+    assert.equal(opened.body.cardSaved, false);
+    assert.equal(opened.body.canUseSavedCard, false, 'no card on file yet');
+    const extended = await row(db, a.id);
+    assert.ok(new Date(extended.hold_until).getTime() > Date.now() + 34 * 60000, 'extended to the online hold');
+    assert.ok(extended.hold_extended_at, 'and marked extended');
+    assert.equal(new Date(opened.body.holdUntil).getTime(), new Date(extended.hold_until).getTime());
+    assert.match(opened.body.consentText, /\$25/);
+    await db.query("UPDATE appointments SET hold_until = now() + interval '5 minutes' WHERE id = $1", [a.id]);
+    await get(a, '&card=choose');
+    const once = await row(db, a.id);
+    assert.ok(new Date(once.hold_until).getTime() < Date.now() + 6 * 60000, 'not extended a second time');
+
+    const r = await post(a, { action: 'card' });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.url, CHECKOUT_URL);
+    assert.match(state.successUrl, /&card=saved&cs=\{CHECKOUT_SESSION_ID\}$/, 'Stripe sends the session back');
+
+    await releaseHold(db, a.id, 'no card saved');
+    const gone = await post(a, { action: 'card' });
+    assert.equal(gone.status, 409);
+    assert.equal(gone.body.code, 'HOLD_RELEASED');
+  } finally {
+    setStripeTransport(null);
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('a failed Checkout gives the time back and tells the guest to call the salon', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const a = await hold(db, tenant, { email: 'zz-cof-m2@example.com', phone: '8135550172', session: 'zzcofm02', hour: 10 });
+    state.down = true;
+    const r = await post(a, { action: 'card' });
+    assert.equal(r.status, 503);
+    assert.equal(r.body.code, 'card_unavailable');
+    assert.equal(r.body.error, CARD_DOWN);
+    const after = await row(db, a.id);
+    assert.equal(after.status, 'cancelled', 'the time is given back');
+  } finally {
+    setStripeTransport(null);
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('coming back from Stripe confirms the card from Stripe, only for this appointment', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const email = 'zz-cof-m3@example.com';
+    const a = await hold(db, tenant, { email, phone: '8135550173', session: 'zzcofm03', hour: 11 });
+    const b = await hold(db, tenant, { email: 'zz-cof-m3b@example.com', phone: '8135550183', session: 'zzcofm03b', hour: 13 });
+    assert.equal((await post(a, { action: 'card' })).status, 200);
+
+    // Somebody else's session id on this booking's page confirms nothing.
+    const other = await get(b, `&card=saved&cs=${SESSION}`);
+    assert.equal(other.status, 200);
+    assert.equal(other.body.cardSaved, false);
+    assert.ok((await row(db, b.id)).hold_until, 'still held');
+    assert.ok((await row(db, a.id)).hold_until, 'and the other booking untouched');
+
+    const back = await get(a, `&card=saved&cs=${SESSION}`);
+    assert.equal(back.status, 200);
+    assert.equal(back.body.cardSaved, true);
+    const after = await row(db, a.id);
+    assert.equal(after.hold_until, null);
+    assert.equal(after.card_pm_id, NEW_PM);
+    assert.equal(after.card_source, 'new');
+    assert.equal(confirmations(box, email), 1);
+    // Polling again (or the webhook arriving later) changes nothing.
+    assert.equal((await get(a, `&card=saved&cs=${SESSION}`)).body.cardSaved, true);
+    assert.equal(confirmations(box, email), 1, 'still one confirmation');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('a code goes to the address on record, locks after five wrong tries, and works once', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const typed = 'zz-cof-m4-typed@example.com';
+    const record = 'zz-cof-m4@example.com';
+    const a = await hold(db, tenant, { email: typed, phone: '8135550174', session: 'zzcofm04', hour: 14 });
+    // The client on record has another address, and a card saved last time.
+    await db.query('UPDATE contacts SET email = $2 WHERE id = $1::uuid', [a.contact_id, record]);
+    await saveCardOnContact(db, a.contact_id);
+
+    // Nothing about the card before a code.
+    const before = await get(a, '&card=choose');
+    assert.equal(before.body.canUseSavedCard, true);
+    assert.deepEqual(leaks(before.body), [], 'GET says nothing of the card');
+    const early = await post(a, { action: 'card-use' });
+    assert.equal(early.status, 403);
+    assert.deepEqual(leaks(early.body), []);
+    assert.equal((await row(db, a.id)).card_pm_id, null);
+
+    const sent = await post(a, { action: 'card-code' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.equal(sent.body.channel, 'email');
+    assert.equal(sent.body.hint, 'z•••@e•••.com');
+    assert.deepEqual(leaks(sent.body), []);
+    assert.equal(box.mails.length, 1);
+    assert.deepEqual([].concat(box.mails[0].to), [record], 'to the record, never the typed address');
+    const code = codeIn(box.mails[0]);
+    assert.match(code, /^\d{6}$/);
+    const { rows: [stored] } = await db.query('SELECT code_hash FROM card_codes WHERE appointment_id = $1', [a.id]);
+    assert.ok(!stored.code_hash.includes(code), 'only a hash is kept');
+
+    const wrong = code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i += 1) {
+      const r = await post(a, { action: 'card-verify', code: wrong });
+      assert.equal(r.status, 400);
+      assert.equal(r.body.error, "That code didn't match.");
+      assert.deepEqual(leaks(r.body), []);
+    }
+    const locked = await post(a, { action: 'card-verify', code });
+    assert.equal(locked.status, 400, 'the sixth try is refused even when right');
+    assert.deepEqual(leaks(locked.body), []);
+    assert.equal((await post(a, { action: 'card-use' })).status, 403, 'and proves nothing');
+
+    // A fresh code works, once.
+    assert.equal((await post(a, { action: 'card-code' })).status, 200);
+    const fresh = codeIn(box.mails[1]);
+    const ok = await post(a, { action: 'card-verify', code: fresh });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body.card, { brand: 'visa', last4: '4242', expMonth: 8, expYear: new Date().getUTCFullYear() + 2 });
+    const twice = await post(a, { action: 'card-verify', code: fresh });
+    assert.equal(twice.status, 400, 'a code is used once');
+
+    const used = await post(a, { action: 'card-use' });
+    assert.equal(used.status, 200, JSON.stringify(used.body));
+    assert.equal(used.body.cardSaved, true);
+    const after = await row(db, a.id);
+    assert.equal(after.card_pm_id, SAVED_PM);
+    assert.equal(after.card_brand, 'visa');
+    assert.equal(after.card_last4, '4242');
+    assert.equal(after.card_source, 'saved_code');
+    assert.equal(after.hold_until, null, 'the hold is cleared');
+    assert.ok(Date.now() - new Date(after.consent_at) < 60000, 'consent is now');
+    assert.equal(after.policy.feeCents, 2500, 'and what it said');
+    assert.match(after.policy.consent, /\$25/);
+    assert.equal(confirmations(box, typed), 1, 'one confirmation');
+    assert.equal((await post(a, { action: 'card-use' })).status, 409, 'nothing more to confirm');
+    assert.equal(confirmations(box, typed), 1);
+
+    // Three codes an hour.
+    const b = await hold(db, tenant, { email: 'zz-cof-m4b@example.com', phone: '8135550184', session: 'zzcofm04b', hour: 16 });
+    await saveCardOnContact(db, b.contact_id);
+    for (let i = 0; i < 3; i += 1) assert.equal((await post(b, { action: 'card-code' })).status, 200);
+    assert.equal((await post(b, { action: 'card-code' })).status, 429);
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('sendCardCode and verifyCardCode directly: the record, the hash, and nothing before a match', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe({ calls: [] });
+    const a = await hold(db, tenant, { email: 'zz-cof-m5-typed@example.com', phone: '8135550175', session: 'zzcofm05', hour: 15 });
+    await db.query("UPDATE contacts SET email = 'zz-cof-m5@example.com' WHERE id = $1::uuid", [a.contact_id]);
+    await saveCardOnContact(db, a.contact_id);
+    const out = await sendCardCode(db, tenant, a);
+    assert.deepEqual(out, { channel: 'email', hint: 'z•••@e•••.com' });
+    assert.deepEqual([].concat(box.mails[0].to), ['zz-cof-m5@example.com']);
+    await assert.rejects(verifyCardCode(db, a, '12345x'), (e) => e.status === 400 && !/visa|4242/.test(e.message));
+    const card = await verifyCardCode(db, a, codeIn(box.mails[0]));
+    assert.equal(card.last4, '4242');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('a signed link shows the card without a code; a tampered or expired one is refused', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe({ calls: [] });
+    const email = 'zz-cof-m6@example.com';
+    const a = await hold(db, tenant, { email, phone: '8135550176', session: 'zzcofm06', hour: 12 });
+    await saveCardOnContact(db, a.contact_id);
+    const good = cardLinkToken(a.id, new Date(Date.now() + 3600000));
+    const tampered = `${good.slice(0, -2)}${good.endsWith('AA') ? 'BB' : 'AA'}`;
+    const expired = cardLinkToken(a.id, new Date(Date.now() - 1000));
+    const forOther = cardLinkToken('00000000-0000-4000-8000-000000000000', new Date(Date.now() + 3600000));
+
+    for (const bad of [tampered, expired, forOther]) {
+      const r = await get(a, `&c=${encodeURIComponent(bad)}`);
+      assert.equal(r.status, 200);
+      assert.equal(r.body.linkValid, false);
+      assert.deepEqual(leaks(r.body), [], 'no card through a bad link');
+      const use = await post(a, { action: 'card-use', c: bad });
+      assert.equal(use.status, 403);
+      assert.deepEqual(leaks(use.body), []);
+    }
+    assert.equal((await row(db, a.id)).card_pm_id, null);
+
+    const shown = await get(a, `&c=${encodeURIComponent(good)}`);
+    assert.equal(shown.body.linkValid, true);
+    assert.deepEqual(shown.body.savedCard, { brand: 'visa', last4: '4242', expMonth: 8, expYear: new Date().getUTCFullYear() + 2 });
+    const used = await post(a, { action: 'card-use', c: good });
+    assert.equal(used.status, 200, JSON.stringify(used.body));
+    const after = await row(db, a.id);
+    assert.equal(after.card_source, 'saved_link');
+    assert.equal(after.hold_until, null);
+    assert.equal(confirmations(box, email), 1);
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('the late-cancel fee shows 23 hours before and not 25, and cancelling inside it asks first', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe({ calls: [] });
+    const a = await hold(db, tenant, { email: 'zz-cof-m7@example.com', phone: '8135550177', session: 'zzcofm07', hour: 17 });
+    await saveCardOnContact(db, a.contact_id);
+    const link = cardLinkToken(a.id, new Date(Date.now() + 3600000));
+    assert.equal((await post(a, { action: 'card-use', c: link })).status, 200);
+    const at = async (hours) => db.query(
+      `UPDATE appointments SET starts_at = now() + make_interval(hours => $2::int),
+              during = tstzrange(now() + make_interval(hours => $2::int),
+                                 now() + make_interval(hours => $2::int, mins => duration_min + buffer_min), '[)')
+        WHERE id = $1::uuid`, [a.id, hours]);
+    await at(25);
+    assert.equal((await get(a)).body.lateCancelFeeCents, null);
+    await at(23);
+    assert.equal((await get(a)).body.lateCancelFeeCents, 2500, "from the appointment's own policy");
+
+    const asked = await callRoute(appointmentRoute, page(a), undefined, 'DELETE');
+    assert.equal(asked.status, 409);
+    assert.equal(asked.body.code, 'LATE_CANCEL');
+    assert.equal(asked.body.feeCents, 2500);
+    assert.equal((await row(db, a.id)).status, 'booked', 'not cancelled until the guest has seen the fee');
+    const done = await callRoute(appointmentRoute, page(a, '&late=ok'), undefined, 'DELETE');
+    assert.equal(done.status, 200);
+    assert.equal((await row(db, a.id)).status, 'cancelled');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});

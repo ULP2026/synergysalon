@@ -84,6 +84,35 @@
     </div>
   </section>
 
+  <!-- Card on file: a booking under the salon's no-show policy is held until
+       a card is saved. The saved card's details are shown only after a code
+       sent to the client on record, or through a link the salon sent. -->
+  <section id="cardStep" class="card hidden" aria-labelledby="cardTitle">
+    <h2 id="cardTitle">Save a card to confirm</h2>
+    <p class="muted" id="cardConsent" style="margin:-6px 0 14px"></p>
+    <div id="cardChoose" class="actions">
+      <button type="button" class="btn hidden" id="useSaved">Use my card on file</button>
+      <button type="button" class="btn quiet" id="addCard">Add a new card</button>
+    </div>
+    <div id="cardCode" class="hidden">
+      <p id="codeSent" style="margin:0 0 10px"></p>
+      <label for="codeBox" class="muted" style="display:block;font-size:14px;margin-bottom:6px">Code</label>
+      <div class="actions">
+        <input id="codeBox" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*"
+               style="height:44px;width:9em;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;letter-spacing:.2em">
+        <button type="button" class="btn" id="codeCheck">Check code</button>
+        <button type="button" class="btn quiet" id="codeAgain">Send a new code</button>
+      </div>
+    </div>
+    <div id="cardConfirm" class="hidden">
+      <p id="cardShown" style="margin:0 0 14px;font-weight:600"></p>
+      <div class="actions">
+        <button type="button" class="btn" id="cardUse">Use this card</button>
+        <button type="button" class="btn quiet" id="cardOther">Add a new card instead</button>
+      </div>
+    </div>
+  </section>
+
   <section id="move" class="card hidden" aria-labelledby="moveTitle">
     <h2 id="moveTitle">Pick a new time</h2>
     <p class="muted" id="moveSub" style="margin:-6px 0 12px">Same stylist, same services. Times shown are open right now.</p>
@@ -131,34 +160,163 @@
       body: body ? JSON.stringify(body) : undefined,
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
-        if (!r.ok) throw new Error(d.error || 'Something went wrong. Please call the salon.');
+        if (!r.ok) {
+          var err = new Error(d.error || 'Something went wrong. Please call the salon.');
+          err.code = d.code;
+          throw err;
+        }
         return d;
       });
     });
   }
 
+  // Card on file: where the guest arrived from. card=choose is the website's
+  // card step, card=saved and cs= the way back from Stripe, card=cancelled
+  // Stripe's Back button, and c= a link the salon sent to their own record.
+  var step = q.get('card') || '', session = q.get('cs') || '', link = q.get('c') || '';
+  var SALON_PHONE = '813.654.2055';
+  function held() { return appt && appt.status === 'booked' && appt.holdUntil && !appt.cardSaved; }
+  function linkArg() { return link ? '&c=' + encodeURIComponent(link) : ''; }
+  function clock(iso) { return fmt(iso, { hour: 'numeric', minute: '2-digit' }); }
+  var BRANDS = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover' };
+  function cardText(c) {
+    var name = BRANDS[c.brand] || (c.brand ? c.brand.charAt(0).toUpperCase() + c.brand.slice(1) : 'Card');
+    return name + ' •••• ' + c.last4 + ', expires '
+      + String(c.expMonth).padStart(2, '0') + '/' + String(c.expYear).slice(-2) + '. Use this card?';
+  }
+
   function paint() {
     var past = new Date(appt.startsAt) <= new Date();
     var off = appt.status === 'cancelled';
-    $('title').textContent = off ? 'This appointment is cancelled' : 'Your appointment';
+    var waiting = held();
+    $('title').textContent = off ? 'This appointment is cancelled'
+      : waiting ? 'Save a card to finish booking' : 'Your appointment';
     $('lede').textContent = off
       ? 'Nothing more to do. We would love to see you another time.'
       : past ? 'This appointment has already started or passed.'
-        : 'Need a different time? You can move or cancel it here.';
-    $('status').textContent = off ? 'Cancelled' : past ? 'Past' : 'Booked';
-    $('status').className = 'status ' + (off ? 'off' : past ? '' : 'ok');
+        : waiting ? 'Your time is held until ' + clock(appt.holdUntil) + '. Save a card to confirm it.'
+          : 'Need a different time? You can move or cancel it here.';
+    $('status').textContent = off ? 'Cancelled' : past ? 'Past' : waiting ? 'Held' : 'Booked';
+    $('status').className = 'status ' + (off ? 'off' : past || waiting ? '' : 'ok');
     $('when').textContent = whenText(appt.startsAt);
     $('service').textContent = appt.service;
     $('stylist').textContent = appt.stylist;
     $('actions').classList.toggle('hidden', off || past);
+    // A held time is confirmed by its card first; it can still be cancelled.
+    $('moveBtn').classList.toggle('hidden', waiting);
     $('view').classList.remove('hidden');
+    paintCard();
+  }
+
+  function cardPart(which) {
+    ['cardChoose', 'cardCode', 'cardConfirm'].forEach(function (id) { $(id).classList.toggle('hidden', id !== which); });
+  }
+  function paintCard() {
+    var waiting = held() && new Date(appt.startsAt) > new Date();
+    $('cardStep').classList.toggle('hidden', !waiting);
+    if (!waiting) return;
+    $('cardConsent').textContent = appt.consentText || '';
+    $('useSaved').classList.toggle('hidden', !appt.canUseSavedCard);
+    if (!shownCard) cardPart('cardChoose');
+  }
+  var shownCard = null;
+  function showConfirm(c) {
+    shownCard = c;
+    $('cardShown').textContent = cardText(c);
+    cardPart('cardConfirm');
+  }
+
+  // Back from Stripe: the server reads the card from Stripe itself (the
+  // webhook may arrive later), so ask every 2 seconds for up to 30.
+  function waitForCard(tries) {
+    if (appt.cardSaved) { paint(); say('You’re booked. Your card is saved and we have emailed you the details.'); return; }
+    if (appt.status === 'cancelled') {
+      paint();
+      say('Your held time was released before your card was saved. Nothing has been charged. Please book again, or call ' + SALON_PHONE + '.', true);
+      return;
+    }
+    if (tries >= 15) {
+      paint();
+      say('We are still confirming your card. You will get an email once it is done. Questions? Call ' + SALON_PHONE + '.');
+      return;
+    }
+    setTimeout(function () {
+      call('GET', '&card=saved&cs=' + encodeURIComponent(session)).then(function (d) { appt = d; waitForCard(tries + 1); })
+        .catch(function () { waitForCard(tries + 1); });
+    }, 2000);
   }
 
   function load() {
     if (!ref || !token) { $('lede').textContent = ''; say('This link is not complete. Please use the link in your email.', true); return; }
-    call('GET').then(function (d) { appt = d; paint(); })
-      .catch(function (e) { $('lede').textContent = ''; say(e.message, true); });
+    var back = step === 'saved' && session;
+    var extra = (step === 'choose' ? '&card=choose' : back ? '&card=saved&cs=' + encodeURIComponent(session) : '') + linkArg();
+    if (back) { $('title').textContent = 'Saving your card'; $('lede').textContent = 'One moment while we confirm it.'; }
+    call('GET', extra).then(function (d) {
+      appt = d;
+      zone = d.timezone || zone;
+      if (back) { waitForCard(0); return; }
+      paint();
+      if (link && d.linkValid === false) say('This link has expired. You can still add a new card, or use the one on file with a code.', true);
+    }).catch(function (e) { $('lede').textContent = ''; say(e.message, true); });
   }
+
+  function cardFailed(e) {
+    say(e.message, true);
+    // The time may have gone (released, or given back when the card step
+    // could not be offered): show the booking as it is now.
+    if (e.code === 'HOLD_RELEASED' || e.code === 'card_unavailable' || e.code === 'CARD_SAVED') {
+      call('GET').then(function (d) { appt = d; shownCard = null; paint(); }).catch(function () {});
+    }
+  }
+  function busy(b, on, label) { b.disabled = on; if (label) b.textContent = label; }
+
+  function addCard() {
+    var b = this;
+    busy(b, true);
+    call('POST', '', { action: 'card' }).then(function (d) { location.href = d.url; })
+      .catch(function (e) { busy(b, false); cardFailed(e); });
+  }
+  $('addCard').onclick = addCard;
+  $('cardOther').onclick = addCard;
+
+  function sendCode(b) {
+    busy(b, true);
+    call('POST', '', { action: 'card-code' }).then(function (d) {
+      busy(b, false);
+      $('codeSent').textContent = 'We sent a code to ' + d.hint + '. Enter it here.';
+      $('codeBox').value = '';
+      cardPart('cardCode');
+      $('codeBox').focus();
+    }).catch(function (e) { busy(b, false); cardFailed(e); });
+  }
+  $('useSaved').onclick = function () {
+    quiet();
+    // A link the salon sent to the client's own record already proves who
+    // they are, so the card is shown without a code.
+    if (appt.savedCard) { showConfirm(appt.savedCard); return; }
+    sendCode(this);
+  };
+  $('codeAgain').onclick = function () { quiet(); sendCode(this); };
+  $('codeCheck').onclick = function () {
+    var b = this;
+    busy(b, true);
+    call('POST', '', { action: 'card-verify', code: $('codeBox').value.trim() }).then(function (d) {
+      busy(b, false);
+      quiet();
+      showConfirm(d.card);
+    }).catch(function (e) { busy(b, false); cardFailed(e); });
+  };
+  $('codeBox').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('codeCheck').click(); });
+  $('cardUse').onclick = function () {
+    var b = this;
+    busy(b, true, 'Confirming…');
+    call('POST', '', link ? { action: 'card-use', c: link } : { action: 'card-use' }).then(function (d) {
+      appt = d;
+      shownCard = null;
+      paint();
+      say('You’re booked. We have emailed you the details.');
+    }).catch(function (e) { cardFailed(e); }).then(function () { busy(b, false, 'Use this card'); });
+  };
 
   // The next four weeks of open times, asked for once when the picker opens.
   function openMove() {
@@ -229,15 +387,27 @@
   };
 
   $('cancelBtn').onclick = function () {
-    if (!confirm('Cancel your appointment on ' + whenText(appt.startsAt) + '?')) return;
+    // Inside the window the guest agreed to, the fee is said before anything
+    // is cancelled, from the policy kept on their booking.
+    var fee = appt.lateCancelFeeCents;
+    var ask = 'Cancel your appointment on ' + whenText(appt.startsAt) + '?'
+      + (fee ? '\n\nCancelling now carries a $' + (fee / 100).toFixed(2) + ' fee, as agreed when you saved your card.' : '');
+    if (!confirm(ask)) return;
     var b = this;
     b.disabled = true;
-    call('DELETE').then(function (d) {
-      appt = d;
-      $('move').classList.add('hidden');
-      paint();
-      say('Your appointment is cancelled. We have let the salon know.');
-    }).catch(function (e) { say(e.message, true); b.disabled = false; });
+    function cancel(late) {
+      return call('DELETE', late ? '&late=ok' : '').then(function (d) {
+        appt = d;
+        $('move').classList.add('hidden');
+        paint();
+        say('Your appointment is cancelled. We have let the salon know.');
+      });
+    }
+    cancel(!!fee).catch(function (e) {
+      // The window began while the page was open: ask again, with the fee.
+      if (e.code === 'LATE_CANCEL' && confirm(e.message + '\n\nCancel anyway?')) return cancel(true);
+      throw e;
+    }).catch(function (e) { say(e.message, true); }).then(function () { b.disabled = false; });
   };
 
   load();

@@ -2,9 +2,15 @@
 import { websiteHours } from './_lib/hours.js';
 import { query } from './_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional } from './_lib/google-busy.js';
+import { consentText, policyFrom } from './_lib/noshow-policy.js';
 import { stylistPhoto } from './_lib/stylist-photos.js';
 import { handler, json } from './_lib/http.js';
 import { tenantForRequest } from './_lib/tenant.js';
+
+function cardPolicyOf(tenant) {
+  const policy = policyFrom(tenant.noshow_policy);
+  return policy ? { consentText: consentText(policy, tenant.name), stylists: policy.stylists } : null;
+}
 
 export default handler({
   async GET(req, res) {
@@ -71,7 +77,13 @@ export default handler({
 
     return json(res, 200, {
       // The hours for the website's "Open today" (2026-11-06), written as it writes them.
-      salon: { name: tenant.name, timezone: tenant.timezone, hours: websiteHours(tenant.hours) },
+      salon: {
+        name: tenant.name, timezone: tenant.timezone, hours: websiteHours(tenant.hours),
+        // Card on file: the line the survey shows under Book Me Now! while the
+        // chosen stylist is covered (null: every stylist), in the words the
+        // guest agrees to. Null when the policy is off.
+        cardPolicy: cardPolicyOf(tenant),
+      },
       services: services.rows.map((s) => ({
         slug: s.slug,
         name: s.name,

@@ -165,7 +165,7 @@ test('startCardCheckout makes the Stripe customer once and a Checkout the hold o
     await startCardCheckout(db, t, a.id, { origin: 'https://zz.example' });
     assert.equal(calls.filter((c) => c.path === '/customers').length, 1, 'the Stripe customer is made once');
     const session = calls.find((c) => c.path === '/checkout/sessions');
-    assert.match(session.params.success_url, /^https:\/\/zz\.example\/appointment\?ref=.+&t=.+&card=saved$/);
+    assert.match(session.params.success_url, /^https:\/\/zz\.example\/appointment\?ref=.+&t=.+&card=saved&cs=\{CHECKOUT_SESSION_ID\}$/);
     assert.match(session.params.cancel_url, /&card=cancelled$/);
     assert.match(session.params.custom_text.submit.message, /\$25/);
     assert.match(session.headers['Idempotency-Key'], new RegExp(`^cs-${a.id}-`));

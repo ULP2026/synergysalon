@@ -2,8 +2,13 @@
  * /api/appointment?ref=…&t=… — what a guest can do with their own booking.
  *
  *   GET     look it up
+ *   POST    finish a booking held for a card (card on file): { action }
+ *           'card'         Stripe's page for a new card
+ *           'card-code'    a code to the client on record, to reuse their card
+ *           'card-verify'  check that code ({ code })
+ *           'card-use'     attach the saved card, after a code or with { c }
  *   PATCH   reschedule
- *   DELETE  cancel
+ *   DELETE  cancel (inside the policy's window, only with &late=ok)
  *
  * There are no accounts. The token from the confirmation email is the
  * credential, which is the right trade for a salon: an account nobody wants
@@ -13,8 +18,14 @@
 import { DateTime } from 'luxon';
 
 import { availableSlots } from './_lib/availability.js';
+import { readCardLink, sendCardCode, useSavedCard, verifyCardCode } from './_lib/card-codes.js';
+import {
+  confirmCheckoutSession, consentFor, extendHoldOnce, isHeld, lateCancelFeeCents, publicOrigin,
+  releaseHold, savedCardFor, startCardCheckout,
+} from './_lib/card-hold.js';
 import { CLIENT_PRICES } from './_lib/config.js';
-import { EXCLUSION_VIOLATION, transaction } from './_lib/db.js';
+import { EXCLUSION_VIOLATION, pool, transaction } from './_lib/db.js';
+import { stripeReady } from './_lib/stripe.js';
 import { sendCancellation, sendReschedule } from './_lib/email.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
 import {
@@ -84,6 +95,34 @@ function present(appt) {
   };
 }
 
+// The salon's own number, never Karen's: the guest is being told to call a person.
+const CARD_DOWN = 'Online booking is unavailable right now. Please call 813.654.2055.';
+
+/**
+ * The card step's part of the page. The saved card's brand and last four are
+ * here only with a valid signed link (`withCard`); without one the page learns
+ * only that a card could be used, and sees it after a code.
+ */
+async function cardFields(db, tenant, appt, { withCard = false, linkGiven = false } = {}) {
+  const held = isHeld(appt);
+  const saved = held ? await savedCardFor(db, appt.contact_id) : null;
+  return {
+    cardSaved: Boolean(appt.card_pm_id),
+    holdUntil: held ? appt.hold_until : null,
+    lateCancelFeeCents: lateCancelFeeCents(appt),
+    canUseSavedCard: Boolean(saved),
+    consentText: held ? consentFor(tenant, appt.stylist_slug) : null,
+    ...(linkGiven ? { linkValid: withCard } : {}),
+    ...(withCard && saved ? { savedCard: saved } : {}),
+  };
+}
+
+/** Only a booking still waiting for its card can be given one. */
+function assertHeld(appt) {
+  if (appt.card_pm_id) throw new HttpError(409, 'Your card is saved and you are booked.', 'CARD_SAVED');
+  if (!isHeld(appt)) throw new HttpError(409, 'Your held time was released. Please book again.', 'HOLD_RELEASED');
+}
+
 /** Past appointments are history: they can be read, but not moved or undone. */
 function assertChangeable(appt) {
   if (appt.status === 'cancelled') {
@@ -101,9 +140,35 @@ export default handler({
   async GET(req, res) {
     const tenant = await tenantForRequest(req);
     const url = new URL(req.url, 'http://localhost');
+    const step = url.searchParams.get('card');
+    const session = url.searchParams.get('cs') || '';
+    const link = url.searchParams.get('c');
+
+    if (step === 'choose' || (step === 'saved' && session)) {
+      // The token first: nothing below runs for somebody without the link.
+      const first = await load(pool(), req, tenant);
+      // Opening the card step: a fresh hold, once.
+      if (step === 'choose') await extendHoldOnce(pool(), first.id);
+      // Back from Stripe: the card is read from Stripe's copy of the session,
+      // and only if that session was made for this very booking. The webhook
+      // may come later or never; both run safely twice. The pool, never a
+      // client: confirmCard keeps its one released notice in its own
+      // transaction.
+      if (step === 'saved' && /^cs_[A-Za-z0-9_]{1,200}$/.test(session) && !first.card_pm_id) {
+        await confirmCheckoutSession(pool(), tenant, session, { appointmentId: first.id })
+          .catch((err) => console.error('card return not confirmed yet for', first.ref, err.message));
+      }
+    }
+
     return transaction(async (client) => {
       const appt = await load(client, req, tenant);
-      const out = present(appt);
+      const withCard = link != null && readCardLink(link, appt.id);
+      const out = {
+        ...present(appt),
+        // The page writes the hold's end on the salon's clock.
+        timezone: tenant.timezone,
+        ...await cardFields(client, tenant, appt, { withCard, linkGiven: link != null }),
+      };
       const from = url.searchParams.get('from');
       if (from && appt.status !== 'cancelled' && new Date(appt.starts_at) > new Date()) {
         const fromDate = requireDate(from, 'Start date');
@@ -131,6 +196,59 @@ export default handler({
       }
       return json(res, 200, out);
     });
+  },
+
+  // The card step. Every action needs the booking's own link (ref and token),
+  // and the saved card is reached only after a code or with a signed link.
+  async POST(req, res) {
+    const tenant = await tenantForRequest(req);
+    const body = await readJson(req);
+    const url = new URL(req.url, 'http://localhost');
+    const db = pool();
+    const appt = await load(db, req, tenant);
+    const action = String(body.action || '');
+
+    if (action === 'card') {
+      assertHeld(appt);
+      await extendHoldOnce(db, appt.id);
+      try {
+        if (!stripeReady()) throw new Error('Stripe is not set up');
+        const { url: checkout } = await startCardCheckout(db, tenant, appt.id, { origin: publicOrigin(req, tenant) });
+        return json(res, 200, { url: checkout });
+      } catch (err) {
+        // The guest is told to call, so the time goes back on sale rather
+        // than sitting held for somebody who cannot finish.
+        console.error('card step unavailable for', appt.ref, err.message);
+        await releaseHold(db, appt.id, 'card unavailable');
+        throw new HttpError(503, CARD_DOWN, 'card_unavailable');
+      }
+    }
+
+    if (action === 'card-code') {
+      assertHeld(appt);
+      if (!await savedCardFor(db, appt.contact_id)) {
+        throw new HttpError(409, 'There is no card on file to use. Please add a new card.', 'NO_SAVED_CARD');
+      }
+      return json(res, 200, await sendCardCode(db, tenant, appt));
+    }
+
+    if (action === 'card-verify') {
+      assertHeld(appt);
+      const card = await verifyCardCode(db, appt, body.code);
+      return json(res, 200, { card });
+    }
+
+    if (action === 'card-use') {
+      const link = body.c ?? url.searchParams.get('c');
+      if (link != null && !readCardLink(link, appt.id)) {
+        throw new HttpError(403, 'This link has expired. Please ask the salon for a new one, or add a new card.', 'BAD_LINK');
+      }
+      await useSavedCard(db, tenant, appt.id, { source: link != null ? 'saved_link' : 'saved_code' });
+      const now = await load(db, req, tenant);
+      return json(res, 200, { ...present(now), ...await cardFields(db, tenant, now) });
+    }
+
+    throw new HttpError(400, 'Unknown action.');
   },
 
   async PATCH(req, res) {
@@ -216,10 +334,22 @@ export default handler({
 
   async DELETE(req, res) {
     const tenant = await tenantForRequest(req);
+    const lateOk = new URL(req.url, 'http://localhost').searchParams.get('late') === 'ok';
 
     const appt = await transaction(async (client) => {
       const current = await load(client, req, tenant, { forUpdate: true });
       assertChangeable(current);
+      // Inside the window the guest agreed to, the fee is said before the
+      // booking is cancelled: the page shows it and asks again with late=ok.
+      const fee = lateCancelFeeCents(current);
+      if (fee != null && !lateOk) {
+        const hours = current.policy.windowHours;
+        const err = new HttpError(409,
+          `Cancelling less than ${hours} hours before your appointment carries a $${(fee / 100).toFixed(2)} fee.`,
+          'LATE_CANCEL');
+        err.extra = { feeCents: fee };
+        throw err;
+      }
       const { rows } = await client.query(
         `UPDATE appointments
             SET status = 'cancelled', cancelled_at = now(), updated_at = now()

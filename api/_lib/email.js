@@ -632,6 +632,23 @@ export async function sendPasswordReset({ name, email, link, minutes }, tenant =
   });
 }
 
+/**
+ * The code that lets a returning client reuse the card they saved (card on
+ * file). Sent only to the address on the client's record, never to one typed
+ * in the booking. Not an automation, and not kept in Email History, because it
+ * holds a working code.
+ */
+export function sendCardCodeEmail({ to, name, code, minutes }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  return send(shop, to, `Your ${shop.name} code`, {
+    heading: `Hi ${first(name)},`,
+    intro: `Your code is ${code}. Enter it on the booking page to use the card you saved with ${shop.name}. `
+      + `It works once, for ${minutes} minutes.`,
+    rows: [['Code', code]],
+    footnote: 'If you did not ask for this, ignore this email: your card is not used without the code.',
+  });
+}
+
 /** A sent welcome or reminder rebuilt from its log row (Email History), with a placeholder for the link that is never kept. */
 export function previewInvite(kept, tenant = {}) {
   return welcomeEmail({ ...kept, link: null }, tenant);

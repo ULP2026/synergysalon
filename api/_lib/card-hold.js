@@ -15,7 +15,7 @@ import { shopFrom } from './config.js';
 import { hasColumn } from './db.js';
 import { claimHoldReleased, manageUrl, sendConfirmation, sendHoldReleased } from './email.js';
 import { mirrorToGoogle } from './google-mirror.js';
-import { consentText, policyFor } from './noshow-policy.js';
+import { consentText, isLateCancel, policyFor } from './noshow-policy.js';
 import { createCustomer, createSetupCheckout, getCheckoutSession, getSetupIntent } from './stripe.js';
 import { tenantById } from './tenant.js';
 import { visitLinesSql, visitNameSql } from './visit.js';
@@ -176,8 +176,10 @@ async function customerFor(db, tenant, contact) {
 
 /**
  * Stripe's page for saving a card against this appointment. Returns { url }.
- * The guest comes back to the manage page, which reads the card from Stripe's
- * own webhook, never from this redirect.
+ * The guest comes back to the manage page with the session's id, which the
+ * page hands to confirmCheckoutSession: the card is read from Stripe's own
+ * copy of that session, never from the redirect, and the webhook does the
+ * same whenever it arrives (either may run first; both are safe twice).
  */
 export async function startCardCheckout(db, tenant, appointmentId, { origin, expiresMin = MIN_CHECKOUT_MIN } = {}) {
   const { rows } = await db.query(
@@ -211,7 +213,8 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
   // does too; the same request repeated in the same second is the same session.
   const session = await createSetupCheckout({
     customer,
-    successUrl: page('saved'),
+    // Stripe fills in {CHECKOUT_SESSION_ID} itself; it must stay unencoded.
+    successUrl: `${page('saved')}&cs={CHECKOUT_SESSION_ID}`,
     cancelUrl: page('cancelled'),
     expiresAt,
     consentText: text,
@@ -245,7 +248,7 @@ export function cardStepUrl(db, tenant, appointment, { origin } = {}) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Runs `fn` in a transaction of its own on a pool; a client the caller holds is used as it is. */
-async function inTransaction(db, fn) {
+export async function inTransaction(db, fn) {
   if (typeof db.release === 'function' || typeof db.connect !== 'function') return fn(db);
   const client = await db.connect();
   try {
@@ -262,7 +265,7 @@ async function inTransaction(db, fn) {
 }
 
 /** The appointment as the guest emails want it: its stylist, and the visit named whole. */
-async function forEmail(db, appointmentId) {
+export async function appointmentForEmail(db, appointmentId) {
   const { rows } = await db.query(
     `SELECT a.*, s.name AS stylist_name, ${visitNameSql()} AS service_name, ${visitLinesSql()} AS lines
        FROM appointments a
@@ -360,7 +363,7 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
 
   // After the commit: a refused email or an unreachable Google must not undo
   // a saved card, so each failure is logged and the result stands.
-  const appt = await forEmail(db, md.appointment_id).catch((err) => {
+  const appt = await appointmentForEmail(db, md.appointment_id).catch((err) => {
     console.error('card saved but the booking could not be read for its email', md.appointment_id, err.message);
     return null;
   });
@@ -383,11 +386,14 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
  * The one way in for a finished Checkout, by its id: the webhook, and the
  * manage page when the guest comes back from Stripe. The session is read from
  * Stripe, so nothing the caller sends decides which card or which booking.
+ * The manage page passes its own appointment: a guest holding a session id
+ * of somebody else's booking must not confirm that booking from their page.
  */
-export async function confirmCheckoutSession(db, tenant, sessionId) {
+export async function confirmCheckoutSession(db, tenant, sessionId, { appointmentId = null } = {}) {
   if (!tenant?.id || !sessionId) return 'ignored';
   const session = await getCheckoutSession(sessionId);
   if (session?.metadata?.tenant_id !== tenant.id) return 'ignored';
+  if (appointmentId && session?.metadata?.appointment_id !== appointmentId) return 'ignored';
   return confirmCard(db, session, { tenant });
 }
 
@@ -401,4 +407,55 @@ export async function confirmSetupIntent(db, tenant, setupIntentId) {
   const si = await getSetupIntent(setupIntentId);
   if (si?.metadata?.tenant_id !== tenant.id) return 'ignored';
   return confirmCard(db, { mode: 'setup', metadata: si.metadata, setup_intent: si }, { tenant });
+}
+
+// ── The manage page's card step ──────────────────────────────────────────
+
+/**
+ * Still waiting for its card: booked, held, no card, and the hold not run out.
+ * A hold past its time is as good as released even before the next
+ * releaseExpiredHolds gets to it, so nothing is attached to it.
+ */
+export function isHeld(appt, now = new Date()) {
+  return Boolean(appt && appt.status === 'booked' && appt.hold_until && !appt.card_pm_id
+    && new Date(appt.hold_until).getTime() > now.getTime());
+}
+
+/**
+ * Opening the card step gives the guest a fresh online hold, once: a desk hold
+ * of 23 hours is never shortened (GREATEST), and the mark means reloading the
+ * page cannot keep a time off sale for ever. Returns whether it extended.
+ */
+export async function extendHoldOnce(db, appointmentId) {
+  if (!await hasColumn('appointments', 'hold_extended_at', db)) return false;
+  const { rowCount } = await db.query(
+    `UPDATE appointments
+        SET hold_until = GREATEST(hold_until, now() + make_interval(mins => $2::int)),
+            hold_extended_at = now(), updated_at = now()
+      WHERE id = $1::uuid AND status = 'booked' AND hold_until IS NOT NULL AND hold_until > now()
+        AND card_pm_id IS NULL AND hold_extended_at IS NULL`,
+    [appointmentId, HOLD_MIN.online],
+  );
+  return rowCount > 0;
+}
+
+/**
+ * The fee a cancellation now would carry, in cents, or null. Read from the
+ * policy kept on the appointment when its card was saved (what the guest
+ * agreed to), never from today's settings, and only for a booking that has a
+ * card: without one there was no agreement and nothing to charge.
+ */
+export function lateCancelFeeCents(appt, now = new Date()) {
+  if (!appt || appt.status !== 'booked' || !appt.card_pm_id) return null;
+  const p = appt.policy && typeof appt.policy === 'object' ? appt.policy : null;
+  if (!p || !Number.isInteger(p.feeCents) || p.feeCents <= 0 || !Number.isInteger(p.windowHours)) return null;
+  const starts = new Date(appt.starts_at);
+  if (starts.getTime() <= now.getTime()) return null;
+  return isLateCancel(starts, now, p) ? p.feeCents : null;
+}
+
+/** What the guest agrees to on the manage page, for this booking's stylist; null when no policy covers them. */
+export function consentFor(tenant, stylistSlug) {
+  const policy = holdApplies(tenant, stylistSlug);
+  return policy ? consentText(policy, tenant.name) : null;
 }
