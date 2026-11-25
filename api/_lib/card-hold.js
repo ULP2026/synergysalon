@@ -34,6 +34,8 @@ const MIN_CHECKOUT_MIN = 31;
 // The hold ends this long after the Checkout does, so a guest who pays in the
 // last seconds is not released from under their own card.
 const HOLD_SLACK_MIN = 4;
+// An open Checkout is reused only while the guest still has time to finish on it.
+const REUSE_MARGIN_MIN = 2;
 
 /** The policy that covers this stylist for every channel (online, desk, Karen), or null. */
 export function holdApplies(tenant, stylistSlug) {
@@ -184,6 +186,8 @@ async function customerFor(db, tenant, contact) {
 export async function startCardCheckout(db, tenant, appointmentId, { origin, expiresMin = MIN_CHECKOUT_MIN } = {}) {
   const { rows } = await db.query(
     `SELECT a.id, a.ref, a.manage_token, a.contact_id, a.hold_until,
+            a.checkout_session_id, a.checkout_url,
+            a.checkout_expires_at > now() + make_interval(mins => $3::int) AS checkout_open,
             s.slug AS stylist_slug,
             c.id AS c_id, c.name AS c_name, c.email AS c_email, c.phone AS c_phone,
             c.stripe_customer_id
@@ -191,11 +195,15 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
        JOIN stylists s ON s.id = a.stylist_id
        LEFT JOIN contacts c ON c.id = a.contact_id
       WHERE a.id = $1::uuid AND a.tenant_id = $2::uuid`,
-    [appointmentId, tenant.id],
+    [appointmentId, tenant.id, REUSE_MARGIN_MIN],
   );
   const a = rows[0];
   if (!a) throw new Error('That appointment is not in this salon.');
   if (!a.c_id) throw new Error('A card needs a client to belong to.');
+  // A Checkout still open for this booking is handed out again rather than
+  // made anew: each new one would otherwise hold the time a little longer,
+  // and asking over and over would keep it off sale for ever.
+  if (a.checkout_open && a.checkout_url) return { url: a.checkout_url };
   const policy = holdApplies(tenant, a.stylist_slug);
   if (!policy) throw new Error('No no-show policy covers this stylist.');
 
@@ -225,12 +233,16 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
   await db.query(
     `UPDATE appointments
         SET checkout_session_id = $2::text, consent_at = now(), policy = $3::jsonb,
-            -- The hold must outlive the page it is waiting on.
-            hold_until = CASE WHEN hold_until IS NULL THEN NULL
+            checkout_url = $6::text, checkout_expires_at = to_timestamp($4::double precision),
+            -- The hold must outlive the page it is waiting on, but only the
+            -- first Checkout may lengthen it. checkout_session_id here is the
+            -- row's value before this update, so of two first Checkouts at
+            -- once only the one that updates first extends it.
+            hold_until = CASE WHEN hold_until IS NULL OR checkout_session_id IS NOT NULL THEN hold_until
                               ELSE GREATEST(hold_until, to_timestamp($4::double precision) + make_interval(mins => $5::int)) END,
             updated_at = now()
       WHERE id = $1::uuid`,
-    [a.id, session.id, JSON.stringify({ ...policy, consent: text }), expiresAt, HOLD_SLACK_MIN],
+    [a.id, session.id, JSON.stringify({ ...policy, consent: text }), expiresAt, HOLD_SLACK_MIN, session.url],
   );
   return { url: session.url };
 }
@@ -349,7 +361,11 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
       await q.query(
         `UPDATE contacts
             SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
-                card_exp_month = $6::int, card_exp_year = $7::int, card_saved_at = now(), card_on_file = true
+                card_exp_month = $6::int, card_exp_year = $7::int, card_saved_at = now(), card_on_file = true,
+                -- Where a code to reuse this card may go: the client as they
+                -- are now, kept with the card. A later booking may change the
+                -- contact's email or phone; only a new card moves these.
+                card_email = email, card_phone = phone
           WHERE id = $1::uuid AND tenant_id = $2::uuid`,
         [contactId, md.tenant_id, pm.id, brand, last4, expMonth, expYear],
       );

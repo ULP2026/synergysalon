@@ -174,6 +174,7 @@
   // card step, card=saved and cs= the way back from Stripe, card=cancelled
   // Stripe's Back button, and c= a link the salon sent to their own record.
   var step = q.get('card') || '', session = q.get('cs') || '', link = q.get('c') || '';
+  var linkOk = false;   // set from the server's answer, never from the address alone
   var SALON_PHONE = '813.654.2055';
   function held() { return appt && appt.status === 'booked' && appt.holdUntil && !appt.cardSaved; }
   function linkArg() { return link ? '&c=' + encodeURIComponent(link) : ''; }
@@ -254,6 +255,7 @@
     call('GET', extra).then(function (d) {
       appt = d;
       zone = d.timezone || zone;
+      linkOk = Boolean(link && d.linkValid === true);
       if (back) { waitForCard(0); return; }
       paint();
       if (link && d.linkValid === false) say('This link has expired. You can still add a new card, or use the one on file with a code.', true);
@@ -310,7 +312,9 @@
   $('cardUse').onclick = function () {
     var b = this;
     busy(b, true, 'Confirming…');
-    call('POST', '', link ? { action: 'card-use', c: link } : { action: 'card-use' }).then(function (d) {
+    // The link goes along only when the server said it is good: a link that
+    // has run out would refuse a card the guest has just proved with a code.
+    call('POST', '', linkOk ? { action: 'card-use', c: link } : { action: 'card-use' }).then(function (d) {
       appt = d;
       shownCard = null;
       paint();

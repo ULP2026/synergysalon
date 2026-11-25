@@ -628,6 +628,13 @@ END $$`,
   // server's own proof for card-use until it is spent.
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_extended_at timestamptz`,
   `ALTER TABLE card_codes ADD COLUMN IF NOT EXISTS verified_at timestamptz`,
+  // 065: where a saved card's code or link may go (kept with the card, not
+  // the contact's current email or phone), and the open Checkout of a hold,
+  // so asking again returns it instead of making another.
+  `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_email text`,
+  `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_phone text`,
+  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_url text`,
+  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_expires_at timestamptz`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

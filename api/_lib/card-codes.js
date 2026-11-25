@@ -60,30 +60,47 @@ function sameHash(a, b) {
 }
 
 /**
- * Where a code for this client may go, from their record only. Email first;
- * a text only to the number they agreed to texts on, while their Text
- * messages switch is on and the salon has a number to send from.
+ * Where a code (or the salon's card link) for this client's saved card may
+ * go: the email and phone kept with the card when it was saved (card_email,
+ * card_phone), never the contact's current email or phone. Those follow
+ * whatever a later booking typed, and a booking is matched to a contact by
+ * its phone or email alone, so the current ones say nothing about who is
+ * asking. Email first; a text only to that phone, when the client agreed to
+ * texts on it, their Text messages switch is on and the salon has a number
+ * to send from. Null when there is nowhere (a card saved before these were
+ * kept): the card is then not offered for reuse at all.
  */
-async function destination(db, tenantId, contactId) {
+export async function cardDestination(db, contactId) {
+  if (!contactId) return null;
   const { rows } = await db.query(
-    `SELECT c.name, c.email,
+    `SELECT c.name,
+            to_jsonb(c) ->> 'card_email' AS card_email,
+            to_jsonb(c) ->> 'card_phone' AS card_phone,
             to_jsonb(c) ->> 'sms_consent_at' AS consent_at,
             to_jsonb(c) ->> 'sms_consent_phone' AS consent_phone,
             to_jsonb(c) ->> 'sms_ok' AS sms_ok,
             to_jsonb(t) ->> 'karen_phone' AS karen_phone
        FROM contacts c JOIN tenants t ON t.id = c.tenant_id
-      WHERE c.id = $1::uuid AND c.tenant_id = $2::uuid`,
-    [contactId, tenantId],
+      WHERE c.id = $1::uuid`,
+    [contactId],
   );
   const c = rows[0];
   if (!c) return null;
-  const email = String(c.email || '').trim();
+  const email = String(c.card_email || '').trim();
   if (email.includes('@')) return { channel: 'email', to: email, name: c.name, hint: maskEmail(email) };
+  const phone = String(c.card_phone || '').replace(/\D/g, '').slice(-10);
   const texting = process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN;
-  if (c.consent_at && /^\d{10}$/.test(String(c.consent_phone || '')) && c.sms_ok !== 'false' && c.karen_phone && texting) {
-    return { channel: 'sms', to: c.consent_phone, from: c.karen_phone, name: c.name, hint: maskPhone(c.consent_phone) };
+  if (phone.length === 10 && c.consent_at && c.consent_phone === phone && c.sms_ok !== 'false' && c.karen_phone && texting) {
+    return { channel: 'sms', to: phone, from: c.karen_phone, name: c.name, hint: maskPhone(phone) };
   }
   return null;
+}
+
+/** The client's saved card, if it is still good and there is somewhere to prove it is them; else null. */
+export async function reusableCard(db, contactId) {
+  const card = await savedCardFor(db, contactId);
+  if (!card) return null;
+  return await cardDestination(db, contactId) ? card : null;
 }
 
 /**
@@ -107,7 +124,7 @@ export async function sendCardCode(db, tenant, appointment, { text = sendText } 
     if (n.n >= SENDS_PER_HOUR) {
       throw new HttpError(429, 'We have sent several codes already. Please try again later, or add a new card.', 'TOO_MANY_CODES');
     }
-    const to = await destination(q, tenant.id, a.contact_id);
+    const to = await cardDestination(q, a.contact_id);
     if (!to) throw new HttpError(409, 'We have no way to send you a code. Please add a new card.', 'NO_CODE_CHANNEL');
     const code = String(randomInt(0, 1000000)).padStart(6, '0');
     const { rows: [row] } = await q.query(
@@ -169,7 +186,7 @@ export async function verifyCardCode(db, appointment, code) {
     [row.id],
   );
   if (!rowCount) throw new HttpError(400, NO_MATCH, 'BAD_CODE');
-  const card = await savedCardFor(db, appointment.contact_id);
+  const card = await reusableCard(db, appointment.contact_id);
   if (!card) throw new HttpError(409, 'There is no card on file to use. Please add a new card.', 'NO_SAVED_CARD');
   return card;
 }
@@ -234,7 +251,7 @@ export async function useSavedCard(db, tenant, appointmentId, { source }) {
     if (source === 'saved_code' && !await spendProof(q, a)) {
       throw new HttpError(403, 'Please enter the code we sent you first.', 'CODE_NEEDED');
     }
-    const card = await savedCardFor(q, a.contact_id);
+    const card = await reusableCard(q, a.contact_id);
     const { rows: [pm] } = await q.query('SELECT card_pm_id FROM contacts WHERE id = $1::uuid', [a.contact_id]);
     if (!card || !pm?.card_pm_id) {
       throw new HttpError(409, 'There is no card on file to use. Please add a new card.', 'NO_SAVED_CARD');

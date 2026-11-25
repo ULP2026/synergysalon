@@ -132,3 +132,13 @@ ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_extended_at timestamptz;
 -- A code that matched: card-use asks for one verified in the last minutes and
 -- not yet spent (used_at), so the proof is the server's, never the browser's.
 ALTER TABLE card_codes ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+-- Where a saved card's code (or the salon's card link) may go: the email and
+-- phone the client had when the card was saved, kept with the card. The
+-- contact's own email and phone can change under a later booking; these only
+-- change when a new card is saved.
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_email text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_phone text;
+-- The open Checkout for a held booking, so asking again returns the same page
+-- instead of making another (and holding the time longer).
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_url text;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_expires_at timestamptz;

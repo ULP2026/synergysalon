@@ -152,10 +152,16 @@ async function hold(db, tenant, { email, name = 'ZZ Cof Manage', phone, session,
 }
 
 /** The client's card on their record, as an earlier visit left it. */
-const saveCardOnContact = (db, contactId, { year = new Date().getUTCFullYear() + 2 } = {}) => db.query(
+/**
+ * The client's card on their record, as an earlier visit left it: kept with
+ * the email it was saved under (by default the contact's own; null for a
+ * card saved before that was kept).
+ */
+const saveCardOnContact = (db, contactId, { year = new Date().getUTCFullYear() + 2, email } = {}) => db.query(
   `UPDATE contacts SET card_pm_id = $2, card_brand = 'visa', card_last4 = '4242', card_exp_month = 8,
-                       card_exp_year = $3, card_saved_at = now(), card_on_file = true
-    WHERE id = $1::uuid`, [contactId, SAVED_PM, year]);
+                       card_exp_year = $3, card_saved_at = now(), card_on_file = true,
+                       card_email = CASE WHEN $4::boolean THEN $5::text ELSE email END, card_phone = NULL
+    WHERE id = $1::uuid`, [contactId, SAVED_PM, year, email !== undefined, email ?? null]);
 
 const row = async (db, id) => (await db.query(
   `SELECT status, hold_until, card_pm_id, card_brand, card_last4, card_source, consent_at, policy,
@@ -218,6 +224,34 @@ test('Add a new card: a URL on a live hold, the hold extended once, and 409 once
     assert.equal(r.status, 200);
     assert.equal(r.body.url, CHECKOUT_URL);
     assert.match(state.successUrl, /&card=saved&cs=\{CHECKOUT_SESSION_ID\}$/, 'Stripe sends the session back');
+    const checkouts = () => state.calls.filter((c) => c.method === 'POST' && c.path === '/checkout/sessions').length;
+    const holdAt = async () => new Date((await row(db, a.id)).hold_until).getTime();
+    assert.equal(checkouts(), 1);
+    const firstHold = await holdAt();
+    assert.ok(firstHold > Date.now() + 34 * 60000, 'the first Checkout may lengthen the hold');
+
+    // Asking again while that Checkout is open: the same page, no new one,
+    // and the hold does not move.
+    const again = await post(a, { action: 'card' });
+    assert.equal(again.status, 200);
+    assert.equal(again.body.url, CHECKOUT_URL);
+    assert.equal(checkouts(), 1, 'no second Checkout');
+    assert.equal(await holdAt(), firstHold, 'the hold stays where it was');
+
+    // Once that Checkout has run out a new one is made, and it never pushes
+    // the hold later.
+    await db.query("UPDATE appointments SET checkout_expires_at = now() - interval '1 minute' WHERE id = $1", [a.id]);
+    const later = await post(a, { action: 'card' });
+    assert.equal(later.status, 200);
+    assert.equal(checkouts(), 2, 'a new Checkout');
+    assert.equal(await holdAt(), firstHold, 'and still the same hold');
+    // A hold that has run out is not given a new Checkout at all.
+    await db.query("UPDATE appointments SET hold_until = now() - interval '1 minute', checkout_expires_at = now() - interval '1 minute' WHERE id = $1", [a.id]);
+    const ran = await post(a, { action: 'card' });
+    assert.equal(ran.status, 409);
+    assert.equal(ran.body.code, 'HOLD_RELEASED');
+    assert.equal(checkouts(), 2);
+    await db.query("UPDATE appointments SET hold_until = now() + interval '10 minutes' WHERE id = $1", [a.id]);
 
     await releaseHold(db, a.id, 'no card saved');
     const gone = await post(a, { action: 'card' });
@@ -284,6 +318,8 @@ test('coming back from Stripe confirms the card from Stripe, only for this appoi
     assert.equal(after.card_pm_id, NEW_PM);
     assert.equal(after.card_source, 'new');
     assert.equal(confirmations(box, email), 1);
+    const { rows: [kept] } = await db.query('SELECT card_email FROM contacts WHERE id = $1', [a.contact_id]);
+    assert.equal(kept.card_email, email, 'the card keeps the address it was saved under');
     // Polling again (or the webhook arriving later) changes nothing.
     assert.equal((await get(a, `&card=saved&cs=${SESSION}`)).body.cardSaved, true);
     assert.equal(confirmations(box, email), 1, 'still one confirmation');
@@ -296,7 +332,7 @@ test('coming back from Stripe confirms the card from Stripe, only for this appoi
   }
 });
 
-test('a code goes to the address on record, locks after five wrong tries, and works once', { skip }, async () => {
+test('a code goes to the address the card was saved under, locks after five wrong tries, and works once', { skip }, async () => {
   const db = pool();
   await cleanup(db);
   const restoreEnv = quietEnv();
@@ -308,9 +344,8 @@ test('a code goes to the address on record, locks after five wrong tries, and wo
     const typed = 'zz-cof-m4-typed@example.com';
     const record = 'zz-cof-m4@example.com';
     const a = await hold(db, tenant, { email: typed, phone: '8135550174', session: 'zzcofm04', hour: 14 });
-    // The client on record has another address, and a card saved last time.
-    await db.query('UPDATE contacts SET email = $2 WHERE id = $1::uuid', [a.contact_id, record]);
-    await saveCardOnContact(db, a.contact_id);
+    // The card was saved last time under another address.
+    await saveCardOnContact(db, a.contact_id, { email: record });
 
     // Nothing about the card before a code.
     const before = await get(a, '&card=choose');
@@ -393,8 +428,7 @@ test('sendCardCode and verifyCardCode directly: the record, the hash, and nothin
   try {
     stripe({ calls: [] });
     const a = await hold(db, tenant, { email: 'zz-cof-m5-typed@example.com', phone: '8135550175', session: 'zzcofm05', hour: 15 });
-    await db.query("UPDATE contacts SET email = 'zz-cof-m5@example.com' WHERE id = $1::uuid", [a.contact_id]);
-    await saveCardOnContact(db, a.contact_id);
+    await saveCardOnContact(db, a.contact_id, { email: 'zz-cof-m5@example.com' });
     const out = await sendCardCode(db, tenant, a);
     assert.deepEqual(out, { channel: 'email', hint: 'z•••@e•••.com' });
     assert.deepEqual([].concat(box.mails[0].to), ['zz-cof-m5@example.com']);
@@ -485,6 +519,114 @@ test('the late-cancel fee shows 23 hours before and not 25, and cancelling insid
     const done = await callRoute(appointmentRoute, page(a, '&late=ok'), undefined, 'DELETE');
     assert.equal(done.status, 200);
     assert.equal((await row(db, a.id)).status, 'cancelled');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test("a stranger who books with a client's phone and their own email never gets the client's code or card", { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe({ calls: [] });
+    const victim = 'zz-cof-m8-victim@example.com';
+    const stranger = 'zz-cof-m8-stranger@example.com';
+    const phone = '8135550178';
+    const { rows: [v] } = await db.query(
+      `INSERT INTO contacts (tenant_id, name, email, phone, source, status, card_pm_id, card_brand, card_last4,
+                             card_exp_month, card_exp_year, card_saved_at, card_on_file, card_email)
+       VALUES ($1, 'ZZ Cof Victim', $2, $3, 'test', 'new', $4, 'visa', '4242', 8, $5, now(), true, $2)
+       RETURNING id`,
+      [tenant.id, victim, phone, SAVED_PM, new Date().getUTCFullYear() + 2]);
+
+    // Another session books with the client's phone and an email of its own,
+    // through the real survey handler.
+    const a = await hold(db, tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm08', hour: 10 });
+    assert.equal(a.contact_id, v.id, 'matched to the client by phone, so this is the case that matters');
+
+    const sent = await post(a, { action: 'card-code' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.equal(sent.body.hint, 'z•••@e•••.com');
+    assert.equal(box.mails.length, 1);
+    assert.deepEqual([].concat(box.mails[0].to), [victim], 'the code goes where the card was saved');
+    assert.ok(!box.mails.some((m) => [].concat(m.to).includes(stranger)), 'never to the typed address');
+
+    const use = await post(a, { action: 'card-use' });
+    assert.equal(use.status, 403, 'no card without the client\'s code');
+    assert.deepEqual(leaks(use.body), []);
+    const guess = await post(a, { action: 'card-verify', code: codeIn(box.mails[0]) === '000000' ? '111111' : '000000' });
+    assert.equal(guess.status, 400);
+    assert.equal((await post(a, { action: 'card-use' })).status, 403);
+    assert.equal((await row(db, a.id)).card_pm_id, null, "the client's card is not attached");
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('a card with nowhere kept to send a code is not offered for reuse', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe({ calls: [] });
+    const a = await hold(db, tenant, { email: 'zz-cof-m9@example.com', phone: '8135550179', session: 'zzcofm09', hour: 11 });
+    // Saved before the card kept its own address.
+    await saveCardOnContact(db, a.contact_id, { email: null });
+    const link = cardLinkToken(a.id, new Date(Date.now() + 3600000));
+    const r = await get(a, `&card=choose&c=${encodeURIComponent(link)}`);
+    assert.equal(r.body.canUseSavedCard, false);
+    assert.equal(r.body.savedCard, undefined);
+    assert.equal((await post(a, { action: 'card-code' })).status, 409);
+    assert.equal(box.mails.length, 0);
+    const use = await post(a, { action: 'card-use', c: link });
+    assert.equal(use.status, 409);
+    assert.equal(use.body.code, 'NO_SAVED_CARD');
+    assert.equal((await row(db, a.id)).card_pm_id, null);
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('with a link that has run out, the card on file still works with a code', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe({ calls: [] });
+    const email = 'zz-cof-m10@example.com';
+    const a = await hold(db, tenant, { email, phone: '8135550180', session: 'zzcofm10', hour: 12 });
+    await saveCardOnContact(db, a.contact_id);
+    const expired = cardLinkToken(a.id, new Date(Date.now() - 1000));
+    const r = await get(a, `&card=choose&c=${encodeURIComponent(expired)}`);
+    assert.equal(r.body.linkValid, false);
+    assert.equal(r.body.canUseSavedCard, true);
+    // The page sends the link only when the server called it good, so the
+    // code is what proves it here.
+    assert.equal((await post(a, { action: 'card-code' })).status, 200);
+    assert.equal((await post(a, { action: 'card-verify', code: codeIn(box.mails[0]) })).status, 200);
+    const used = await post(a, { action: 'card-use' });
+    assert.equal(used.status, 200, JSON.stringify(used.body));
+    assert.equal((await row(db, a.id)).card_source, 'saved_code');
+    assert.equal(confirmations(box, email), 1);
   } finally {
     setStripeTransport(null);
     box.restore();

@@ -93,4 +93,9 @@ test('the manage page offers the card step and names the salon, never Karen', ()
   assert.ok(html.includes('Use my card on file'));
   assert.ok(html.includes('Add a new card'));
   assert.ok(html.includes('813.654.2055'));
+  // A link is sent with card-use only once the server called it good: an
+  // expired one would refuse a card the guest has just proved with a code.
+  assert.ok(html.includes('linkOk = Boolean(link && d.linkValid === true)'));
+  assert.ok(html.includes("linkOk ? { action: 'card-use', c: link } : { action: 'card-use' }"));
+  assert.ok(!html.includes("link ? { action: 'card-use'"), 'never just because the address had one');
 });
