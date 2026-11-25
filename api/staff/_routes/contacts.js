@@ -286,6 +286,9 @@ export async function removeContact(client, tenantId, id) {
   const contact = found[0];
   if (!contact) return null;
 
+  // No late-cancel fee is flagged for these (fees.js). The salon is deleting
+  // the client, not the client cancelling late: nobody called off a visit
+  // inside the window they agreed to, so nothing is owed for it.
   const { rows: cancelled } = await client.query(
     // updated_at too, or the stylists' Google copies never heard of it.
     `UPDATE appointments SET status = 'cancelled', cancelled_at = now(), updated_at = now()

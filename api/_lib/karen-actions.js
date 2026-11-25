@@ -237,7 +237,9 @@ export async function confirm({ tenant, user, db = null }, id) {
       const bar = actionBar(p.action, a);
       if (bar) { no.push(`${first} (${bar})`); continue; }
       try {
-        await applyAppointmentAction(tenant, user, a.ref, p.action);
+        // The same code as the ticket's buttons, so a no-show or a late
+        // cancel she carries out puts its fee up for review there too.
+        await applyAppointmentAction(tenant, user, a.ref, p.action, { via: 'karen' });
         ok.push(`${first} at ${at(a.starts_at, zone).toFormat('h:mm a')}`);
       } catch (err) {
         no.push(`${first} (${err.message || 'it did not go through'})`);

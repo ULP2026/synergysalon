@@ -25,6 +25,7 @@ import {
 } from './_lib/card-hold.js';
 import { CLIENT_PRICES } from './_lib/config.js';
 import { EXCLUSION_VIOLATION, pool, transaction } from './_lib/db.js';
+import { flagFee } from './_lib/fees.js';
 import { stripeReady } from './_lib/stripe.js';
 import { sendCancellation, sendReschedule } from './_lib/email.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
@@ -367,6 +368,10 @@ export default handler({
           RETURNING *`,
         [current.id],
       );
+      // The guest was told the fee and cancelled anyway (late=ok): it goes up
+      // for review at that figure, in this transaction, so the cancel never
+      // commits without it. A cancel in good time carries none.
+      if (fee != null) await flagFee(client, tenant, rows[0], 'late_cancel', { via: 'guest' });
       return {
         ...rows[0],
         stylist_name: current.stylist_name,

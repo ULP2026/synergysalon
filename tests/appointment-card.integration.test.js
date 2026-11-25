@@ -78,6 +78,8 @@ async function cleanup(db) {
   await db.query(`DELETE FROM card_codes WHERE appointment_id IN (SELECT id FROM appointments WHERE guest_email LIKE 'zz-cof-%')
                      OR contact_id IN (SELECT id FROM contacts WHERE email LIKE 'zz-cof-%')`);
   await db.query("DELETE FROM message_sends WHERE to_email LIKE 'zz-cof-%'");
+  // A late cancel leaves a fee, which holds its appointment (ON DELETE RESTRICT).
+  await db.query("DELETE FROM fee_charges WHERE appointment_id IN (SELECT id FROM appointments WHERE guest_email LIKE 'zz-cof-%')");
   await db.query("DELETE FROM appointments WHERE guest_email LIKE 'zz-cof-%'");
   await db.query("DELETE FROM contacts WHERE email LIKE 'zz-cof-%'");
   await db.query("DELETE FROM stylist_hours WHERE stylist_id IN (SELECT id FROM stylists WHERE slug LIKE 'zz-cof-%')");
@@ -519,6 +521,8 @@ test('the late-cancel fee shows 23 hours before and not 25, and cancelling insid
     const done = await callRoute(appointmentRoute, page(a, '&late=ok'), undefined, 'DELETE');
     assert.equal(done.status, 200);
     assert.equal((await row(db, a.id)).status, 'cancelled');
+    const { rows: fees } = await db.query('SELECT kind, amount_cents, flagged_via FROM fee_charges WHERE appointment_id = $1::uuid', [a.id]);
+    assert.deepEqual(fees, [{ kind: 'late_cancel', amount_cents: 2500, flagged_via: 'guest' }], 'the fee the guest accepted goes to review');
   } finally {
     setStripeTransport(null);
     box.restore();

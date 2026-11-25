@@ -67,6 +67,10 @@ export async function withPolicy(db, tenant) {
  * failure here cannot leave that transaction aborted (the error still
  * propagates). Outside one (a pool, or a client with no transaction open)
  * there is nothing to protect, and Postgres says so, which is fine.
+ *
+ * Neither this nor releaseHold flags a late-cancel fee: a held visit has no
+ * card, so no fee was ever agreed (fees.js agreedPolicy), and it is the salon
+ * giving the time back, not the guest cancelling.
  */
 export async function releaseExpiredHolds(db, tenantId) {
   if (!await hasColumn('appointments', 'hold_until', db)) return 0;

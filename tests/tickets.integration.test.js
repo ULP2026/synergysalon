@@ -85,8 +85,9 @@ test('a visit of several services is one ticket, itemized, the same from the dia
     assert.equal(t.contactId, contactId);
     assert.equal(t.stylistSlug, 'dina');
     assert.equal(t.time, '10:00 AM');
-    // Nothing is recorded about payment, and the ticket does not pretend.
-    assert.deepEqual(t.payment, { status: 'not_tracked' });
+    // No card and no policy on this visit: nothing about payment is tracked,
+    // and the ticket does not pretend.
+    assert.deepEqual(t.payment, { status: 'not_tracked', card: null, fee: null });
     assert.deepEqual(t.transactions, []);
 
     // The client's history points at the same ticket, and its events say

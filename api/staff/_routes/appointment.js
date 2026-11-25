@@ -29,6 +29,9 @@ import { chairOf, inChair } from '../../_lib/scope.js';
 import { sendCardLink, useSavedCard } from '../../_lib/card-codes.js';
 import { HOLD_MIN, publicOrigin } from '../../_lib/card-hold.js';
 import { EXCLUSION_VIOLATION, hasColumn, pool, query, transaction } from '../../_lib/db.js';
+import {
+  assertNoShowOpen, dropPendingFee, flagFee, hasFee, ticketPayment,
+} from '../../_lib/fees.js';
 import { mirrorToGoogle, removeGoogleCopies } from '../../_lib/google-mirror.js';
 import { sendCancellation, sendReschedule } from '../../_lib/email.js';
 import { at, cancelFor, enqueue } from '../../_lib/scheduled.js';
@@ -54,7 +57,8 @@ const CAN_DELETE = ['owner', 'admin', 'manager'];
  * before its services were itemized (migration 031) shows its first service
  * and the visit total, and says it is not itemized, rather than putting the
  * whole price against one line. Payments are not recorded anywhere yet, so
- * the ticket says that too, and lists no transactions.
+ * the ticket lists no transactions; what it can say is whether the visit has
+ * a card on file and any no-show or late-cancel fee on it (fees.js).
  */
 export async function ticketFor(tenant, ref, db = null) {
   const { rows } = await (db ? db.query.bind(db) : query)(
@@ -67,6 +71,9 @@ export async function ticketFor(tenant, ref, db = null) {
             ${visitNameSql()} AS service_name, v.slug AS service_slug,
             b.name AS booked_by_name,
             c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email,
+            a.id AS appt_id, to_jsonb(a) ->> 'card_pm_id' AS card_pm_id,
+            to_jsonb(a) ->> 'card_brand' AS card_brand, to_jsonb(a) ->> 'card_last4' AS card_last4,
+            to_jsonb(a) -> 'policy' AS policy, to_jsonb(a) ->> 'hold_until' AS hold_until,
             (SELECT min(n.starts_at) FROM appointments n
               WHERE n.contact_id = a.contact_id AND n.status = 'booked'
                 AND n.starts_at > a.starts_at) AS next_starts_at
@@ -80,6 +87,10 @@ export async function ticketFor(tenant, ref, db = null) {
   );
   const r = rows[0];
   if (!r) return null;
+  const q = db ? db.query.bind(db) : query;
+  const { rows: [fee] } = await hasColumn('fee_charges', 'appointment_id', db)
+    ? await q('SELECT id, kind, amount_cents, status, error FROM fee_charges WHERE appointment_id = $1::uuid', [r.appt_id])
+    : { rows: [] };
 
   const starts = DateTime.fromJSDate(new Date(r.starts_at)).setZone(tenant.timezone);
   // Every service of the visit: itemized when it was booked with its lines
@@ -119,9 +130,9 @@ export async function ticketFor(tenant, ref, db = null) {
     itemized: Boolean(saved),
     totalCents: r.price_cents,
     price: r.price_cents == null ? null : r.price_cents / 100,
-    // No payment is recorded by this app yet (Stripe is not connected), so
-    // there is nothing to say but that.
-    payment: { status: 'not_tracked' },
+    // not_tracked for a visit with no policy and no card, as every visit
+    // read before card on file; the card is its brand and last 4 only.
+    payment: ticketPayment(r, fee || null),
     transactions: [],
   };
 }
@@ -131,9 +142,11 @@ export async function ticketFor(tenant, ref, db = null) {
  * the emails, follow-ups and Google copy that go with it. The buttons on
  * the appointment window call it through POST below, and Karen in the app
  * calls it once the person has confirmed (karen-actions.js), so both do
- * exactly the same thing.
+ * exactly the same thing. `via` says which of them it was, for the fee a
+ * no-show or a late cancel puts up for review (flagFee, in this same
+ * transaction, so the status and its fee commit together or not at all).
  */
-export async function applyAppointmentAction(tenant, user, ref, action) {
+export async function applyAppointmentAction(tenant, user, ref, action, { via = 'staff' } = {}) {
   const result = await transaction(async (client) => {
     const { rows } = await client.query(
       `SELECT a.*, s.name AS stylist_name, ${visitNameSql()} AS service_name, ${visitLinesSql()} AS lines
@@ -169,16 +182,31 @@ export async function applyAppointmentAction(tenant, user, ref, action) {
         return mark('checked_in_at = COALESCE(checked_in_at, now())');
       case 'undo_check_in':
         return mark('checked_in_at = NULL');
-      case 'complete':
-        return mark("status = 'completed'");
-      case 'no_show':
-        return mark("status = 'no_show'");
+      case 'complete': {
+        // Done after all (a no-show marked by mistake, or a cancel that came
+        // in anyway): a fee still waiting for review is not owed.
+        const done = await mark("status = 'completed'");
+        await dropPendingFee(client, appt.id);
+        return done;
+      }
+      case 'no_show': {
+        // Too early only for a visit with a card under a policy; any other
+        // visit is marked as it always was.
+        assertNoShowOpen(appt);
+        const marked = await mark("status = 'no_show'");
+        await flagFee(client, tenant, marked.appt, 'no_show', { userId: user?.id || null, via });
+        return marked;
+      }
 
       case 'cancel': {
         if (appt.status === 'cancelled') {
           throw new HttpError(409, 'That appointment is already cancelled.');
         }
         const updated = await set("status = 'cancelled', cancelled_at = now()");
+        // Inside the window the guest agreed to, the fee goes up for review,
+        // whoever presses Cancel: the desk taking the guest's call is still
+        // the guest cancelling late. flagFee judges the window itself.
+        await flagFee(client, tenant, updated, 'late_cancel', { userId: user?.id || null, via });
         return { appt: updated, cancelled: true };
       }
 
@@ -190,6 +218,7 @@ export async function applyAppointmentAction(tenant, user, ref, action) {
           // The slot was released when it was cancelled, so somebody else
           // may have taken it in the meantime. The constraint says so.
           const updated = await set("status = 'booked', cancelled_at = NULL");
+          await dropPendingFee(client, appt.id);
           return { appt: updated };
         } catch (err) {
           if (err.code === EXCLUSION_VIOLATION) {
@@ -202,6 +231,12 @@ export async function applyAppointmentAction(tenant, user, ref, action) {
       case 'delete': {
         if (!CAN_DELETE.includes(user.role)) {
           throw new HttpError(403, 'Only an owner or a manager can delete an appointment.');
+        }
+        // A fee row would stop the delete (ON DELETE RESTRICT), but only
+        // after the Google copy below had gone, leaving the visit on the book
+        // and missing from the stylist's calendar. So it is asked first.
+        if (await hasFee(client, appt.id)) {
+          throw new HttpError(409, 'This visit has a no-show fee on it; waive or settle it first', 'HAS_FEE');
         }
         // Its copy in the stylist's Google Calendar goes first: the record
         // of which event it became is deleted along with it.

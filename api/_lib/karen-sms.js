@@ -40,6 +40,7 @@ import { ONLINE_BOOKING, shopFrom } from './config.js';
 import { EXCLUSION_VIOLATION, query, transaction } from './db.js';
 import { sendCancellation, sendConfirmation, sendKarenAlert, sendReschedule } from './email.js';
 import { emailProblem } from './email-check.js';
+import { flagFee } from './fees.js';
 import { mirrorToGoogle } from './google-mirror.js';
 import { canManageTeam } from './auth.js';
 import { aiReply, karenAi } from './karen-ai.js';
@@ -713,6 +714,14 @@ async function cancelIt(ctx, a) {
         RETURNING *`,
       [a.id, tenant.id],
     );
+    // A late cancel by text, the client's or a team member's on their behalf,
+    // puts its fee up for review as the manage page and the desk do, in the
+    // same transaction as the cancel.
+    if (rows[0]) {
+      await flagFee(client, tenant, rows[0], 'late_cancel', {
+        userId: ctx.who.kind === 'staff' ? ctx.who.id : null, via: 'karen',
+      });
+    }
     return rows[0] ? { ...rows[0], stylist_name: a.stylist, stylist_slug: a.stylist_slug, service_name: a.service, service_slug: a.service_slug, lines: a.lines } : null;
   });
   if (!appt) return { say: 'That appointment has already been changed. Ask me for your appointments to see where things stand.', state: {} };
