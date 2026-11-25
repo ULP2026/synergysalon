@@ -9,6 +9,13 @@
  *          {paySettings} or {stylist: slug, arrangement}. Hiding a control
  *          never kept anybody out of the API, so the server is the gate.
  *
+ * And the no-show and late-cancel fees up for review (fees.js):
+ *   GET    ?fees=pending|recent, or ?fee=<id>: within the person's scope
+ *          (the owner every fee, anyone else their own chair's), with
+ *          `canReview` saying whether they may act. Outside it is 404.
+ *   PATCH  {fee: id, action: 'approve'|'waive'|'retry'}: the owner, admins,
+ *          and a manager on their own chair; anyone else 403.
+ *
  * Every PATCH reads what it changes under SELECT ... FOR UPDATE in one
  * transaction: two owners saving at once must not each merge onto the same
  * old copy and lose the other's change.
@@ -19,6 +26,7 @@
 import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { query, transaction } from '../../_lib/db.js';
+import { approveFee, canReviewFees, getFee, listFees, waiveFee } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import {
   EMPTY_POLICY, arrangementFrom, paySettingsFrom, paySettingsPatch, policyFrom, policyPatch,
@@ -81,6 +89,13 @@ export default handler({
     const user = await requireStaff(req);
     const tenant = await tenantForUser(user);
     await ensureSchema();
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    if (q.has('fee')) return json(res, 200, { fee: await getFee(tenant, user, q.get('fee')), canReview: canReviewFees(user) });
+    if (q.has('fees')) {
+      const which = q.get('fees');
+      if (which !== 'pending' && which !== 'recent') throw new HttpError(400, 'Ask for pending or recent fees.');
+      return json(res, 200, { fees: await listFees(tenant, user, which), canReview: canReviewFees(user) });
+    }
     const { policy, pay } = await stored(tenant);
     const chair = await chairOf(user);
     const { rows } = await query(
@@ -117,9 +132,25 @@ export default handler({
   async PATCH(req, res) {
     assertSameOrigin(req);
     const user = await requireStaff(req);
+    const body = await readJson(req);
+    // A fee decision has its own rule (a manager decides their own chair's),
+    // so it is answered before the owner-only settings below.
+    if (body?.fee !== undefined) {
+      if (!canReviewFees(user)) throw new HttpError(403, 'Only the salon owner, an admin or a manager can decide a fee.');
+      const actions = {
+        approve: (t, u, id) => approveFee(t, u, id),
+        retry: (t, u, id) => approveFee(t, u, id, { retry: true }),
+        waive: (t, u, id) => waiveFee(t, u, id),
+      };
+      // Own keys only: "constructor" is on every object.
+      if (!Object.hasOwn(actions, String(body.action))) throw new HttpError(400, 'Choose approve, waive or retry.');
+      const decide = actions[body.action];
+      const tenant = await tenantForUser(user);
+      await ensureSchema();
+      return json(res, 200, { ok: true, fee: await decide(tenant, user, String(body.fee)) });
+    }
     if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change these.');
     const tenant = await tenantForUser(user);
-    const body = await readJson(req);
     // One part per save: a body carrying two would save the first and drop
     // the second without a word.
     const parts = ['policy', 'paySettings', 'stylist'].filter((k) => body?.[k] !== undefined);

@@ -142,3 +142,7 @@ ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_phone text;
 -- instead of making another (and holding the time longer).
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_url text;
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_expires_at timestamptz;
+-- The attempt whose failure the salon has been told about. A failed charge
+-- can be seen twice, by the approve's own reply and by Stripe's webhook, and
+-- whichever claims this first sends the one alert for that attempt.
+ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS alerted_attempt integer;

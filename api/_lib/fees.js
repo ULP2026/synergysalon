@@ -2,7 +2,8 @@
  * No-show and late-cancel fees, from the moment they are flagged (Task 9).
  *
  * Flagging only puts the fee up for review: a `pending_review` row that a
- * manager approves or waives later. Nothing here talks to Stripe.
+ * manager approves or waives later (Task 10, the second half of this file),
+ * and only an approve talks to Stripe.
  *
  * The amount is always the one on the appointment's own policy snapshot
  * (appointments.policy, taken when the card was saved), never today's
@@ -10,13 +11,17 @@
  * its fee since. A booking with no saved card, or no snapshot, has no
  * agreement behind it and is never flagged.
  *
- * Every function takes the caller's client and runs inside the caller's
- * transaction, so the status change and its fee row commit together or not
- * at all.
+ * The flagging functions take the caller's client and run inside the
+ * caller's transaction, so the status change and its fee row commit together
+ * or not at all. The review functions open their own.
  */
-import { hasColumn } from './db.js';
+import { sendFeeFailedAlert } from './email.js';
+import { hasColumn, query, transaction } from './db.js';
 import { HttpError } from './http.js';
 import { arrangementFrom, isLateCancel, noShowFlagOpen, policyFrom } from './noshow-policy.js';
+import { chairOf, inChair, seesAll } from './scope.js';
+import { StripeError, chargeOffSession, stripeReady } from './stripe.js';
+import { tenantById } from './tenant.js';
 
 /**
  * The policy the guest agreed to on this appointment, read as the active
@@ -178,4 +183,306 @@ export function ticketPayment(appt, fee) {
   if (card) return { status: 'card_saved', card, fee: null };
   if (appt.policy || appt.hold_until) return { status: 'awaiting_card', card: null, fee: null };
   return { status: 'not_tracked', card: null, fee: null };
+}
+
+// ── Review: approve, waive, Try again (Task 10) ─────────────────────────
+
+/**
+ * Who decides a fee: the owner and admins (seesAll) for every fee, and a
+ * manager for the fees on their own chair (Luis, 2026-11-23). A stylist can
+ * put a fee up for review by marking a no-show, but never decide one: it is
+ * their own client and their own share.
+ */
+export function canReviewFees(user) {
+  return seesAll(user) || user?.role === 'manager';
+}
+
+// A fee waiting for a person: never decided, or tried and refused.
+const NEEDS_DECISION = ['pending_review', 'failed', 'requires_action'];
+const DECIDED = ['charging', 'succeeded', 'waived', 'refunded', 'disputed', 'dispute_lost'];
+const RETRYABLE = ['failed', 'requires_action'];
+// What the visit must still be for its fee to be owed.
+const OWED_WHEN = { no_show: 'no_show', late_cancel: 'cancelled' };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Not a 400: a fee the person cannot see and one that does not exist read the same.
+const notFound = () => new HttpError(404, 'No such fee.');
+
+/**
+ * The fees this person may see, in the list's shape. Scoped by the
+ * appointment's own stylist, the chair the visit was booked into, which is
+ * the same rule as Appt. Book. `chair` null is everyone (the owner).
+ */
+async function feeList(db, tenantId, chair, { id = null, statuses = null, newestFirst = false } = {}) {
+  const { rows } = await db.query(
+    `SELECT f.id, a.ref, COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist,
+            f.kind, f.amount_cents, f.status, f.flagged_at, f.flagged_via, u.name AS flagged_by_name, f.error
+       FROM fee_charges f
+       JOIN appointments a ON a.id = f.appointment_id
+       LEFT JOIN contacts c ON c.id = a.contact_id
+       LEFT JOIN stylists s ON s.id = a.stylist_id
+       LEFT JOIN staff_users u ON u.id = f.flagged_by
+      WHERE f.tenant_id = $1::uuid
+        AND ($2::uuid[] IS NULL OR a.stylist_id = ANY($2::uuid[]))
+        AND ($3::uuid IS NULL OR f.id = $3::uuid)
+        AND ($4::text[] IS NULL OR f.status = ANY($4::text[]))
+      ORDER BY ${newestFirst ? 'COALESCE(f.decided_at, f.flagged_at) DESC' : 'f.flagged_at ASC'}, f.id
+      LIMIT 200`,
+    [tenantId, chair ? chair.ids : null, id, statuses],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    ref: r.ref,
+    client: r.client,
+    stylist: r.stylist,
+    kind: r.kind,
+    amountCents: r.amount_cents,
+    status: r.status,
+    flaggedAt: r.flagged_at,
+    // The person who marked it; a guest's own late cancel, or Karen, has none.
+    flaggedBy: r.flagged_by_name || ({ karen: 'Karen', guest: 'Client' }[r.flagged_via] || null),
+    error: r.error,
+  }));
+}
+
+/**
+ * `pending`: every fee waiting for a decision (never decided, or tried and
+ * refused, which needs Try again or a waive), oldest first, so the longest
+ * waiting is on top. `recent`: the rest, newest decision first.
+ *
+ * Anyone signed in may ask, within their own chair: a stylist sees the fees
+ * on their own clients, read-only (canReviewFees is false for them), and a
+ * team member with no chair sees none, as with appointments.
+ */
+export async function listFees(tenant, user, which) {
+  if (!await feesExist()) return [];
+  const chair = await chairOf(user);
+  if (chair && !chair.ids.length) return [];
+  const pending = which !== 'recent';
+  return feeList({ query }, tenant.id, chair, { statuses: pending ? NEEDS_DECISION : DECIDED, newestFirst: !pending });
+}
+
+/** One fee in the list's shape, or 404 when it is not this person's to see. */
+export async function getFee(tenant, user, feeId) {
+  if (!UUID.test(String(feeId || '')) || !await feesExist()) throw notFound();
+  const chair = await chairOf(user);
+  if (chair && !chair.ids.length) throw notFound();
+  const [fee] = await feeList({ query }, tenant.id, chair, { id: feeId });
+  if (!fee) throw notFound();
+  return fee;
+}
+
+/**
+ * Locks the visit and then its fee, and checks the person may act on it.
+ * The visit first because that is the order every cancel, no-show and
+ * reopen takes (they lock the appointment and then write its fee): taking
+ * them the other way round here could deadlock against a reopen.
+ */
+async function lockFee(db, tenant, user, feeId) {
+  if (!canReviewFees(user)) throw new HttpError(403, 'Only the salon owner, an admin or a manager can decide a fee.');
+  if (!UUID.test(String(feeId || ''))) throw notFound();
+  const chair = await chairOf(user, db);
+  const { rows: [peek] } = await db.query(
+    'SELECT appointment_id FROM fee_charges WHERE id = $1::uuid AND tenant_id = $2::uuid', [feeId, tenant.id]);
+  if (!peek) throw notFound();
+  const { rows: [appt] } = await db.query(
+    `SELECT a.id, a.ref, a.status, a.stylist_id, a.card_pm_id, c.stripe_customer_id
+       FROM appointments a LEFT JOIN contacts c ON c.id = a.contact_id
+      WHERE a.id = $1::uuid AND a.tenant_id = $2::uuid
+        FOR UPDATE OF a`,
+    [peek.appointment_id, tenant.id],
+  );
+  // A manager with no chair is in no chair: inChair is false for every visit.
+  if (!appt || !inChair(chair, appt.stylist_id)) throw notFound();
+  const { rows: [fee] } = await db.query('SELECT * FROM fee_charges WHERE id = $1::uuid FOR UPDATE', [feeId]);
+  if (!fee || fee.appointment_id !== appt.id) throw notFound();
+  return { fee, appt };
+}
+
+const STATUS_WORDS = {
+  charging: 'is already being charged',
+  succeeded: 'has been paid',
+  waived: 'was waived',
+  refunded: 'was refunded',
+  disputed: 'is disputed',
+  dispute_lost: 'was refunded after a dispute',
+  pending_review: 'has not been tried yet',
+  failed: 'did not go through: use Try again',
+  requires_action: 'did not go through: use Try again',
+};
+const refuseStatus = (fee) => new HttpError(409, `This fee ${STATUS_WORDS[fee.status] || 'cannot be changed now'}.`, 'FEE_STATE');
+
+// Stripe answered and said no: the money certainly did not move. Card errors
+// (402), and requests it refused outright (a card no longer attached, 400 or
+// 404). No key at all means no request ever left. Anything else (a timeout,
+// a dropped connection, a 5xx, a 409 on the idempotency key) leaves the
+// charge's fate unknown.
+function definiteRefusal(err) {
+  if (!(err instanceof StripeError)) return false;
+  return err.type === 'card_error' || [400, 402, 404].includes(err.status) || err.code === 'not_configured';
+}
+
+/**
+ * Approve a fee (or Try again, `retry`), then charge it.
+ *
+ * In one transaction, under lock: the fee must be pending_review (approve)
+ * or failed/requires_action (Try again), and the visit must still be what
+ * made the fee owed (a no-show still a no-show, a late cancel still
+ * cancelled: a visit reopened since owes nothing, and a failed fee survives
+ * a reopen). It then becomes `charging`, with who decided and when, and its
+ * attempt counted. That status is what makes two presses at once one charge:
+ * the second waits on the lock, then finds it charging and is refused.
+ *
+ * The charge goes after the commit, never inside it: a Stripe call can take
+ * seconds, and a held lock would block the desk on that visit meanwhile. It
+ * goes only to the card saved on this appointment, with the customer it was
+ * saved under, never the client's newest card, for the amount on the fee
+ * row, which came from the guest's own agreement. The idempotency key
+ * carries the attempt, so Try again is a new charge and a resent request is
+ * the same one.
+ */
+export async function approveFee(tenant, user, feeId, { retry = false } = {}) {
+  if (!await feesExist()) throw notFound();
+  if (!stripeReady()) throw new HttpError(503, 'Card charges are not switched on yet.', 'STRIPE_OFF');
+  const { fee, appt } = await transaction(async (db) => {
+    const locked = await lockFee(db, tenant, user, feeId);
+    const { fee: f, appt: a } = locked;
+    if (!(retry ? RETRYABLE : ['pending_review']).includes(f.status)) throw refuseStatus(f);
+    if (a.status !== OWED_WHEN[f.kind]) {
+      throw new HttpError(409, f.kind === 'no_show'
+        ? 'This visit is no longer marked a no-show, so there is no fee to charge. Waive it instead.'
+        : 'This visit is no longer cancelled, so there is no fee to charge. Waive it instead.', 'FEE_NOT_OWED');
+    }
+    if (!a.card_pm_id || !a.stripe_customer_id) {
+      throw new HttpError(409, 'There is no card saved on this appointment, so the fee cannot be charged.', 'NO_CARD');
+    }
+    // The old attempt's PaymentIntent is let go here: its late events must
+    // not land on this attempt, and markFee finds a fee by that id.
+    const { rows: [row] } = await db.query(
+      `UPDATE fee_charges SET status = 'charging', decided_by = $2::uuid, decided_at = now(),
+              attempts = attempts + 1, error = NULL, payment_intent_id = NULL
+        WHERE id = $1::uuid RETURNING *`,
+      [f.id, user.id],
+    );
+    return { fee: row, appt: a };
+  });
+
+  let outcome;
+  try {
+    const pi = await chargeOffSession({
+      customer: appt.stripe_customer_id,
+      paymentMethod: appt.card_pm_id,
+      amountCents: fee.amount_cents,
+      group: `booking_${appt.id}`,
+      metadata: { fee: fee.id, booking: appt.id, stylist: fee.stylist_id || appt.stylist_id, tenant: tenant.id },
+      idempotencyKey: `fee-${fee.id}-a${fee.attempts}`,
+    });
+    const error = pi?.last_payment_error?.message || pi?.last_payment_error?.code || null;
+    if (pi?.status === 'requires_action') {
+      outcome = { status: 'requires_action', pi: pi.id, error: error || 'The card needs the client to approve the payment.' };
+    } else if (pi?.status === 'requires_payment_method' || pi?.status === 'canceled') {
+      outcome = { status: 'failed', pi: pi.id, error: error || 'The card was not charged.' };
+    } else {
+      // succeeded or processing: the fee stays charging until Stripe's webhook
+      // says the money arrived (Task 11 settles it and pays the split).
+      outcome = { status: 'charging', pi: pi?.id || null };
+    }
+  } catch (err) {
+    if (definiteRefusal(err)) {
+      outcome = {
+        status: err.code === 'authentication_required' ? 'requires_action' : 'failed',
+        pi: err.paymentIntentId || null,
+        error: err.message,
+      };
+    } else {
+      // The charge may have gone through: left charging, with Stripe's id if
+      // it gave one, so nothing can charge it again. Stripe's webhook for the
+      // PaymentIntent (Task 11), or a look in Stripe's dashboard, settles it.
+      console.error('fee charge: no clear answer from Stripe', fee.id, err.message);
+      outcome = { status: 'charging', pi: err instanceof StripeError ? err.paymentIntentId : null };
+    }
+  }
+
+  // Only this attempt's row, and only while it is still charging: the
+  // webhook may have marked it already, and a later attempt must not be
+  // written over by an earlier one's reply.
+  await query(
+    `UPDATE fee_charges
+        SET payment_intent_id = COALESCE(payment_intent_id, $3::text),
+            error = CASE WHEN status = 'charging' AND $4::text <> 'charging' THEN $5::text ELSE error END,
+            status = CASE WHEN status = 'charging' THEN $4::text ELSE status END
+      WHERE id = $1::uuid AND attempts = $2::int`,
+    [fee.id, fee.attempts, outcome.pi, outcome.status, outcome.error || null],
+  );
+  if (outcome.status !== 'charging') await alertFeeFailed(fee.id, tenant);
+  return getFee(tenant, user, fee.id);
+}
+
+/**
+ * Waive a fee: the salon decides not to charge it. Only from a state where
+ * no money is moving or has moved (waiting, or tried and refused). Never a
+ * Stripe call.
+ */
+export async function waiveFee(tenant, user, feeId) {
+  if (!await feesExist()) throw notFound();
+  const id = await transaction(async (db) => {
+    const { fee } = await lockFee(db, tenant, user, feeId);
+    if (!NEEDS_DECISION.includes(fee.status)) throw refuseStatus(fee);
+    await db.query(
+      `UPDATE fee_charges SET status = 'waived', decided_by = $2::uuid, decided_at = now() WHERE id = $1::uuid`,
+      [fee.id, user.id],
+    );
+    return fee.id;
+  });
+  return getFee(tenant, user, id);
+}
+
+/**
+ * Tells the salon's inbox that a fee did not go through, once per attempt.
+ *
+ * A failure can be heard twice: from the approve's own reply and from
+ * Stripe's webhook, in either order. Each calls this, and only the one whose
+ * UPDATE claims `alerted_attempt` for the current attempt sends: the claim
+ * is a single guarded statement, so two at once cannot both win. A new
+ * attempt (Try again) that fails can alert again.
+ *
+ * Never throws: an alert that cannot go must not undo the fee's state or
+ * fail Stripe's webhook (which would only make Stripe send it again). A send
+ * that fails gives the claim back, so the other path may still send it.
+ */
+export async function alertFeeFailed(feeId, tenant = null) {
+  let claim = null;
+  try {
+    const { rows: [f] } = await query(
+      `UPDATE fee_charges SET alerted_attempt = attempts
+        WHERE id = $1::uuid AND status IN ('failed', 'requires_action')
+          AND alerted_attempt IS DISTINCT FROM attempts
+        RETURNING id, tenant_id, appointment_id, kind, amount_cents, status, error, attempts`,
+      [feeId],
+    );
+    if (!f) return false;
+    claim = f;
+    const { rows: [d] } = await query(
+      `SELECT a.ref, COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist
+         FROM appointments a
+         LEFT JOIN contacts c ON c.id = a.contact_id
+         LEFT JOIN stylists s ON s.id = a.stylist_id
+        WHERE a.id = $1::uuid`,
+      [f.appointment_id],
+    );
+    const salon = tenant && tenant.id === f.tenant_id ? tenant : await tenantById(f.tenant_id);
+    // Only the visit and Stripe's reason: never the card's brand or last 4.
+    await sendFeeFailedAlert({
+      ref: d?.ref || '', client: d?.client, stylist: d?.stylist, kind: f.kind,
+      amountCents: f.amount_cents, status: f.status, message: f.error,
+    }, salon || {});
+    return true;
+  } catch (err) {
+    console.error('fee alert not sent', feeId, err.message);
+    if (claim) {
+      await query('UPDATE fee_charges SET alerted_attempt = NULL WHERE id = $1::uuid AND alerted_attempt = $2::int',
+        [claim.id, claim.attempts]).catch(() => {});
+    }
+    return false;
+  }
 }

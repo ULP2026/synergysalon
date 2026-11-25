@@ -59,11 +59,14 @@ function encode(params, prefix = '', out = []) {
 
 /** A Stripe error, with Stripe's own message for the person and its code for the log. */
 export class StripeError extends Error {
-  constructor(message, { status = 0, code = null, type = null } = {}) {
+  constructor(message, { status = 0, code = null, type = null, paymentIntentId = null } = {}) {
     super(message);
     this.status = status;
     this.code = code;
     this.type = type;
+    // A declined off-session charge still leaves a PaymentIntent, and its id
+    // is how the webhook's later event for it finds the fee.
+    this.paymentIntentId = paymentIntentId;
   }
 }
 
@@ -101,7 +104,9 @@ async function call(method, path, params = null, { idempotencyKey = null, connec
     if (typeof data.error === 'string') {
       throw new StripeError(data.error_description || `Stripe answered ${res.status}.`, { status: res.status, code: data.error });
     }
-    throw new StripeError(e.message || `Stripe answered ${res.status}.`, { status: res.status, code: e.code || null, type: e.type || null });
+    throw new StripeError(e.message || `Stripe answered ${res.status}.`, {
+      status: res.status, code: e.code || null, type: e.type || null, paymentIntentId: e.payment_intent?.id || null,
+    });
   }
   return data;
 }

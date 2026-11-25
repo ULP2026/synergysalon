@@ -793,6 +793,37 @@ export function sendCashoutNotice({ name, amountCents, note, appUrl }, tenant = 
 }
 
 /**
+ * A no-show or late-cancel fee that was approved and did not go through
+ * (card on file): to the salon's inbox (the reply-to set in Settings, else
+ * the salon's email), so somebody decides whether to try again or waive it.
+ * Nothing is retried by itself. No card details at all, not even the brand
+ * or last 4: the inbox is shared and forwarded, and the team needs the visit
+ * and Stripe's reason, not the card.
+ */
+export function sendFeeFailedAlert({ ref, client, stylist, kind, amountCents, status, message }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const to = shop.replyTo;
+  if (!to) return Promise.resolve({ skipped: true });
+  const amount = '$' + (amountCents / 100).toFixed(2);
+  const what = kind === 'late_cancel' ? 'Late cancel fee' : 'No-show fee';
+  const why = status === 'requires_action'
+    ? "The client's bank asked them to approve it, and they were not there to."
+    : 'Stripe did not take the payment.';
+  return send(shop, to, `${what} not charged: ${client || 'a client'} (${ref})`, {
+    heading: `${what} was not charged`,
+    intro: `${why} Open Settings, Money in the app to try again or waive it. Nothing is tried again by itself.`,
+    rows: [
+      ['Booking', ref],
+      ['Client', client || 'Not on file'],
+      ['Stylist', stylist || 'Not on file'],
+      ['Fee', what],
+      ['Amount', amount],
+      ['Stripe said', message || 'No reason given'],
+    ],
+  });
+}
+
+/**
  * Karen asking for a person (karen-ai.js, alert_salon): a complaint, a
  * consultation, somebody who wants to talk to the salon. Goes to the same
  * inbox as client replies (the reply-to set in Settings, else the salon's

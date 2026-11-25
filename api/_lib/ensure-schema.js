@@ -635,6 +635,9 @@ END $$`,
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_phone text`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_url text`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_expires_at timestamptz`,
+  // 065: the attempt of a fee whose failure the salon was told about, so the
+  // approve's reply and Stripe's webhook send one alert between them.
+  `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS alerted_attempt integer`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

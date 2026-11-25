@@ -32,6 +32,7 @@
  */
 import { confirmCheckoutSession, confirmSetupIntent } from '../../_lib/card-hold.js';
 import { pool } from '../../_lib/db.js';
+import { alertFeeFailed } from '../../_lib/fees.js';
 import { json } from '../../_lib/http.js';
 import { onDispute, onRefund, settleFee } from '../../_lib/settlement.js';
 import { StripeError, getEvent, verifyWebhook } from '../../_lib/stripe.js';
@@ -80,17 +81,24 @@ const salonOf = (obj) => tenantById(obj?.metadata?.tenant_id);
  * A fee's PaymentIntent that failed or needs the client to authenticate,
  * marked on its fee as the synchronous charge marks it. Only a fee still
  * being charged moves, so a late event cannot undo a fee that succeeded.
- * The alert to the salon is the fee-charging step's, not this one's.
+ *
+ * The salon is then alerted through the same alertFeeFailed as the approve's
+ * own reply: whichever of the two hears of the failure first sends the one
+ * email for that attempt, and the other finds it already claimed. It never
+ * throws, so a mail that cannot go does not make Stripe resend the event.
  */
 async function markFee(db, pi, status) {
   if (!pi?.id) return 'ignored';
   const error = pi.last_payment_error?.message || pi.last_payment_error?.code || null;
-  const { rowCount } = await db.query(
+  const { rows } = await db.query(
     `UPDATE fee_charges SET status = $2::text, error = COALESCE($3::text, error)
-      WHERE payment_intent_id = $1::text AND status IN ('charging', 'failed', 'requires_action')`,
+      WHERE payment_intent_id = $1::text AND status IN ('charging', 'failed', 'requires_action')
+      RETURNING id`,
     [pi.id, status, error],
   );
-  return rowCount ? status : 'ignored';
+  if (!rows.length) return 'ignored';
+  await alertFeeFailed(rows[0].id);
+  return status;
 }
 
 async function dispatch(db, event) {
