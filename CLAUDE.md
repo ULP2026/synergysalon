@@ -540,9 +540,16 @@ live). A salon's no-show policy (`tenants.noshow_policy`, migration 065)
 covers some or all of its stylists; a booking with a covered stylist is
 held (`appointments.hold_until`) until a card is on it, and a client who
 misses the visit or cancels inside the window can be charged the fee they
-agreed to. **Charging stays off until Luis turns it on**: nothing charges
-without `STRIPE_SECRET_KEY`, and even then a fee is never charged on its
-own, only when a person approves it. There is no default fee, rent or
+agreed to. **Charging stays off until it is switched on**: everything that
+depends on card fees (holds, the policy's on switch, the desk's and the
+ticket's card step, the manage page's card step, Approve, and the webhook's
+card saves) asks `cardFeesOn()` in stripe.js, never `stripeReady()`. It is
+true only with `STRIPE_SECRET_KEY` **and** `STRIPE_CARD_FEES=on`, and for
+a live key (`sk_live_`, `rk_live_`) also `STRIPE_CARD_FEES_LIVE=on`; it
+logs once why it is off. The key alone is the platform's, set for Connect,
+and must not start card fees. Payroll keeps its own `payoutsOn()`. Even
+switched on, a fee is never charged on its own, only when a person
+approves it. There is no default fee, rent or
 percentage anywhere: a salon starts with the policy off and no amount
 (the cancel window's 24 hours is the one default). Money is whole cents.
 While card charges are off, `createBooking` skips every covered stylist,
@@ -583,12 +590,68 @@ Where it lives in the console (Task 12):
   the box says why. Karen in the app asks the same before she books
   (`kAskCard`), and a held booking is not called booked.
 - **The ticket's Payment line** (`ticketPayment`) reads the server's
-  `payment`: "Awaiting card · until 3:45 PM" (`holdUntil` on the ticket)
-  with Send card link and Use saved card, "Card saved · Visa •••• 4242",
-  "No-show fee awaiting review", "Fee paid", "Fee failed: <reason>",
-  "Waived", "Fee refunded"; a visit with no policy and no card still reads
-  "Not recorded". **Appt. Book** marks a held visit "Awaiting card"
-  (`awaitingCard` from diary.js).
+  `payment`: "Awaiting card · until 3:45 PM" (`holdUntil` on the ticket,
+  only while the visit is booked and the hold has not run out) with Send
+  card link and Use saved card, "Card saved · Visa •••• 4242",
+  "No-show fee awaiting review", "Charging…", "Fee paid", "Disputed",
+  "Fee failed: <reason>", "Waived", "Fee refunded"; a visit with no policy
+  and no card still reads "Not recorded". **Appt. Book** marks a held visit
+  "Awaiting card" (`awaitingCard` from diary.js, the same live-hold rule).
+  Send card link re-holds the time at most until the visit starts, once
+  every ten minutes per visit (`card_link_sent_at`; 409 `LINK_RECENT` or
+  `VISIT_STARTED` otherwise).
+- **The desk's consent** (New appointment, the ticket's Use saved card,
+  Karen in the app): the tick reads "Client confirmed the card ending 4242
+  and agreed to the $25.00 no-show fee (24-hour cancellation window)",
+  built from the policy that will be stored (`cofConsentLine`), and the
+  booking sends that policy's `policyVersion`. `attachSavedCard` refuses a
+  desk card without it (400 `POLICY_NOT_SHOWN`) or when the stored policy
+  has moved since (409 `POLICY_CHANGED`, the console reloads the policy).
+- **Whose card it is.** A fee is charged with the Stripe customer the card
+  was saved under, kept on the visit (`appointments.card_customer_id`:
+  Stripe's `session.customer` in `confirmCard`, the contact's customer at
+  the time in `attachSavedCard`), never the contact's current one; without
+  it Approve is a 409 `NO_CARD_CUSTOMER`. A card saved online is written
+  onto the contact only when the booking owns it (`ownsContact` in
+  card-hold.js: the desk or Karen, or the contact's `session_id` equal to
+  the hold's session with `session_at` within a day); otherwise it stays on
+  the visit alone, under a customer made for that appointment
+  (`cus-appt-<id>`), and the client's record is untouched. `session_at`
+  comes from main's session guard (066): until that is merged here, every
+  website card stays on its visit only.
+- **Taking a payout back** (refunds, lost disputes) is booked first
+  (`applyRefund`, the lost-dispute branch: `reversed_cents`, ledger rows)
+  and settled with Stripe after the commit (`settleReversals` in
+  settlement.js), one share at a time, each result committed: the transfer
+  is read from Stripe (`getTransfer`, `amount_reversed`) and only the
+  difference still owed is reversed, so a crash or an expired key never
+  reverses twice (`reverse_settled_cents`). A share Stripe refuses to give
+  back (`definiteRefusal`) never undoes the guest's refund: it is kept on
+  the share (`reverse_refused_cents`, `reverse_error`), a stylist's share
+  becomes an `adjustment` owed to the platform (withheld from their next
+  payout), booth rent the salon kept offsets the rent restore (an
+  `adjustment` of minus that amount owed to the salon), the salon's own
+  share is only on the row and in the alert (the ledger has no salon
+  party), and the salon is emailed once (`sendReversalRefusedAlert`,
+  `reverse_alerted_at`). Anything unclear is left for the next run: the
+  webhook answers 500, the console's refund 502 saying the refund went.
+- **A refund is made once per press.** PATCH `{fee, action:'refund'}`
+  needs `expectedRefundedCents`, the refunded total the console showed;
+  under the lock a different total is 409 `REFUND_CHANGED` with the
+  current total, so a double submit never refunds twice.
+- **Webhook events survive a killed run.** `stripe_events.processed_at` is
+  set only after dispatch; a row without it five minutes old is claimed
+  again by the next resend of that event and run again (every handler is
+  idempotent), a younger one is a duplicate. The staff router has
+  `maxDuration: 60` in vercel.json (JSON holds no comment; the reason is in
+  `api/staff/[action].js`). With card fees off, the card-save events answer
+  503 and are not recorded, so Stripe sends them again later.
+- **Approve's refusals**: a 401, 403 or 429 from Stripe charged nothing, so
+  the fee becomes `failed` with plain words (`approveRefusal`) and the one
+  alert goes, as for a declined card. The policy's fee is at least $0.50
+  (`MIN_FEE_CENTS`, Stripe's smallest charge). A dispute's created event
+  that arrives after it closed is checked against Stripe's copy and does
+  not freeze the fee again.
 
 ## Staff console
 
@@ -2357,8 +2420,11 @@ Where it lives in the console (Task 12):
     whole conversation (`karen_messages` by `user_id`, or 'removed' for a
     login that is gone), Calls rows of `karen_calls`, Emails rows of
     `message_sends`, which also leave the client's Activity and Sent
-    History; nothing reads that log to decide whether to send, so nothing
-    is sent again. Up to 500 at a time, this salon's rows only.
+    History. One kind is never deleted: `hold_released` (card on file) is
+    the claim that the "your held time was released" notice went, read
+    before sending it (unique per visit), so deleting it could send it
+    again; every other kind is only a record and nothing is sent again.
+    Up to 500 at a time, this salon's rows only.
     `tests/karen-history-delete.integration.test.js`.
 
 - **Open time and both halves of a color on Appt. Book** (asked for

@@ -5076,7 +5076,7 @@
           <p class="bk-cof-why" id="bookCofWhy"></p>
           <div class="bk-cof-opt hidden" id="bookCofSavedOpt">
             <label class="cof-radio"><input type="radio" name="bookCofWay" value="saved" id="bookCofSaved"><b id="bookCofCard"></b></label>
-            <label class="cof-tick"><input type="checkbox" id="bookCofOk"><span>Client confirmed the last 4</span></label>
+            <label class="cof-tick"><input type="checkbox" id="bookCofOk"><span id="bookCofOkText">Client confirmed the card and the no-show fee</span></label>
           </div>
           <p class="bk-cof-none hidden" id="bookCofNone"></p>
           <div class="bk-cof-opt" id="bookCofLinkOpt">
@@ -6167,7 +6167,12 @@ const I18N_ES = {
     'Su tarjeta guardada no se puede volver a usar: la app no tiene un correo o teléfono guardado con ella para comprobar que es su tarjeta.',
   'Could not check their card on file.': 'No se pudo revisar su tarjeta registrada.',
   'Choose how the card comes in: their card on file, or a card link.': 'Elige cómo llega la tarjeta: su tarjeta registrada o un enlace de tarjeta.',
-  'Tick “Client confirmed the last 4” first, or send a card link.': 'Marca primero “El cliente confirmó los últimos 4”, o envía un enlace de tarjeta.',
+  'Tick the client’s confirmation first, or send a card link.': 'Marca primero la confirmación del cliente, o envía un enlace de tarjeta.',
+  'Client confirmed the card and the no-show fee': 'El cliente confirmó la tarjeta y la tarifa por ausencia',
+  'Could not read the no-show policy. Close this and try again, or send a card link.':
+    'No se pudo leer la política de ausencias. Cierra esto e inténtalo de nuevo, o envía un enlace de tarjeta.',
+  'The no-show policy changed since this was shown. Read the new fee and window to the client and confirm again.':
+    'La política de ausencias cambió desde que se mostró. Lee al cliente la nueva tarifa y el plazo, y confirma de nuevo.',
   'Did the client confirm the last 4 digits?': '¿El cliente confirmó los últimos 4 dígitos?',
   'Yes, they confirmed the last 4': 'Sí, confirmó los últimos 4',
   "I'll send them a card link. The time is held until they save a card.": 'Le enviaré un enlace de tarjeta. La hora queda reservada hasta que guarde una tarjeta.',
@@ -6179,6 +6184,7 @@ const I18N_ES = {
   'Awaiting card': 'Esperando tarjeta', 'Card saved': 'Tarjeta guardada',
   'No-show fee awaiting review': 'Tarifa por ausencia por revisar', 'Late-cancel fee awaiting review': 'Tarifa por cancelación tardía por revisar',
   'Fee paid': 'Tarifa pagada', 'Fee refunded': 'Tarifa reembolsada', 'Use saved card': 'Usar tarjeta guardada',
+  'Charging…': 'Cobrando…',
   'Card saved. The appointment is confirmed.': 'Tarjeta guardada. La cita está confirmada.',
   // Sign in
   'Staff sign in': 'Acceso del equipo', 'Use the email and password the salon gave you.': 'Usa el correo y la contraseña que te dio el salón.',
@@ -6238,6 +6244,10 @@ const I18N_ES_RX = [
   [/^(.+) · (\d+) appointments?$/, (m, a, c) => `${a} · ${c} ${c === '1' ? 'cita' : 'citas'}`],
   // Card on file (2026-11-25).
   [/^Card on file: (.+)$/, 'Tarjeta registrada: $1'], [/^Card saved · (.+)$/, 'Tarjeta guardada · $1'],
+  [/^Client confirmed the card ending (\d{4}) and agreed to the (\$[\d,.]+) no-show fee \((\d+)-hour cancellation window\)$/,
+    'El cliente confirmó la tarjeta terminada en $1 y aceptó la tarifa por ausencia de $2 (aviso de cancelación de $3 horas)'],
+  [/^Ask the client to confirm: Client confirmed the card ending (\d{4}) and agreed to the (\$[\d,.]+) no-show fee \((\d+)-hour cancellation window\)\.$/,
+    'Pide al cliente que confirme la tarjeta terminada en $1 y la tarifa por ausencia de $2 (aviso de cancelación de $3 horas).'],
   [/^Awaiting card · until (.+)$/, (m, r) => `Esperando tarjeta · hasta ${r.replace(/^Today, /, 'hoy, ').replace(/^Tomorrow, /, 'mañana, ')}`],
   [/^Fee failed: (.+)$/, (m, r) => `Cobro fallido: ${I18N_ES[r] || r}`],
   [/^Waiting \((\d+)\)$/, 'Pendientes ($1)'], [/^Marked by (.+)$/, 'Marcada por $1'],
@@ -8085,6 +8095,21 @@ function cardLabel(card) {
 }
 
 /**
+ * What the client agrees to at the desk when their card on file is used,
+ * from the policy that will be stored on the visit (the salon's as loaded):
+ * the card's last 4, the fee and the window. Its version goes with the
+ * booking, and the server refuses (POLICY_CHANGED) if the policy moved since
+ * this was read out. Null when the policy is not loaded.
+ */
+function cofConsentLine(card) {
+  const p = moneyCfg?.policyActive ? moneyCfg.policy : null;
+  if (!p?.feeCents || !card?.last4) return null;
+  return `Client confirmed the card ending ${card.last4} and agreed to the ${finMoney(p.feeCents)} no-show fee (${p.windowHours}-hour cancellation window)`;
+}
+const cofPolicyVersion = () => (moneyCfg?.policyActive && Number.isInteger(moneyCfg.policy?.version) ? moneyCfg.policy.version : null);
+const COF_TICK_FIRST = 'Tick the client’s confirmation first, or send a card link.';
+
+/**
  * Dollars and cents as typed ("25", "25.5", "$1,025.50") to whole cents; null
  * for an empty box, NaN for anything else. Worked out from the digits, never
  * by multiplying a float, so 0.29 is 29 cents and not 28.999.
@@ -8655,8 +8680,12 @@ async function feeAct(id, action, extra = {}) {
       await refreshFee(id);
     } else {
       feeNotes.set(id, { text: err.message, kind: 'bad' });
-      // Somebody else decided it meanwhile: show what it is now.
-      if (err.code === 'FEE_STATE') await refreshFee(id);
+      // Somebody else decided it meanwhile, or a refund's total moved (it may
+      // have gone through): show what it is now.
+      if (err.code === 'FEE_STATE' || action === 'refund') {
+        if (action === 'refund') feeRefund = null;
+        await refreshFee(id);
+      }
     }
   } finally {
     feeBusy.delete(id);
@@ -8687,12 +8716,15 @@ $('feeCard').addEventListener('click', (e) => {
       return;
     }
     feeNotes.delete(id);
-    feeRefund = { id, step: 'confirm', cents, text };
+    // The refunded total on screen when the amount was chosen goes with the
+    // refund: the server refuses it if the fee's has moved since, so a
+    // second press of the same refund is never made twice.
+    feeRefund = { id, step: 'confirm', cents, text, shown: f.refundedCents || 0 };
     paintFeeCard();
     return;
   }
   b.disabled = true;
-  if (act === 'refund-go') { feeAct(id, 'refund', { amountCents: feeRefund.cents }); return; }
+  if (act === 'refund-go') { feeAct(id, 'refund', { amountCents: feeRefund.cents, expectedRefundedCents: feeRefund.shown }); return; }
   feeAct(id, act);
 });
 
@@ -10944,20 +10976,28 @@ function ticketPayment(a) {
         }).catch(() => {});
         return `${head}${skeleton(1)}`;
       }
+      // The words the client agrees to come from the loaded policy.
+      if (info.card && !moneyCfg) {
+        loadMoneyCfg().then(() => {
+          if ($('apptDlg').open && apptOpen?.ref === a.ref && moneyCfg) $('adPay').innerHTML = ticketPayment(apptOpen);
+        }).catch(() => {});
+        return `${head}${skeleton(1)}`;
+      }
       const busy = tpayBusy ? ' disabled' : '';
+      const agree = cofConsentLine(info.card);
       return `${head}
-        ${info.card ? `<div class="tpay-card"><b>${esc(`Card on file: ${cardLabel(info.card)}`)}</b>
-          <label class="cof-tick"><input type="checkbox" id="tpayOk"><span>Client confirmed the last 4</span></label></div>`
+        ${info.card && agree ? `<div class="tpay-card"><b>${esc(`Card on file: ${cardLabel(info.card)}`)}</b>
+          <label class="cof-tick"><input type="checkbox" id="tpayOk"><span>${esc(agree)}</span></label></div>`
           : `<p class="tkt-hint">${esc(DESK_CARD_WHY[info.reason] || DESK_CARD_WHY.none)}</p>`}
         <div class="tpay-acts">
           <button type="button" class="btn quiet sm" data-tpay="link"${busy}>Send card link</button>
-          ${info.card ? `<button type="button" class="btn sm" data-tpay="saved"${busy}>Use saved card</button>` : ''}
+          ${info.card && agree ? `<button type="button" class="btn sm" data-tpay="saved"${busy}>Use saved card</button>` : ''}
         </div>
         <p class="note hidden" id="tpayNote"></p>`;
     }
     case 'card_saved': return line('ok', p.card ? `Card saved · ${cardLabel(p.card)}` : 'Card saved');
-    case 'fee_pending': return line('pending', kind) + card;
-    case 'fee_paid': return line('ok', 'Fee paid') + card;
+    case 'fee_pending': return p.fee?.status === 'charging' ? line('pending', 'Charging…') + card : line('pending', kind) + card;
+    case 'fee_paid': return p.fee?.status === 'disputed' ? line('warn', 'Disputed') + card : line('ok', 'Fee paid') + card;
     case 'fee_failed': return line('warn', `Fee failed: ${feeWhy(p.fee?.error) || 'the card did not go through.'}`) + card;
     case 'fee_waived': return line('', 'Waived') + card;
     case 'fee_refunded': return line('', 'Fee refunded') + card;
@@ -10974,13 +11014,15 @@ $('adPay').addEventListener('click', async (e) => {
   if (!b || b.disabled || !apptOpen || tpayBusy) return;
   const a = apptOpen;
   const saved = b.dataset.tpay === 'saved';
-  if (saved && !$('tpayOk')?.checked) { note($('tpayNote'), 'Tick “Client confirmed the last 4” first, or send a card link.'); return; }
+  if (saved && !$('tpayOk')?.checked) { note($('tpayNote'), COF_TICK_FIRST); return; }
   tpayBusy = true;
   for (const x of $('adPay').querySelectorAll('button[data-tpay]')) x.disabled = true;
   try {
     const r = await api('/api/staff/appointment', {
       method: 'POST',
-      body: JSON.stringify({ ref: a.ref, action: saved ? 'card-saved' : 'card-link', ...(saved ? { cardConfirmed: true } : {}) }),
+      body: JSON.stringify({
+        ref: a.ref, action: saved ? 'card-saved' : 'card-link', ...(saved ? { cardConfirmed: true, policyVersion: cofPolicyVersion() } : {}),
+      }),
     });
     tpayBusy = false;
     toast(saved ? 'Card saved. The appointment is confirmed.' : heldToast(a.guestName || 'the client', r.cardLink));
@@ -10992,6 +11034,9 @@ $('adPay').addEventListener('click', async (e) => {
     if (err.message === 'signed out') return;
     // Read the card again on the redraw, for the real reason it cannot be used.
     if (err.code === 'NO_SAVED_CARD') { tktCards.clear(); deskCards.clear(); }
+    // The policy changed since it was read out: load it again, so the words
+    // ticked next time are the ones that will be stored.
+    if (err.code === 'POLICY_CHANGED') await loadMoneyCfg(true).catch(() => {});
     if (err.code === 'NO_SAVED_CARD' || err.code === 'HOLD_RELEASED') {
       // Drawn again as it now is, with the reason under it.
       try { const t = await api(`/api/staff/appointment?ref=${encodeURIComponent(a.ref)}`); if (apptOpen?.ref === a.ref) paintTicket(t); } catch { /* the toast says it */ }
@@ -13699,6 +13744,7 @@ async function paintBookCof() {
   $('bookCofNone').classList.toggle('hidden', Boolean(card));
   if (card) {
     $('bookCofCard').textContent = `Card on file: ${cardLabel(card)}`;
+    $('bookCofOkText').textContent = cofConsentLine(card) || 'Client confirmed the card and the no-show fee';
   } else {
     $('bookCofNone').textContent = DESK_CARD_WHY[bookCofInfo.reason] || DESK_CARD_WHY.none;
     // A card link is the only way in, so it is chosen for them.
@@ -13713,8 +13759,9 @@ function bookCofBody() {
   if (bookCofBlocked()) return { error: "Card charges are off, so this stylist can't be booked until they're back on." };
   const way = document.querySelector('input[name="bookCofWay"]:checked')?.value;
   if (!way) return { error: 'Choose how the card comes in: their card on file, or a card link.' };
-  if (way === 'saved' && !$('bookCofOk').checked) return { error: 'Tick “Client confirmed the last 4” first, or send a card link.' };
-  return { card: way, cardConfirmed: way === 'saved' };
+  if (way === 'saved' && !$('bookCofOk').checked) return { error: COF_TICK_FIRST };
+  if (way === 'saved' && cofPolicyVersion() == null) return { error: 'Could not read the no-show policy. Close this and try again, or send a card link.' };
+  return { card: way, cardConfirmed: way === 'saved', ...(way === 'saved' ? { policyVersion: cofPolicyVersion() } : {}) };
 }
 
 // Ticking the confirmation chooses the card on file.
@@ -14677,7 +14724,12 @@ async function kAskCard() {
   karen.cardInfo = info;
   kSay('<p>This stylist needs a card on file.</p>');
   if (info.card) {
-    kSay(`<p>${esc(`Card on file: ${cardLabel(info.card)}`)}</p><p>Did the client confirm the last 4 digits?</p>`);
+    await loadMoneyCfg().catch(() => {});
+    if (run !== karenRun) return;
+    const agree = cofConsentLine(info.card);
+    kSay(`<p>${esc(`Card on file: ${cardLabel(info.card)}`)}</p>`
+      + (agree ? `<p>${esc(`Ask the client to confirm: ${agree}.`)}</p>` : '')
+      + '<p>Did the client confirm the last 4 digits?</p>');
     kAsk([
       { label: 'Yes, they confirmed the last 4', solid: true, run: () => { karen.card = 'saved'; kNext(); } },
       { label: 'Send card link', run: () => { karen.card = 'link'; kNext(); } },
@@ -15052,6 +15104,7 @@ async function kDoBook() {
         // Recorded as Karen's booking, so the client's history says so.
         via: 'karen',
         ...(karen.card ? { card: karen.card, cardConfirmed: karen.card === 'saved' } : {}),
+        ...(karen.card === 'saved' ? { policyVersion: cofPolicyVersion() } : {}),
       }),
     });
     if (run !== karenRun) return;
@@ -15089,8 +15142,12 @@ async function kDoBook() {
     if (run !== karenRun) return;
     // The server says this booking needs a card (first available landed on
     // a covered stylist, or the policy changed): ask, then book.
-    if (err.code === 'CARD_NEEDED' || err.code === 'NO_SAVED_CARD') {
+    if (err.code === 'CARD_NEEDED' || err.code === 'NO_SAVED_CARD' || err.code === 'POLICY_CHANGED') {
       if (err.code === 'NO_SAVED_CARD') deskCards.clear();
+      if (err.code === 'POLICY_CHANGED') {
+        await loadMoneyCfg(true).catch(() => {});
+        kSay(`<p>${esc(err.message)}</p>`);
+      }
       Object.assign(karen, { card: null, cardForced: true });
       kNext();
       return;

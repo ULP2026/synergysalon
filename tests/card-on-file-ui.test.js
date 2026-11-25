@@ -125,7 +125,13 @@ test('stylist pay: two-decimal percentages, rent by amount, period and start, ne
 test('the client step offers the card on file with its confirm tick, or a card link', () => {
   const pane = html.slice(html.indexOf('<section class="bw-pane" data-step="client"'), html.indexOf('</section>', html.indexOf('id="bookCof"')));
   assert.ok(pane.includes('id="bookCof"'));
-  assert.ok(pane.includes('Client confirmed the last 4'));
+  assert.ok(pane.includes('id="bookCofOkText"'));
+  // The tick names the card, the fee and the window from the policy that
+  // will be stored, and the booking carries that policy's version.
+  assert.match(body('cofConsentLine'),
+    /Client confirmed the card ending \$\{card\.last4\} and agreed to the \$\{finMoney\(p\.feeCents\)\} no-show fee \(\$\{p\.windowHours\}-hour cancellation window\)/);
+  assert.match(body('paintBookCof'), /cofConsentLine\(card\)/);
+  assert.match(body('bookCofBody'), /policyVersion: cofPolicyVersion\(\)/);
   assert.ok(pane.includes('Send card link'));
   assert.match(body('paintBookCof'), /Card on file: \$\{cardLabel\(card\)\}/);
   const cof = body('bookCofBody');
@@ -220,11 +226,12 @@ const PHRASES = [
   'This payout was never made. Press Resend payout to send it.',
   'Paid, but the stylist had no pay set up, so nothing was split. The money waits for the salon to decide.',
   // The desk, Karen and the ticket
-  'Client confirmed the last 4', 'Send card link', 'The time is held until they save a card. If they don’t, it goes back on the book.',
+  'Client confirmed the card and the no-show fee', 'Send card link', 'The time is held until they save a card. If they don’t, it goes back on the book.',
   'This stylist needs a card on file.', 'A new client gets a card link.', 'No card on file for this client.',
   'Their saved card cannot be reused: the app has no email or phone kept with it to check it is them.',
   'Could not check their card on file.', 'Choose how the card comes in: their card on file, or a card link.',
-  'Tick “Client confirmed the last 4” first, or send a card link.', 'Did the client confirm the last 4 digits?',
+  'Tick the client’s confirmation first, or send a card link.', 'Did the client confirm the last 4 digits?',
+  'Could not read the no-show policy. Close this and try again, or send a card link.', 'Charging…', 'Disputed',
   'Yes, they confirmed the last 4', "I'll send them a card link. The time is held until they save a card.",
   'Tap "Yes, they confirmed the last 4", or "Send card link".', 'Tap "Send card link" to hold the time and send it.',
   'The time is held until they save a card.', 'Card', 'Card link sent.', 'Change something',
@@ -234,7 +241,9 @@ const PHRASES = [
 ];
 
 const PATTERNS = [
-  'Card on file: Visa •••• 4242', 'Card saved · Visa •••• 4242', 'Awaiting card · until 3:45 PM',
+  'Card on file: Visa •••• 4242', 'Card saved · Visa •••• 4242',
+  'Client confirmed the card ending 4242 and agreed to the $25.00 no-show fee (24-hour cancellation window)',
+  'Ask the client to confirm: Client confirmed the card ending 4242 and agreed to the $25.00 no-show fee (24-hour cancellation window).', 'Awaiting card · until 3:45 PM',
   'Awaiting card · until Tomorrow, Nov 27, 3:45 PM', 'Fee failed: Your card was declined.',
   'Fee failed: Paid, but Stripe refused a payout. Fix the account in Stripe, then press Resend payout.',
   'Waiting (3)', 'Marked by Dina Lara', '$5.00 refunded', 'Already refunded: $5.00 of $25.00.', 'Refund $10.00?', 'Up to $20.00.',
@@ -279,5 +288,6 @@ test('every new English phrase is in the Spanish layer', () => {
 test("Karen's guide knows the screens", () => {
   for (const words of ['No-show policy', 'Fees to review', 'card link']) assert.ok(APP_GUIDE.includes(words), words);
   assert.ok(APP_GUIDE.includes('Stylist pay'));
-  assert.ok(APP_GUIDE.includes('Client confirmed the last 4'));
+  assert.ok(APP_GUIDE.includes('Client confirmed the card ending 4242 and agreed to the $25.00 no-show fee (24-hour cancellation window)'));
+  assert.ok(!/Luis/.test(APP_GUIDE), 'the guide names nobody for switching charges on');
 });
