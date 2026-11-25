@@ -666,19 +666,78 @@ export function sendContactNotice({ name, email, phone, message, consent }, tena
  * (card on file): the booking cannot be revived, since the time may have been
  * sold since, so they are told plainly and asked to book again. Not an
  * automation and not switchable: it answers something the guest just did.
+ *
+ * It is logged in message_sends like the guest messages, so it shows on the
+ * client's Activity and in Email History, and that row is also what makes it
+ * go once: Stripe sends two events for one saved card, and the guest's return
+ * to the manage page asks again, so each would otherwise send it.
  */
-export function sendHoldReleased(appt, tenant = {}) {
-  const shop = shopFrom(tenant);
-  if (!appt?.guest_email) return Promise.resolve({ skipped: true, noEmail: true });
+export const HOLD_RELEASED_KIND = 'hold_released';
+
+function holdReleasedMessage(appt, shop) {
   const zone = shop.timezone;
-  return send(shop, appt.guest_email, `Please book again: ${prettyWhen(appt.starts_at, zone)} was released`, {
-    heading: `Hi ${first(appt.guest_name)},`,
-    intro: 'Your time was released before your card was saved. Please book again. '
-      + 'Nothing has been charged.',
-    rows: detailRows(appt, zone),
-    action: shop.site ? { label: 'Book again', href: shop.site } : undefined,
-    footnote: shop.phone ? `Or call us at ${shop.phone} and we will find you a time.` : '',
-  });
+  return {
+    subject: `Please book again: ${prettyWhen(appt.starts_at, zone)} was released`,
+    content: {
+      heading: `Hi ${first(appt.guest_name)},`,
+      intro: 'Your time was released before your card was saved. Please book again. '
+        + 'Nothing has been charged.',
+      rows: detailRows(appt, zone),
+      action: shop.site ? { label: 'Book again', href: shop.site } : undefined,
+      footnote: shop.phone ? `Or call us at ${shop.phone} and we will find you a time.` : '',
+    },
+  };
+}
+
+/**
+ * Claims the one released notice for this appointment, on `db` (the caller's
+ * transaction, holding the appointment's row lock, so two events at once
+ * cannot both claim it). Returns the log row's id, or null when it was
+ * claimed before or there is no address to send to. The row reads as sent
+ * from here; sendHoldReleased corrects it if the send fails or is skipped.
+ */
+export async function claimHoldReleased(db, appt, tenant = {}) {
+  if (!appt?.id || !appt.guest_email || !tenant.id) return null;
+  const { subject } = holdReleasedMessage(appt, shopFrom(tenant));
+  const { rows } = await db.query(
+    `INSERT INTO message_sends (tenant_id, kind, appointment_id, to_name, to_email, subject, status, contact_id)
+     SELECT $1::uuid, $2::text, $3::uuid, $4::text, $5::text, $6::text, 'sent', $7::uuid
+      WHERE NOT EXISTS (SELECT 1 FROM message_sends WHERE appointment_id = $3::uuid AND kind = $2::text)
+     RETURNING id`,
+    [tenant.id, HOLD_RELEASED_KIND, appt.id, appt.guest_name ?? null, appt.guest_email, subject, appt.contact_id ?? null],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/** Sends the notice claimed as `claimId`, and records on that row how it went. */
+export async function sendHoldReleased(appt, tenant = {}, claimId = null) {
+  const shop = shopFrom(tenant);
+  if (!appt?.guest_email) return { skipped: true, noEmail: true };
+  const { subject, content } = holdReleasedMessage(appt, shop);
+  let out;
+  try {
+    out = await send(shop, appt.guest_email, subject, content);
+  } catch (err) {
+    if (claimId) {
+      await query("UPDATE message_sends SET status = 'failed', error = $2::text WHERE id = $1::uuid",
+        [claimId, String(err.message).slice(0, 500)]).catch((e) => console.warn('message_sends update failed', e.message));
+    }
+    throw err;
+  }
+  if (claimId) {
+    // Nothing went (no email provider here): no record of a send, and a later
+    // event may try again.
+    if (!out.sent) await query('DELETE FROM message_sends WHERE id = $1::uuid', [claimId]).catch(() => {});
+    else await keepProviderId(claimId, out.id);
+  }
+  return out;
+}
+
+/** The released notice as it was sent, for its window in Email History and on the client's Activity. */
+export function previewHoldReleased(appt, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const { subject, content } = holdReleasedMessage(appt, shop);
+  return { from: fromFor(shop), replyTo: shop.replyTo || null, subject, html: layout(content, shop), text: plain(content, shop) };
 }
 
 /**

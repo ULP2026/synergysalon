@@ -15,7 +15,8 @@ import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { assertClientInChair, chairOf, clientInChairSql, seesAll } from '../../_lib/scope.js';
 import { query } from '../../_lib/db.js';
 import {
-  INVITE_KIND, INVITE_REMINDER_KIND, MESSAGE_KINDS, automationOn, previewInvite, previewMessage, previewStaffEmail,
+  HOLD_RELEASED_KIND, INVITE_KIND, INVITE_REMINDER_KIND, MESSAGE_KINDS, automationOn, previewHoldReleased, previewInvite,
+  previewMessage, previewStaffEmail,
 } from '../../_lib/email.js';
 import { inviteText } from '../../_lib/sms-notify.js';
 import { sendCashoutNotice } from '../../_lib/email.js';
@@ -197,7 +198,9 @@ export async function sentMessage(id, tenant) {
         : 'Their setup link is not kept here, because anyone holding it could set up the account. The button stands in for it.',
     };
   }
-  if (!r || !MESSAGE_KINDS.includes(r.kind)) throw new HttpError(404, 'No such email.');
+  // The card-on-file "please book again" notice is not an automation, but it
+  // is a guest email rebuilt from its booking like theirs.
+  if (!r || !(MESSAGE_KINDS.includes(r.kind) || r.kind === HOLD_RELEASED_KIND)) throw new HttpError(404, 'No such email.');
   const name = r.to_name || r.to_email;
   const appt = r.ref
     ? {
@@ -211,7 +214,7 @@ export async function sentMessage(id, tenant) {
     }
     : await sampleAppt(tenant);
   Object.assign(appt, { guest_name: name, guest_email: r.to_email, manage_token: 'preview' });
-  const out = previewMessage(r.kind, appt, tenant);
+  const out = r.kind === HOLD_RELEASED_KIND ? previewHoldReleased(appt, tenant) : previewMessage(r.kind, appt, tenant);
   return {
     kind: r.kind,
     sentAt: r.sent_at,

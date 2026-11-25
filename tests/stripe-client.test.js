@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import {
   StripeError, accountLink, chargeOffSession, createAccount, createCustomer, createSetupCheckout,
-  createTransfer, getCharge, getCheckoutSession, getSetupIntent, refundCharge, reverseTransfer, setStripeTransport, verifyWebhook,
+  createTransfer, getCharge, getCheckoutSession, getEvent, getSetupIntent, refundCharge, reverseTransfer, setStripeTransport, verifyWebhook,
 } from '../api/_lib/stripe.js';
 
 async function recording(fn) {
@@ -200,6 +200,17 @@ test('getSetupIntent expands its card', async () => {
   try {
     await getSetupIntent('seti_zz');
     assert.deepEqual(calls, [{ method: 'GET', path: '/setup_intents/seti_zz', params: { expand: ['payment_method'] } }]);
+  } finally {
+    setStripeTransport(null);
+  }
+});
+
+test('getEvent reads one event back by its id', async () => {
+  const calls = [];
+  setStripeTransport(async (method, path, params) => { calls.push({ method, path, params }); return { id: 'evt_zz' }; });
+  try {
+    await getEvent('evt_zz');
+    assert.deepEqual(calls, [{ method: 'GET', path: '/events/evt_zz', params: null }]);
   } finally {
     setStripeTransport(null);
   }

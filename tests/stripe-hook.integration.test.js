@@ -16,11 +16,11 @@ import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
 import { DateTime } from 'luxon';
 
 import { availableSlots } from '../api/_lib/availability.js';
-import { releaseExpiredHolds, startCardCheckout } from '../api/_lib/card-hold.js';
+import { confirmCheckoutSession, releaseExpiredHolds, startCardCheckout } from '../api/_lib/card-hold.js';
 import { pool } from '../api/_lib/db.js';
 import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
-import { setStripeTransport } from '../api/_lib/stripe.js';
+import { StripeError, setStripeTransport } from '../api/_lib/stripe.js';
 import enquiry from '../api/enquiry.js';
 import router from '../api/staff/[action].js';
 
@@ -130,7 +130,8 @@ const restorePolicy = (db, tenantId, p) => db.query('UPDATE tenants SET noshow_p
 /**
  * A stand-in Stripe: the customer, the Checkout (its metadata kept, so the
  * finished session carries exactly what startCardCheckout sent), the finished
- * session with its card expanded, and the SetupIntent.
+ * session with its card expanded, the SetupIntent, and events by id (from
+ * state.events; any other id is unknown to Stripe, as a 404).
  */
 function stripe(state) {
   setStripeTransport(async (method, path, params) => {
@@ -151,6 +152,11 @@ function stripe(state) {
       };
     }
     if (method === 'GET' && path === '/setup_intents/seti_zz_cof') return si();
+    if (method === 'GET' && path.startsWith('/events/')) {
+      const ev = (state.events || {})[decodeURIComponent(path.slice('/events/'.length))];
+      if (ev) return ev;
+      throw new StripeError('No such event', { status: 404, code: 'resource_missing' });
+    }
     throw new Error(`unexpected Stripe call ${method} ${path}`);
   });
 }
@@ -221,6 +227,7 @@ test('a signed checkout.session.completed confirms the hold, keeps the card, and
     assert.equal(confirmations(box, email), 1, 'one confirmation');
     assert.ok(state.calls.some((x) => x.method === 'GET' && x.path === `/checkout/sessions/${SESSION}`),
       'the card is read from Stripe, not from the event');
+    assert.ok(!state.calls.some((x) => x.path.startsWith('/events/')), 'a signed body is not looked up again');
 
     // Stripe sends it again: answered, and nothing happens.
     const again = await hook(completed('evt_zz_cof_1', state));
@@ -334,6 +341,23 @@ test('a completed session for a released hold keeps the card on the client, free
     });
     assert.ok(days.flatMap((d) => d.slots).some((s) => DateTime.fromISO(s.start).toMillis() === a.day.toMillis()),
       'the time is offered again');
+
+    // Stripe also sends the SetupIntent's event for the same card, and the
+    // guest comes back to the manage page: still released, and nothing more sent.
+    const si = await hook({
+      id: 'evt_zz_cof_15', type: 'setup_intent.succeeded',
+      data: { object: { id: 'seti_zz_cof', object: 'setup_intent', status: 'succeeded', payment_method: PM, metadata: state.metadata } },
+    });
+    assert.equal(si.status, 200);
+    assert.equal(si.body.result, 'released');
+    assert.equal(await confirmCheckoutSession(db, tenant, SESSION), 'released');
+    assert.equal(box.mails.filter((m) => [].concat(m.to).includes(email)).length, 1, 'still one email');
+    const { rows: logged } = await db.query(
+      "SELECT status, contact_id, subject FROM message_sends WHERE appointment_id = $1 AND kind = 'hold_released'", [a.id]);
+    assert.equal(logged.length, 1, 'one hold_released row');
+    assert.equal(logged[0].status, 'sent');
+    assert.equal(logged[0].contact_id, a.contact_id, 'on the client, so it shows on their Activity');
+    assert.equal(logged[0].subject, told[0].subject);
   } finally {
     setStripeTransport(null);
     box.restore();
@@ -440,6 +464,119 @@ test('a body Vercel already holds as a string or Buffer is verified too', { skip
       assert.equal(r.status, 200, `a ${as === String ? 'string' : 'Buffer'} body`);
     }
   } finally {
+    restoreEnv();
+    await cleanup(db);
+  }
+});
+
+test('both events for a released hold at the same moment send one notice', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const email = 'zz-cof-race@example.com';
+    const a = await hold(db, tenant, state, { email, session: 'zzcofhook06', hour: 9 });
+    await db.query("UPDATE appointments SET hold_until = now() - interval '1 minute' WHERE id = $1", [a.id]);
+    assert.equal(await releaseExpiredHolds(db, tenant.id), 1);
+    const results = await Promise.all([
+      hook(completed('evt_zz_cof_16', state)),
+      hook({
+        id: 'evt_zz_cof_17', type: 'setup_intent.succeeded',
+        data: { object: { id: 'seti_zz_cof', object: 'setup_intent', status: 'succeeded', payment_method: PM, metadata: state.metadata } },
+      }),
+      confirmCheckoutSession(db, tenant, SESSION),
+    ]);
+    assert.deepEqual([results[0].body.result, results[1].body.result, results[2]], ['released', 'released', 'released']);
+    assert.equal(box.mails.filter((m) => [].concat(m.to).includes(email)).length, 1, 'one email');
+    const { rows } = await db.query(
+      "SELECT 1 FROM message_sends WHERE appointment_id = $1 AND kind = 'hold_released'", [a.id]);
+    assert.equal(rows.length, 1, 'one hold_released row');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+/**
+ * The webhook as Vercel may hand it over: the stream already read, and only
+ * the parsed JSON left on req.body, with nothing to check a signature against.
+ */
+function hookParsed(body, headers = {}) {
+  return new Promise((resolve) => {
+    const req = Readable.from([]);
+    Object.assign(req, {
+      method: 'POST', url: '/api/staff/stripe-hook', query: { action: 'stripe-hook' },
+      headers: { host: 'localhost', ...headers }, body,
+    });
+    router(req, respond(resolve));
+  });
+}
+
+test('a parsed body is looked up by its id, and only Stripe\'s copy is acted on', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const email = 'zz-cof-parsed@example.com';
+    const a = await hold(db, tenant, state, { email, session: 'zzcofhook07', hour: 12 });
+    // Stripe's own copy of the event.
+    state.events = { evt_zz_cof_20: completed('evt_zz_cof_20', state) };
+    // What was posted: the same id, but another type and metadata naming no
+    // real booking. If any of it were believed, nothing would be confirmed.
+    const forged = {
+      id: 'evt_zz_cof_20', type: 'account.updated',
+      data: { object: { id: 'cs_zz_cof_forged', mode: 'setup', metadata: { ...state.metadata, appointment_id: '00000000-0000-4000-8000-000000000000' } } },
+    };
+    const r = await hookParsed(forged, { 'stripe-signature': 't=1,v1=00' });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.result, 'confirmed', "Stripe's copy decided what happened");
+    assert.equal((await row(db, a.id)).card_pm_id, PM, 'on the booking Stripe named');
+    assert.ok(state.calls.some((x) => x.method === 'GET' && x.path === '/events/evt_zz_cof_20'), 'the event was read from Stripe');
+    assert.ok(!state.calls.some((x) => x.path.includes('cs_zz_cof_forged')), 'the posted session was never asked for');
+    const { rows } = await db.query("SELECT type FROM stripe_events WHERE id = 'evt_zz_cof_20'");
+    assert.equal(rows[0]?.type, 'checkout.session.completed', "recorded as Stripe's type, not the posted one");
+    assert.equal(confirmations(box, email), 1);
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('a parsed body with an id Stripe does not know, or no id at all, gets 400 and is not recorded', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const state = { calls: [], events: {} };
+  try {
+    stripe(state);
+    const unknown = await hookParsed({ id: 'evt_zz_cof_unknown', type: 'checkout.session.completed', data: { object: {} } });
+    assert.equal(unknown.status, 400);
+    assert.ok(state.calls.some((x) => x.path === '/events/evt_zz_cof_unknown'), 'Stripe was asked');
+    const { rows } = await db.query("SELECT 1 FROM stripe_events WHERE id = 'evt_zz_cof_unknown'");
+    assert.equal(rows.length, 0, 'not recorded');
+
+    state.calls.length = 0;
+    for (const body of [{ id: 'zz_not_an_event' }, { type: 'checkout.session.completed' }, null, { id: 'evt_zz/../x' }]) {
+      const r = await hookParsed(body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+    }
+    assert.equal(state.calls.length, 0, 'nothing that is not an event id is looked up');
+  } finally {
+    setStripeTransport(null);
     restoreEnv();
     await cleanup(db);
   }

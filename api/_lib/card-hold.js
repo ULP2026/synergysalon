@@ -13,7 +13,7 @@
  */
 import { shopFrom } from './config.js';
 import { hasColumn } from './db.js';
-import { manageUrl, sendConfirmation, sendHoldReleased } from './email.js';
+import { claimHoldReleased, manageUrl, sendConfirmation, sendHoldReleased } from './email.js';
 import { mirrorToGoogle } from './google-mirror.js';
 import { consentText, policyFor } from './noshow-policy.js';
 import { createCustomer, createSetupCheckout, getCheckoutSession, getSetupIntent } from './stripe.js';
@@ -289,7 +289,7 @@ async function forEmail(db, appointmentId) {
  * releases a row with a card) and with a second event for the same card. A
  * hold that was already released stays released, since its time may have been
  * sold since, but the card is still kept on the client, who chose to save it,
- * and they are told to book again.
+ * and they are told to book again, once, however many times it is asked.
  */
 export async function confirmCard(db, session, { tenant = null } = {}) {
   if (!session || (session.mode && session.mode !== 'setup')) return 'ignored';
@@ -306,6 +306,10 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
   const expMonth = Number.isInteger(card.exp_month) ? card.exp_month : null;
   const expYear = Number.isInteger(card.exp_year) ? card.exp_year : null;
 
+  // The salon first: the released notice is claimed inside the transaction,
+  // and its log row carries the subject written on the salon's clock.
+  const salon = tenant || await tenantById(md.tenant_id).catch(() => null);
+
   const outcome = await inTransaction(db, async (q) => {
     const { rows: done } = await q.query(
       `UPDATE appointments
@@ -321,9 +325,13 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
     );
     let result = 'confirmed';
     let contactId = done[0]?.contact_id ?? null;
+    let released = null;
     if (!done.length) {
+      // Locked, so two events for the same card (Stripe sends a session and
+      // a SetupIntent event for each) take turns over the one notice below.
       const { rows } = await q.query(
-        'SELECT status, card_pm_id, contact_id FROM appointments WHERE id = $1::uuid AND tenant_id = $2::uuid',
+        `SELECT id, status, card_pm_id, contact_id, guest_name, guest_email, starts_at
+           FROM appointments WHERE id = $1::uuid AND tenant_id = $2::uuid FOR UPDATE`,
         [md.appointment_id, md.tenant_id],
       );
       const a = rows[0];
@@ -332,6 +340,7 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
       if (!a || a.card_pm_id || a.status !== 'cancelled') return { result: 'ignored' };
       result = 'released';
       contactId = a.contact_id;
+      released = a;
     }
     if (contactId) {
       await q.query(
@@ -342,21 +351,23 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
         [contactId, md.tenant_id, pm.id, brand, last4, expMonth, expYear],
       );
     }
-    return { result };
+    // Only the first to get here sends it; later events and the guest's
+    // return to the manage page find the claim and stay quiet.
+    const claimId = released && salon ? await claimHoldReleased(q, released, salon) : null;
+    return { result, claimId };
   });
   if (outcome.result === 'ignored') return 'ignored';
 
   // After the commit: a refused email or an unreachable Google must not undo
   // a saved card, so each failure is logged and the result stands.
-  const salon = tenant || await tenantById(md.tenant_id).catch(() => null);
   const appt = await forEmail(db, md.appointment_id).catch((err) => {
     console.error('card saved but the booking could not be read for its email', md.appointment_id, err.message);
     return null;
   });
-  if (appt && salon) {
+  if (appt && salon && (outcome.result === 'confirmed' || outcome.claimId)) {
     try {
       if (outcome.result === 'confirmed') await sendConfirmation(appt, salon);
-      else await sendHoldReleased(appt, salon);
+      else await sendHoldReleased(appt, salon, outcome.claimId);
     } catch (err) {
       console.error(`card ${outcome.result}: email failed for`, appt.ref, err.message);
     }

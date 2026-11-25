@@ -297,6 +297,15 @@ export function getSetupIntent(id) {
   return call('GET', `/setup_intents/${encodeURIComponent(id)}`, { expand: ['payment_method'] });
 }
 
+/**
+ * An event as Stripe holds it, for a webhook whose raw body the platform did
+ * not keep: its signature cannot be checked then, so the event is read from
+ * Stripe by its id and only Stripe's copy is acted on.
+ */
+export function getEvent(id) {
+  return call('GET', `/events/${encodeURIComponent(id)}`);
+}
+
 /** A charge with the guest absent (a no-show fee). The key makes a retry the same charge. */
 export function chargeOffSession({ customer, paymentMethod, amountCents, group, metadata, idempotencyKey }) {
   return call('POST', '/payment_intents', {

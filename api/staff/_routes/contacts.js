@@ -115,6 +115,9 @@ export const EMAIL_KIND = {
   win_back: 'It has been a while',
   team_invite: 'Welcome to the team',
   team_invite_reminder: 'Setup reminder',
+  // Not an automation (card on file): the guest saved a card after their
+  // held time was given back.
+  hold_released: 'Please book again',
 };
 
 /**
@@ -138,6 +141,8 @@ export const AUTOMATION_NAME = {
   rebook_due: 'Rebook Reminder',
   second_visit: 'New Guest Second Visit',
   win_back: 'Lapsed Client Win-back',
+  // Sent by the app on its own, though it is not a switch in Settings.
+  hold_released: 'Card Not Saved in Time',
   team_invite: 'Team Member Invitation',
   team_invite_reminder: 'Team Member Invitation',
 };

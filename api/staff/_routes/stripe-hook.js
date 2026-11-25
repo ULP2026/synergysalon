@@ -10,6 +10,14 @@
  * the card is read from Stripe itself (confirmCheckoutSession), not from the
  * event.
  *
+ * The platform may have read the stream already and kept only the parsed
+ * JSON, and then there are no bytes to check a signature against. Such a
+ * body is never acted on: only its event id is taken from it, the event is
+ * read back from Stripe with the platform's key (getEvent), and Stripe's copy
+ * is what is dispatched. Anybody can post an id, but only Stripe can say what
+ * the event behind it is. An id that does not look like one, or that Stripe
+ * does not know, is refused and not recorded.
+ *
  * Each event is acted on once: its id goes into stripe_events first, and a
  * repeat (Stripe retries until it gets a 2xx) answers 200 and does nothing.
  * If acting on it fails, the row is taken out again and the answer is a 500,
@@ -26,22 +34,43 @@ import { confirmCheckoutSession, confirmSetupIntent } from '../../_lib/card-hold
 import { pool } from '../../_lib/db.js';
 import { json } from '../../_lib/http.js';
 import { onDispute, onRefund, settleFee } from '../../_lib/settlement.js';
-import { verifyWebhook } from '../../_lib/stripe.js';
+import { StripeError, getEvent, verifyWebhook } from '../../_lib/stripe.js';
 import { tenantById } from '../../_lib/tenant.js';
 
-/** The body as received: the stream first, else what the platform already holds as text or bytes. */
-async function rawBody(req) {
+/**
+ * The body as received: `{ raw }` from the stream, else from what the
+ * platform already holds as text or bytes; `{ parsed }` when all that is left
+ * is an object somebody else parsed, which cannot be checked.
+ */
+async function readBody(req) {
   const chunks = [];
   if (typeof req[Symbol.asyncIterator] === 'function' && !req.readableEnded) {
     for await (const chunk of req) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
   }
-  if (chunks.length) return Buffer.concat(chunks);
-  // Only now, with the stream empty, is req.body looked at. A parsed object
-  // cannot be checked against the signature, so it counts as no body.
+  if (chunks.length) return { raw: Buffer.concat(chunks) };
+  // Only now, with the stream empty, is req.body looked at.
   let held;
-  try { held = req.body; } catch { return null; }
-  if (Buffer.isBuffer(held) || typeof held === 'string') return held;
-  return null;
+  try { held = req.body; } catch { return { parsed: null }; }
+  if (Buffer.isBuffer(held) || typeof held === 'string') return { raw: held };
+  return { parsed: held && typeof held === 'object' ? held : null };
+}
+
+const EVENT_ID = /^evt_[A-Za-z0-9_]{1,255}$/;
+
+/** Stripe's own copy of the event a parsed body names, or null when there is none to trust. */
+async function eventFromStripe(parsed) {
+  const id = parsed?.id;
+  if (typeof id !== 'string' || !EVENT_ID.test(id)) return { refused: 'no event id' };
+  try {
+    const event = await getEvent(id);
+    if (event?.id !== id) return { refused: 'Stripe returned another event' };
+    return { event };
+  } catch (err) {
+    if (err instanceof StripeError && err.status === 404) return { refused: 'no such event' };
+    // Stripe unreachable or refusing the key: not the sender's fault, and a
+    // 5xx makes Stripe send it again later.
+    return { unavailable: err.message };
+  }
 }
 
 /** The salon a session or SetupIntent belongs to, by the metadata the app gave it. */
@@ -102,14 +131,30 @@ export default async function stripeHook(req, res) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret) return json(res, 503, { error: 'Stripe webhooks are not set up on this site yet.' });
 
-  const raw = await rawBody(req);
+  const body = await readBody(req);
   let event;
-  try {
-    if (raw === null) throw new Error('no raw body');
-    event = verifyWebhook(raw, req.headers?.['stripe-signature'], secret, Math.floor(Date.now() / 1000));
-  } catch (err) {
-    console.warn('stripe webhook refused', err.message);
-    return json(res, 400, { error: 'Signature not accepted.' });
+  if (body.raw !== undefined) {
+    // The bytes as Stripe sent them: the signature decides, and a body that
+    // fails it is refused, never looked up instead.
+    try {
+      event = verifyWebhook(body.raw, req.headers?.['stripe-signature'], secret, Math.floor(Date.now() / 1000));
+    } catch (err) {
+      console.warn('stripe webhook refused', err.message);
+      return json(res, 400, { error: 'Signature not accepted.' });
+    }
+  } else {
+    // No bytes to check: the posted object is not trusted for anything but
+    // its id (see the top of this file).
+    const got = await eventFromStripe(body.parsed);
+    if (got.unavailable) {
+      console.error('stripe webhook: could not read the event back from Stripe', got.unavailable);
+      return json(res, 503, { error: 'Could not check that event with Stripe yet.' });
+    }
+    if (got.refused) {
+      console.warn('stripe webhook refused', got.refused);
+      return json(res, 400, { error: 'Not a Stripe event.' });
+    }
+    event = got.event;
   }
   if (!event?.id || typeof event.id !== 'string') return json(res, 400, { error: 'Not a Stripe event.' });
 

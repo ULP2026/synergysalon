@@ -7253,8 +7253,10 @@ function confirmTurnOff(a) {
  */
 let mailLog = { rows: [], next: null, busy: false, kind: '', q: '' };
 /** Each kind of email by the automation that sends it, steps included. */
+// Guest emails the app sends that are not automations, so not in that list.
+const MAIL_OTHER_NAMES = { hold_released: { name: 'Card Not Saved in Time', icon: 'mail' } };
 function mailNames() {
-  const names = {};
+  const names = { ...MAIL_OTHER_NAMES };
   for (const a of automations()) {
     names[a.id] = { name: a.name, icon: a.icon };
     for (const s of a.steps || []) {
