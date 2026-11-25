@@ -160,6 +160,22 @@ test('the ticket Payment line handles every payment status', () => {
   assert.match(html, /action: saved \? 'card-saved' : 'card-link'/);
 });
 
+test('with card charges off the policy cannot be switched on, and the desk says why', () => {
+  const card = body('paintPolicyCard');
+  assert.match(card, /!c\.chargesReady && !f\.on \? ' disabled/);
+  assert.ok(!html.includes('A card can still be saved'));
+  assert.ok(card.includes("Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists."));
+  assert.match(body('cofCovers'), /!cofChargesOff\(\) && cofPolicyCovers/);
+  assert.match(body('paintBookCof'), /Card charges are off, so this stylist can't be booked until they're back on\./);
+  assert.match(body('bookCofBody'), /bookCofBlocked\(\)/);
+});
+
+test('a card the desk cannot use is looked up again for the real reason', () => {
+  const submit = html.slice(html.indexOf("$('bookForm').onsubmit"), html.indexOf('// ───────────────────────────── Karen'));
+  assert.ok(!/reason: 'no_destination'/.test(submit), 'not assumed');
+  assert.match(html, /\n  expired: 'Their saved card has expired\.',/);
+});
+
 test('Appt. Book marks a held visit "Awaiting card"', () => {
   assert.match(body('dayCard'), /a\.awaitingCard \? '<span class="ln aw">Awaiting card<\/span>'/);
   assert.match(body('cardMarks'), /a\.awaitingCard/);
@@ -168,7 +184,9 @@ test('Appt. Book marks a held visit "Awaiting card"', () => {
 const PHRASES = [
   // The no-show policy
   'No-show policy', 'Bookings with the stylists it covers need a card on file, and a client who misses the visit or cancels late can be charged the fee.',
-  'Card charges are not switched on yet, so no fee is charged. A card can still be saved.',
+  "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists.",
+  "Card charges are off, so the covered stylists can't be booked until they're back on.",
+  "Card charges are off, so this stylist can't be booked until they're back on.",
   'A fee is never charged on its own: each one waits in Fees to review for a person to approve it.',
   'Policy', 'On', 'Off', 'Fee', 'Not set', 'Cancel window (hours)', 'Grace period (minutes)', 'Stylists covered', 'Every stylist',
   'None', 'What guests agree to', 'Only the salon owner or an admin can change this.', 'On: covered stylists’ bookings need a card.',
@@ -224,10 +242,29 @@ const PATTERNS = [
   'Held for Marian Test. Card link sent to m•••@g•••.com.', 'Held for Marian Test. Card link sent.',
   'Held for Marian Test. The card link could not be sent: open the appointment to send it again.',
   'Card link sent to m•••@g•••.com.',
+  'Stylist’s share: Stripe could not reach the account.',
 ];
 
+/**
+ * The phrases kept in the page's own maps, read from the code rather than
+ * typed out again, so a wording added to one of them later is checked too.
+ */
+const MAPS = ['FEE_WHY', 'FEE_DONE', 'SHARE_NAME', 'DESK_CARD_WHY', 'FEE_KIND', 'FEE_STATUS'];
+function mapWords() {
+  const out = [];
+  for (const name of MAPS) {
+    const at = html.indexOf(`const ${name} = {`);
+    assert.ok(at >= 0, `${name} is in the page`);
+    const src = html.slice(at, html.indexOf('};', at) + 2);
+    const value = new Function(`${src}\nreturn ${name};`)();
+    for (const v of Object.values(value)) out.push(...(Array.isArray(v) ? v.slice(1) : [v]));
+  }
+  return out;
+}
+
 test('every new English phrase is in the Spanish layer', () => {
-  const missing = PHRASES.filter((p) => !Object.hasOwn(dict.I18N_ES, p));
+  const words = [...PHRASES, ...mapWords(), 'the card did not go through.'];
+  const missing = words.filter((p) => !Object.hasOwn(dict.I18N_ES, p));
   assert.deepEqual(missing, [], 'add these to I18N_ES by their exact English text');
   for (const p of PHRASES) assert.ok(html.includes(p), `"${p}" is used on the page`);
   for (const t of PATTERNS) {

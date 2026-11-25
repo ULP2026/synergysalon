@@ -545,6 +545,14 @@ without `STRIPE_SECRET_KEY`, and even then a fee is never charged on its
 own, only when a person approves it. There is no default fee, rent or
 percentage anywhere: a salon starts with the policy off and no amount
 (the cancel window's 24 hours is the one default). Money is whole cents.
+While card charges are off, `createBooking` skips every covered stylist,
+so the policy cannot be switched ON then (PATCH is 409 `CHARGES_OFF`,
+and the console's switch is disabled with that line); one already on
+stays editable, and the desk says "Card charges are off, so this stylist
+can't be booked until they're back on." (also the desk's 503; guests keep
+"Please call the salon to book."). `/documentation` says nothing of card
+on file yet: it gets its Money and card section at go-live, written
+without anybody's name.
 Where it lives in the console (Task 12):
 - **Settings, Money** has three cards, all from `/api/staff/money`
   (`renderMoneyCards`). Who may change what is the server's answer

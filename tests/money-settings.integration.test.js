@@ -15,6 +15,7 @@ import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
 import { createSession } from '../api/_lib/auth.js';
 import { pool } from '../api/_lib/db.js';
 import { ensureSchema } from '../api/_lib/ensure-schema.js';
+import { setStripeTransport } from '../api/_lib/stripe.js';
 import money from '../api/staff/_routes/money.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
@@ -97,6 +98,19 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     assert.equal(r.status, 400);
 
     const p = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20 };
+    // With card charges off, switching on would stop every covered
+    // stylist's bookings (createBooking skips them): refused, nothing saved.
+    const savedKey = process.env.STRIPE_SECRET_KEY;
+    delete process.env.STRIPE_SECRET_KEY;
+    setStripeTransport(null);
+    r = await call(o, 'PATCH', { policy: p });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.code, 'CHARGES_OFF');
+    assert.equal(r.body.error, "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists.");
+    assert.deepEqual(await policy(), { on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
+    if (savedKey !== undefined) process.env.STRIPE_SECRET_KEY = savedKey;
+    // With charges ready (a stand-in that fails if called: saving never calls Stripe), it saves.
+    setStripeTransport(async (method, path) => { throw new Error(`unexpected Stripe call ${method} ${path}`); });
     r = await call(o, 'PATCH', { policy: p });
     assert.equal(r.status, 200);
     r = await call(o, 'GET');
@@ -239,6 +253,7 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     );
     assert.deepEqual({ ...cleared }, { pay_type: null, stylist_pct: null, rent_cents: null, rent_accrues_from: null });
   } finally {
+    setStripeTransport(null);
     await cleanup(db);
   }
 });

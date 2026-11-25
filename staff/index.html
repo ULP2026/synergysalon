@@ -5079,7 +5079,7 @@
             <label class="cof-tick"><input type="checkbox" id="bookCofOk"><span>Client confirmed the last 4</span></label>
           </div>
           <p class="bk-cof-none hidden" id="bookCofNone"></p>
-          <div class="bk-cof-opt">
+          <div class="bk-cof-opt" id="bookCofLinkOpt">
             <label class="cof-radio"><input type="radio" name="bookCofWay" value="link" id="bookCofLink"><b>Send card link</b></label>
             <small class="bk-cof-sub">The time is held until they save a card. If they don’t, it goes back on the book.</small>
           </div>
@@ -6083,8 +6083,14 @@ const I18N_ES = {
   'No-show policy': 'Política de ausencias',
   'Bookings with the stylists it covers need a card on file, and a client who misses the visit or cancels late can be charged the fee.':
     'Las reservas con las estilistas que cubre necesitan una tarjeta registrada, y a un cliente que falta o cancela tarde se le puede cobrar la tarifa.',
-  'Card charges are not switched on yet, so no fee is charged. A card can still be saved.':
-    'Los cobros con tarjeta aún no están activados, así que no se cobra ninguna tarifa. Igual se puede guardar una tarjeta.',
+  "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists.":
+    'Los cobros con tarjeta aún no están activados. Activar la política ahora detendría las reservas con las estilistas cubiertas.',
+  "Card charges are off, so the covered stylists can't be booked until they're back on.":
+    'Los cobros con tarjeta están desactivados, así que no se puede reservar con las estilistas cubiertas hasta que se vuelvan a activar.',
+  "Card charges are off, so this stylist can't be booked until they're back on.":
+    'Los cobros con tarjeta están desactivados, así que no se puede reservar con esta estilista hasta que se vuelvan a activar.',
+  'Stylist’s share': 'Parte de la estilista', 'Salon’s share': 'Parte del salón', 'Booth rent': 'Renta de silla',
+  'the card did not go through.': 'la tarjeta no pasó.', 'Their saved card has expired.': 'Su tarjeta guardada venció.',
   'A fee is never charged on its own: each one waits in Fees to review for a person to approve it.':
     'Una tarifa nunca se cobra sola: cada una espera en Tarifas por revisar a que una persona la apruebe.',
   'Policy': 'Política', 'On': 'Activada', 'Off': 'Desactivada', 'Fee': 'Tarifa', 'Not set': 'Sin definir',
@@ -6246,6 +6252,7 @@ const I18N_ES_RX = [
   [/^Held for (.+)\. The card link could not be sent: open the appointment to send it again\.$/,
     'Reservada para $1. No se pudo enviar el enlace de tarjeta: abre la cita para enviarlo de nuevo.'],
   [/^Card link sent to (.+)\.$/, 'Enlace de tarjeta enviado a $1.'],
+  [/^(Stylist’s share|Salon’s share|Booth rent): (.+)$/, (m, k, r) => `${I18N_ES[k]}: ${r}`],
 ];
 function i18n(text) {
   if (LANG !== 'es' || !text) return null;
@@ -8132,8 +8139,18 @@ function policyChanges(stored, form, known) {
   return { patch };
 }
 
+/**
+ * Card charges are off (no Stripe): the server books no covered stylist
+ * then (createBooking skips them), so the desk says so instead of asking
+ * for a card it could never use.
+ */
+const cofChargesOff = () => moneyCfg?.chargesReady === false;
 /** Whether a booking with this stylist (or 'any', for these services) will need a card. */
 function cofCovers(slug, lines = []) {
+  return !cofChargesOff() && cofPolicyCovers(slug, lines);
+}
+/** Whom the policy covers, whatever the state of card charges. */
+function cofPolicyCovers(slug, lines = []) {
   const p = moneyCfg?.policyActive ? moneyCfg.policy : null;
   if (!p) return false;
   if (p.stylists == null) return true;
@@ -8176,6 +8193,7 @@ async function deskCardFor(contactId) {
 const DESK_CARD_WHY = {
   new: 'A new client gets a card link.',
   none: 'No card on file for this client.',
+  expired: 'Their saved card has expired.',
   no_destination: 'Their saved card cannot be reused: the app has no email or phone kept with it to check it is them.',
   unknown: 'Could not check their card on file.',
 };
@@ -8232,7 +8250,11 @@ function paintPolicyCard() {
   const people = c.stylists || [];
   const head = `<h2 class="ahead" id="nsTitle">${ic('card')}No-show policy</h2>
     <p class="asub">Bookings with the stylists it covers need a card on file, and a client who misses the visit or cancels late can be charged the fee.</p>`;
-  const off = c.chargesReady ? '' : '<p class="cof-off">Card charges are not switched on yet, so no fee is charged. A card can still be saved.</p>';
+  // While card charges are off a covered stylist cannot be booked at all
+  // (createBooking skips them), so switching on is refused, here and by the
+  // server (409 CHARGES_OFF); a policy already on says what it is doing.
+  const off = c.chargesReady ? ''
+    : `<p class="cof-off" id="nsOff">${p.on ? "Card charges are off, so the covered stylists can't be booked until they're back on." : "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists."}</p>`;
   const never = '<p class="cof-fine">A fee is never charged on its own: each one waits in Fees to review for a person to approve it.</p>';
   if (!c.canEdit) {
     const names = p.stylists == null ? null : people.filter((s) => p.stylists.includes(s.slug)).map((s) => s.name);
@@ -8254,7 +8276,7 @@ function paintPolicyCard() {
   host.innerHTML = `${head}${off}
     <div class="ns-on">
       <span><b>Policy</b><small>${f.on ? 'On: covered stylists’ bookings need a card.' : 'Off: no card is asked for.'}</small></span>
-      <button type="button" class="switch" role="switch" id="nsOn" aria-checked="${f.on}" aria-label="No-show policy on"><span></span></button>
+      <button type="button" class="switch" role="switch" id="nsOn" aria-checked="${f.on}" aria-label="No-show policy on"${!c.chargesReady && !f.on ? ' disabled aria-describedby="nsOff"' : ''}><span></span></button>
     </div>
     <div class="ns-grid">
       <label><span>Fee</span><span class="cof-money"><i aria-hidden="true">$</i><input id="nsFee" inputmode="decimal" autocomplete="off" value="${esc(f.fee)}" aria-describedby="nsFeeHint"></span>
@@ -8302,6 +8324,7 @@ $('nsCard').addEventListener('change', (e) => {
 });
 $('nsCard').addEventListener('click', async (e) => {
   if (e.target.closest('#nsOn')) {
+    if ($('nsOn').disabled) return;
     moneyEdit.on = !moneyEdit.on;
     paintPolicyCard();
     return;
@@ -10967,7 +10990,8 @@ $('adPay').addEventListener('click', async (e) => {
   } catch (err) {
     tpayBusy = false;
     if (err.message === 'signed out') return;
-    if (err.code === 'NO_SAVED_CARD' && a.contactId) tktCards.set(a.contactId, { card: null, reason: 'no_destination' });
+    // Read the card again on the redraw, for the real reason it cannot be used.
+    if (err.code === 'NO_SAVED_CARD') { tktCards.clear(); deskCards.clear(); }
     if (err.code === 'NO_SAVED_CARD' || err.code === 'HOLD_RELEASED') {
       // Drawn again as it now is, with the reason under it.
       try { const t = await api(`/api/staff/appointment?ref=${encodeURIComponent(a.ref)}`); if (apptOpen?.ref === a.ref) paintTicket(t); } catch { /* the toast says it */ }
@@ -13642,9 +13666,21 @@ function bookCofReset() {
   $('bookCofOk').checked = false;
 }
 
+/** A named stylist the policy covers while card charges are off: they cannot be booked. */
+const bookCofBlocked = () => cofChargesOff() && $('bookStylist').value !== 'any'
+  && cofPolicyCovers($('bookStylist').value, bookLines);
+
 async function paintBookCof() {
-  const need = bookCofNeeded();
+  const blocked = bookCofBlocked();
+  const need = blocked || bookCofNeeded();
   $('bookCof').classList.toggle('hidden', !need);
+  for (const id of ['bookCofLinkOpt']) $(id).classList.toggle('hidden', blocked);
+  if (blocked) {
+    $('bookCofWhy').textContent = "Card charges are off, so this stylist can't be booked until they're back on.";
+    $('bookCofSavedOpt').classList.add('hidden');
+    $('bookCofNone').classList.add('hidden');
+    return;
+  }
   if (!need) return;
   const p = moneyCfg?.policy;
   $('bookCofWhy').textContent = p?.feeCents
@@ -13674,6 +13710,7 @@ async function paintBookCof() {
 /** The card part of the booking, or { error } when the choice is not finished. */
 function bookCofBody() {
   if ($('bookCof').classList.contains('hidden')) return {};
+  if (bookCofBlocked()) return { error: "Card charges are off, so this stylist can't be booked until they're back on." };
   const way = document.querySelector('input[name="bookCofWay"]:checked')?.value;
   if (!way) return { error: 'Choose how the card comes in: their card on file, or a card link.' };
   if (way === 'saved' && !$('bookCofOk').checked) return { error: 'Tick “Client confirmed the last 4” first, or send a card link.' };
@@ -13969,8 +14006,10 @@ $('bookForm').onsubmit = async (e) => {
     if (err.code === 'CARD_NEEDED') { bookCofForced = true; paintBookCof(); return; }
     // Their card cannot be reused after all: a card link is what is left.
     if (err.code === 'NO_SAVED_CARD') {
-      bookCofInfo = { card: null, reason: 'no_destination', contactId: bookContact?.id || null };
-      if (bookContact?.id) deskCards.set(bookContact.id, { card: null, reason: 'no_destination' });
+      // Read again, so the box gives the real reason (expired, none, or
+      // nowhere to check it is them).
+      deskCards.clear();
+      bookCofInfo = null;
       paintBookCof();
       return;
     }
@@ -15051,7 +15090,7 @@ async function kDoBook() {
     // The server says this booking needs a card (first available landed on
     // a covered stylist, or the policy changed): ask, then book.
     if (err.code === 'CARD_NEEDED' || err.code === 'NO_SAVED_CARD') {
-      if (err.code === 'NO_SAVED_CARD' && karen.contact) deskCards.set(karen.contact, { card: null, reason: 'no_destination' });
+      if (err.code === 'NO_SAVED_CARD') deskCards.clear();
       Object.assign(karen, { card: null, cardForced: true });
       kNext();
       return;

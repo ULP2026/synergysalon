@@ -258,6 +258,12 @@ export async function createBooking(client, tenant, {
     // Someone took this stylist mid-request; fall through to the next.
   }
 
-  if (cardBlocked) throw new HttpError(503, 'Please call the salon to book.', CARD_UNAVAILABLE);
+  // The guest is told to call; the team, who cannot fix it by calling, is
+  // told why (card charges are off, so a covered stylist cannot be booked).
+  if (cardBlocked) {
+    throw new HttpError(503, channel === 'staff'
+      ? "Card charges are off, so this stylist can't be booked until they're back on."
+      : 'Please call the salon to book.', CARD_UNAVAILABLE);
+  }
   throw new HttpError(409, 'That time has just been taken. Please pick another.', SLOT_TAKEN);
 }

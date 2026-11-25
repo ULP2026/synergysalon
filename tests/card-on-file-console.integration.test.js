@@ -29,6 +29,7 @@ import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
 import { setStripeTransport } from '../api/_lib/stripe.js';
 import ticketRoute from '../api/staff/_routes/appointment.js';
+import bookRoute from '../api/staff/_routes/book.js';
 import diary from '../api/staff/_routes/diary.js';
 import money from '../api/staff/_routes/money.js';
 
@@ -114,6 +115,9 @@ test('the console reads who may act, the desk card and a held visit from the ser
     for (let d = 0; d <= 6; d += 1) {
       await db.query("INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1, $2, '07:00', '21:00')", [mineId, d]);
     }
+    await db.query(
+      `INSERT INTO stylist_services (stylist_id, service_id)
+       SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [mineId, t.id]);
     await db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid', [t.id, JSON.stringify(POLICY)]);
     const cookie = {
       owner: await sessionFor(owner), manager: await sessionFor(manager),
@@ -137,6 +141,8 @@ test('the console reads who may act, the desk card and a held visit from the ser
     const usable = await client(db, t, 'usable', { card: true, cardEmail: 'zz-cof-u-usable@example.com' });
     const nowhere = await client(db, t, 'nowhere', { card: true });
     const none = await client(db, t, 'none');
+    const expired = await client(db, t, 'expired', { card: true, cardEmail: 'zz-cof-u-expired@example.com' });
+    await db.query('UPDATE contacts SET card_exp_year = 2020 WHERE id = $1::uuid', [expired]);
     let r = await call(money, `/api/staff/money?card=${usable}`, cookie.owner);
     assert.equal(r.status, 200);
     assert.deepEqual(r.body, { card: { brand: 'visa', last4: '4242' }, reason: null });
@@ -146,8 +152,30 @@ test('the console reads who may act, the desk card and a held visit from the ser
     assert.deepEqual(r.body, { card: null, reason: 'no_destination' });
     r = await call(money, `/api/staff/money?card=${none}`, cookie.owner);
     assert.deepEqual(r.body, { card: null, reason: 'none' });
+    r = await call(money, `/api/staff/money?card=${expired}`, cookie.owner);
+    assert.deepEqual(r.body, { card: null, reason: 'expired' });
     r = await call(money, '/api/staff/money?card=not-a-uuid', cookie.owner);
     assert.equal(r.status, 404);
+
+    // The policy on and card charges off (switched off after it was turned
+    // on): the desk cannot book the covered stylist, and is told why in its
+    // own words, not the guest's "Please call the salon".
+    setStripeTransport(null);
+    const savedKey = process.env.STRIPE_SECRET_KEY;
+    delete process.env.STRIPE_SECRET_KEY;
+    try {
+      const at = DateTime.now().setZone(t.timezone).plus({ days: 2 }).set({ hour: 15, minute: 0, second: 0, millisecond: 0 });
+      const off = await call(bookRoute, '/api/staff/book', cookie.owner, 'POST', {
+        contact: usable, service: 'womens-cut', stylist: SLUG, start: at.toISO(), card: 'link',
+      });
+      assert.equal(off.status, 503);
+      assert.equal(off.body.error, "Card charges are off, so this stylist can't be booked until they're back on.");
+      const { rows: [{ n }] } = await db.query('SELECT count(*)::int AS n FROM appointments WHERE stylist_id = $1::uuid', [mineId]);
+      assert.equal(n, 0, 'nothing booked');
+    } finally {
+      if (savedKey !== undefined) process.env.STRIPE_SECRET_KEY = savedKey;
+      setStripeTransport(async (method, path) => { throw new Error(`unexpected Stripe call ${method} ${path}`); });
+    }
 
     // A held visit for the usable client in Mine's chair, tomorrow at noon.
     const { rows: [svc] } = await db.query("SELECT id FROM services WHERE tenant_id = $1 AND slug = 'womens-cut'", [t.id]);

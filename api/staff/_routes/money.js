@@ -16,6 +16,9 @@
  *   PATCH  owner and admins only (canManageTeam): exactly one of {policy},
  *          {paySettings} or {stylist: slug, arrangement}. Hiding a control
  *          never kept anybody out of the API, so the server is the gate.
+ *          Switching the policy ON is refused (409) while card charges are
+ *          off: createBooking skips every covered stylist without Stripe,
+ *          so it would stop all their bookings, online and at the desk.
  *
  * And the no-show and late-cancel fees up for review (fees.js):
  *   GET    ?fees=pending|recent, or ?fee=<id>: within the person's scope
@@ -104,17 +107,19 @@ function accruesFromAfter(row, a, today) {
  * the client, so they need them; nothing else about the card (never Stripe's
  * id, never where a code would go) leaves the server. The same rule as
  * reusableCard, split so the desk can say why a card cannot be used:
- * 'none' (no card, or it has expired) or 'no_destination' (saved before the
- * app kept where to reach the client, so nobody can prove it is them).
+ * 'none' (no card), 'expired', or 'no_destination' (saved before the app
+ * kept where to reach the client, so nobody can prove it is them).
  */
 async function deskCard(tenant, user, contactId) {
   const notFound = () => new HttpError(404, 'No such client.');
   if (!UUID.test(String(contactId || ''))) throw notFound();
-  const { rows } = await query('SELECT 1 FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid', [contactId, tenant.id]);
+  const { rows } = await query(
+    "SELECT (to_jsonb(c) ->> 'card_pm_id') IS NOT NULL AS had FROM contacts c WHERE c.id = $1::uuid AND c.tenant_id = $2::uuid",
+    [contactId, tenant.id]);
   if (!rows[0]) throw notFound();
   await assertClientInChair(user, contactId, await chairOf(user));
   const card = await savedCardFor({ query }, contactId);
-  if (!card) return { card: null, reason: 'none' };
+  if (!card) return { card: null, reason: rows[0].had ? 'expired' : 'none' };
   if (!await cardDestination({ query }, tenant.id, contactId)) return { card: null, reason: 'no_destination' };
   return { card: { brand: card.brand || null, last4: card.last4 || null }, reason: null };
 }
@@ -208,6 +213,11 @@ export default handler({
         const { policy: prev } = await storedForUpdate(db, tenant);
         const next = policyPatch(body.policy, prev);
         if (next.error) throw new HttpError(400, next.error);
+        // Already on (charges switched off later) it may still be edited or
+        // switched off; only switching it on is refused.
+        if (next.policy.on && prev?.on !== true && !stripeReady()) {
+          throw new HttpError(409, "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists.", 'CHARGES_OFF');
+        }
         // Only a slug that is this salon's active stylist: an unknown one would
         // cover nobody, and the owner would think the policy applied to them.
         if (Object.hasOwn(body.policy, 'stylists') && next.policy.stylists?.length) {
