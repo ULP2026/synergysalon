@@ -27,7 +27,7 @@ import { flagFee } from '../api/_lib/fees.js';
 import { setGooglePushForTests } from '../api/_lib/google-mirror.js';
 import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
 import { accrueRent, ledgerDue, periodStartFor, rentStatement } from '../api/_lib/rent.js';
-import { StripeError, setStripeTransport } from '../api/_lib/stripe.js';
+import { StripeError, createTransfer, setStripeTransport } from '../api/_lib/stripe.js';
 import router from '../api/staff/[action].js';
 import ticketRoute from '../api/staff/_routes/appointment.js';
 import moneyRoute from '../api/staff/_routes/money.js';
@@ -234,6 +234,7 @@ const succeeded = (f, { fee, pi, charge }, { attempt = fee.attempts, id = eventI
 function stripe(state) {
   Object.assign(state, {
     calls: [], charges: {}, transfers: new Map(), reversals: new Map(), refunds: new Map(), disputes: {}, intents: {},
+    keyed: new Map(),
   });
   setStripeTransport(async (method, path, params, headers) => {
     const key = headers['Idempotency-Key'] || null;
@@ -255,26 +256,44 @@ function stripe(state) {
       if (method === 'POST' && intent[2]) state.intents[id].status = 'canceled';
       return state.intents[id];
     }
-    // A share Stripe refuses for good, before it makes anything.
-    if (state.refuse?.(call)) throw new StripeError('This account cannot receive transfers.', { status: 400, type: 'invalid_request_error' });
-    if (method === 'POST' && path === '/transfers') {
-      if (!state.transfers.has(key)) state.transfers.set(key, { id: `tr_zz_cof_${state.transfers.size + 1}`, ...params });
+    // Stripe's idempotency, as it behaves: a key's first answer, a result
+    // or a refusal, is kept; the same request again gets that answer back;
+    // the key with other figures is refused (idempotency_error, 400).
+    const once = (store, make, { refusable = false } = {}) => {
+      const body = JSON.stringify([path, params]);
+      const seen = state.keyed.get(key);
+      if (seen) {
+        if (seen.body !== body) {
+          throw new StripeError('Keys for idempotent requests can only be used with the same parameters they were first used with.',
+            { status: 400, type: 'idempotency_error' });
+        }
+        if (seen.error) throw seen.error;
+        lose();
+        return seen.result;
+      }
+      if (refusable && state.refuse?.(call)) {
+        const error = new StripeError('This account cannot receive transfers.', { status: 400, type: 'invalid_request_error' });
+        state.keyed.set(key, { body, error });
+        throw error;
+      }
+      const result = make();
+      store.set(key, result);
+      state.keyed.set(key, { body, result });
       lose();
-      return state.transfers.get(key);
+      return result;
+    };
+    if (method === 'POST' && path === '/transfers') {
+      return once(state.transfers, () => ({ id: `tr_zz_cof_${state.transfers.size + 1}`, ...params }), { refusable: true });
     }
     const rev = path.match(/^\/transfers\/([^/]+)\/reversals$/);
     if (method === 'POST' && rev) {
-      if (!state.reversals.has(key)) state.reversals.set(key, { id: `trr_zz_cof_${state.reversals.size + 1}`, transfer: rev[1], ...params });
-      lose();
-      return state.reversals.get(key);
+      return once(state.reversals, () => ({ id: `trr_zz_cof_${state.reversals.size + 1}`, transfer: rev[1], ...params }));
     }
     if (method === 'POST' && path === '/refunds') {
-      if (!state.refunds.has(key)) {
-        state.refunds.set(key, { id: `re_zz_cof_${state.refunds.size + 1}`, ...params });
+      return once(state.refunds, () => {
         if (state.charges[params.charge]) state.charges[params.charge].amount_refunded += params.amount;
-      }
-      lose();
-      return state.refunds.get(key);
+        return { id: `re_zz_cof_${state.refunds.size + 1}`, ...params };
+      });
     }
     throw new Error(`unexpected Stripe call ${method} ${path}`);
   });
@@ -591,7 +610,17 @@ test('a transfer lost on the wire fails the webhook; Stripe\'s retry completes i
     let s = await shares(db, c.fee.id);
     assert.equal(s.stylist.transferId, 'tr_zz_cof_2');
     assert.equal(s.booth_rent.transferId, null, 'written, not confirmed');
-    assert.equal((await feeRow(db, c.fee.id)).error, 'payout_failed');
+    assert.equal((await feeRow(db, c.fee.id)).error, 'payout_unknown', 'it may have gone: a person can check Stripe');
+
+    // Resend leaves it alone (past Stripe's day its key would not protect
+    // it), and says why; a refund waits for it too.
+    const resend = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
+    assert.equal(resend.status, 200, JSON.stringify(resend.body));
+    assert.equal(resend.body.notSent.length, 1);
+    assert.equal(resend.body.notSent[0].share, 'booth_rent');
+    assert.match(resend.body.notSent[0].reason, /may already have gone/);
+    assert.equal(posts(state, '/transfers').length, 2, 'Resend sent nothing');
+    assert.equal((await refund(f, 'owner', c.fee.id, 1000)).status, 409);
 
     const r2 = await hook(event);
     assert.equal(r2.status, 200, JSON.stringify(r2.body));
@@ -770,6 +799,28 @@ test('a refund that fails half way is booked by the next try, which refunds noth
   });
 });
 
+test('the stand-in Stripe keeps a key\'s answer as Stripe does', async () => {
+  const state = {};
+  stripe(state);
+  try {
+    const send = (amountCents, idempotencyKey = 'zz-key-1', destination = STYLIST_ACCT) => createTransfer({
+      amountCents, destination, idempotencyKey, group: 'booking_zz', sourceTransaction: 'ch_zz',
+    });
+    const first = await send(5680);
+    assert.equal((await send(5680)).id, first.id, 'the same request: the answer it got');
+    assert.equal(state.transfers.size, 1);
+    await assert.rejects(send(2840), (e) => e instanceof StripeError && e.status === 400 && e.type === 'idempotency_error',
+      'the same key with another amount is refused');
+    state.refuse = () => true;
+    await assert.rejects(send(100, 'zz-key-2'), (e) => e.type === 'invalid_request_error');
+    state.refuse = null;
+    await assert.rejects(send(100, 'zz-key-2'), (e) => e.type === 'invalid_request_error', 'a refusal is kept under its key');
+    assert.ok((await send(100, 'zz-key-3')).id, 'a fresh key is a fresh request');
+  } finally {
+    setStripeTransport(null);
+  }
+});
+
 // ── Fix round 1 ──────────────────────────────────────────────────────────
 
 const refundedEvent = (c, amountRefunded) => ({
@@ -932,10 +983,16 @@ test('a share Stripe refuses for good does not hold up a refund; Resend sends wh
     const again = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(again.body.fee.error, null);
-    const toStylist = posts(state, '/transfers').filter((t) => t.key === `fee-${c.fee.id}-stylist`);
-    assert.deepEqual(toStylist.map((t) => [t.params.amount, t.params.destination]), [[5680, STYLIST_ACCT], [2840, STYLIST_ACCT]],
-      'refused once, then sent at what is still owed');
-    assert.equal(state.transfers.size, 2);
+    assert.deepEqual(again.body.notSent, []);
+    const toStylist = posts(state, '/transfers').filter((t) => t.key.startsWith(`fee-${c.fee.id}-stylist`));
+    assert.deepEqual(toStylist.map((t) => [t.key, t.params.amount, t.params.destination]), [
+      [`fee-${c.fee.id}-stylist`, 5680, STYLIST_ACCT],
+      [`fee-${c.fee.id}-stylist-r1`, 2840, STYLIST_ACCT],
+    ], 'refused once, then sent at what is still owed under a fresh key (the old one with a new amount would be refused)');
+    assert.equal(state.transfers.size, 2, 'one transfer made for the stylist');
+    const { rows: [kept] } = await db.query(
+      "SELECT send_key, resend_n, send_error FROM fee_transfers WHERE fee_charge_id = $1::uuid AND kind = 'stylist'", [c.fee.id]);
+    assert.deepEqual([kept.send_key, kept.resend_n, kept.send_error], [`fee-${c.fee.id}-stylist-r1`, 1, null]);
     s = await shares(db, c.fee.id);
     assert.equal(s.stylist.transferId, 'tr_zz_cof_2');
     // 5680 + 4000 decided, 2840 + 2000 refunded: 2840 + 2000 paid out in all.
@@ -955,17 +1012,40 @@ test('Resend pays a share that was waiting for an account, once there is one', {
     const early = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
     assert.equal(early.status, 200, JSON.stringify(early.body));
     assert.equal(early.body.fee.error, 'payout_pending', 'still nowhere to send it');
+    assert.deepEqual(early.body.notSent.map((x) => x.share), ['salon']);
+    assert.match(early.body.notSent[0].reason, /no Stripe account/);
     assert.equal(posts(state, '/transfers').length, 1);
 
     await db.query('UPDATE tenants SET stripe_account_id = $2::text WHERE id = $1::uuid', [f.t.id, SALON_ACCT]);
     const r = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.fee.error, null);
-    const toSalon = posts(state, '/transfers').filter((t) => t.key === `fee-${c.fee.id}-salon`);
-    assert.deepEqual(toSalon.map((t) => [t.params.amount, t.params.destination]), [[4000, SALON_ACCT]]);
+    const toSalon = posts(state, '/transfers').filter((t) => t.key.startsWith(`fee-${c.fee.id}-salon`));
+    assert.deepEqual(toSalon.map((t) => [t.key, t.params.amount, t.params.destination]),
+      [[`fee-${c.fee.id}-salon-r1`, 4000, SALON_ACCT]]);
     assert.equal((await shares(db, c.fee.id)).salon.destination, SALON_ACCT);
-    assert.equal((await money(f, 'owner', { fee: c.fee.id, action: 'resend' })).status, 200);
+    const twice = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
+    assert.equal(twice.status, 200);
+    assert.deepEqual(twice.body.notSent, [], 'nothing left to send');
     assert.equal(posts(state, '/transfers').length, 2, 'sent once');
+  });
+});
+
+test('a Resend that keyed a share and stopped before sending is finished under its own key', { skip }, async () => {
+  await withFixtures({ salonAccount: null }, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    // As a Resend leaves a share if it stops after keying it and before Stripe.
+    await db.query('UPDATE tenants SET stripe_account_id = $2::text WHERE id = $1::uuid', [f.t.id, SALON_ACCT]);
+    await db.query(
+      `UPDATE fee_transfers SET destination = $2::text, resend_n = 1, send_key = $3::text
+        WHERE fee_charge_id = $1::uuid AND kind = 'salon'`, [c.fee.id, SALON_ACCT, `fee-${c.fee.id}-salon-r1`]);
+    const r = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const toSalon = posts(state, '/transfers').filter((t) => t.key.startsWith(`fee-${c.fee.id}-salon`));
+    assert.deepEqual(toSalon.map((t) => t.key), [`fee-${c.fee.id}-salon-r1`], 'its own key, not a new one');
+    assert.equal(r.body.fee.error, null);
   });
 });
 

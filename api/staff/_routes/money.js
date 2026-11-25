@@ -16,7 +16,8 @@
  *   PATCH  {fee: id, action: 'approve'|'waive'|'retry'}: the owner, admins,
  *          and a manager on their own chair; anyone else 403.
  *   PATCH  {fee: id, action: 'refund', amountCents} and {fee: id, action:
- *          'resend'} (a paid fee's unsent shares sent again): the owner and
+ *          'resend'} (a paid fee's refused or unplaced shares sent again,
+ *          with `notSent` saying what was not and why): the owner and
  *          admins only (settlement.js); a manager is 403.
  *
  * Every PATCH reads what it changes under SELECT ... FOR UPDATE in one
@@ -154,7 +155,9 @@ export default handler({
       const decide = actions[body.action];
       const tenant = await tenantForUser(user);
       await ensureSchema();
-      return json(res, 200, { ok: true, fee: await decide(tenant, user, String(body.fee)) });
+      const out = await decide(tenant, user, String(body.fee));
+      // Resend answers { fee, notSent }; every other action, the fee.
+      return json(res, 200, body.action === 'resend' ? { ok: true, ...out } : { ok: true, fee: out });
     }
     if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change these.');
     const tenant = await tenantForUser(user);

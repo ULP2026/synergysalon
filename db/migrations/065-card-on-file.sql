@@ -169,3 +169,10 @@ ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS refund_target_cents integer;
 -- nothing could be paid out (a waived fee, an earlier attempt, a charge that
 -- did not match): one alert for each, whoever hears of it first.
 ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS paid_alert_pi text;
+-- A share whose send got no clear answer (it may exist at Stripe), so Resend
+-- never sends it again; and the fresh key a Resend gave a share Stripe
+-- refused or that had nowhere to go, counted, so a retry of that Resend
+-- reuses its own key and a later one gets the next.
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_unknown text;
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_key text;
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS resend_n integer NOT NULL DEFAULT 0;

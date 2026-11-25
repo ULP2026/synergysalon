@@ -59,7 +59,7 @@ const PAYING = ['charging', 'failed', 'requires_action'];
 // acts, whatever the split writes later.
 const NEEDS_PERSON = ['paid_after_waive', 'stale_attempt_paid', 'charge_mismatch'];
 // The error codes the payouts own on a fee, which they may replace.
-const PAYOUT_ERRORS = [null, 'payout_pending', 'payout_failed'];
+const PAYOUT_ERRORS = [null, 'payout_pending', 'payout_failed', 'payout_unknown'];
 
 const SHARE_WORDS = { stylist: "stylist's share", salon: "salon's share", booth_rent: 'booth rent' };
 const dollars = (cents) => `$${(cents / 100).toFixed(2)}`;
@@ -309,31 +309,39 @@ export async function settleFee(_db, pi) {
 }
 
 /**
- * Sends every share of the fee that is decided, has somewhere to go, has not
- * gone and was not refused, under the fee's lock (a dispute or a refund
- * arriving meanwhile waits, then sees what went).
+ * Sends the shares of the fee that are decided, have somewhere to go, have
+ * not gone and were not refused, under the fee's lock (a dispute or a refund
+ * arriving meanwhile waits, then sees what went). `only` limits it to those
+ * rows (Resend's); without it, it is Stripe's webhook sending, or sending
+ * again, what the split decided.
+ *
+ * Each row goes under its own key: fee-<id>-<kind> as the split wrote it,
+ * or the fresh one Resend gave it (send_key). The same key with the same
+ * request is how Stripe's retry of the webhook gets back a transfer it
+ * already made rather than a second one.
  *
  * Stripe saying no for good (definiteRefusal: a destination that cannot
- * receive, a restricted account) is kept on the row as send_error and the
- * fee says payout_failed: sending it again by itself would only be refused
- * again, so it waits for Resend. Anything else (a timeout, a dropped
- * connection, a 5xx) leaves the share unconfirmed and throws after keeping
- * the ones that went, so the webhook answers 500 and Stripe's retry sends
- * it again with the same key.
+ * receive, a restricted account, a key reused with other figures) is kept
+ * on the row as send_error, and the fee says payout_failed: it waits for
+ * Resend, under a fresh key. Anything else (a timeout, a dropped
+ * connection, a 5xx) may have made the transfer: the row keeps its key and
+ * says so (send_unknown), the fee says payout_unknown, and this throws
+ * after keeping the ones that went, so the webhook answers 500 and Stripe's
+ * retry sends it again under that same key. Resend never sends such a row.
  *
  * A share with no destination (no Stripe account yet) stays unsent and the
  * fee says payout_pending, until Resend finds one.
  */
-async function sendTransfers(feeId) {
+async function sendTransfers(feeId, { only = null } = {}) {
   const failed = await transaction(async (c) => {
     const { rows: [fee] } = await c.query('SELECT * FROM fee_charges WHERE id = $1::uuid FOR UPDATE', [feeId]);
     if (!fee || fee.stripe_fee_cents == null || !fee.charge_id || FROZEN.includes(fee.status)) return [];
     const { rows } = await c.query(
       `SELECT * FROM fee_transfers
         WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND destination IS NOT NULL AND send_error IS NULL
-          AND amount_cents > reversed_cents
+          AND amount_cents > reversed_cents AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
         ORDER BY kind`,
-      [fee.id],
+      [fee.id, only],
     );
     const misses = [];
     for (const t of rows) {
@@ -343,7 +351,7 @@ async function sendTransfers(feeId) {
           // Less anything a refund took off it before it went.
           amountCents: t.amount_cents - t.reversed_cents,
           destination: t.destination,
-          idempotencyKey: `fee-${fee.id}-${t.kind}`,
+          idempotencyKey: t.send_key || `fee-${fee.id}-${t.kind}`,
           group: `booking_${fee.appointment_id}`,
           sourceTransaction: fee.charge_id,
           description: `${fee.kind === 'late_cancel' ? 'Late-cancel' : 'No-show'} fee, ${SHARE_WORDS[t.kind]}`,
@@ -352,26 +360,35 @@ async function sendTransfers(feeId) {
             : { type: 'fee_share', share: t.kind, fee: fee.id, tenant: fee.tenant_id },
         });
       } catch (err) {
+        const why = String(err.message || 'No answer from Stripe').slice(0, 500);
         if (definiteRefusal(err)) {
           console.error('fee payout refused by Stripe', fee.id, t.kind, err.message);
-          await c.query('UPDATE fee_transfers SET send_error = $2::text WHERE id = $1::uuid',
-            [t.id, String(err.message || 'Refused by Stripe').slice(0, 500)]);
+          await c.query('UPDATE fee_transfers SET send_error = $2::text, send_unknown = NULL WHERE id = $1::uuid', [t.id, why]);
         } else {
+          await c.query('UPDATE fee_transfers SET send_unknown = $2::text WHERE id = $1::uuid', [t.id, why]);
           misses.push(`${t.kind}: ${err.message}`);
         }
         continue;
       }
-      if (!tr?.id) { misses.push(`${t.kind}: Stripe returned no transfer`); continue; }
-      await c.query('UPDATE fee_transfers SET transfer_id = $2::text, send_error = NULL WHERE id = $1::uuid', [t.id, tr.id]);
+      if (!tr?.id) {
+        await c.query("UPDATE fee_transfers SET send_unknown = 'Stripe returned no transfer' WHERE id = $1::uuid", [t.id]);
+        misses.push(`${t.kind}: Stripe returned no transfer`);
+        continue;
+      }
+      await c.query(
+        'UPDATE fee_transfers SET transfer_id = $2::text, send_error = NULL, send_unknown = NULL WHERE id = $1::uuid', [t.id, tr.id]);
     }
     const { rows: [left] } = await c.query(
       `SELECT coalesce(bool_or(destination IS NULL), false) AS pending,
-              coalesce(bool_or(send_error IS NOT NULL), false) AS refused
+              coalesce(bool_or(send_error IS NOT NULL), false) AS refused,
+              coalesce(bool_or(send_unknown IS NOT NULL), false) AS unknown
          FROM fee_transfers
         WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND amount_cents > reversed_cents`,
       [fee.id],
     );
-    const error = misses.length || left.refused ? 'payout_failed' : (left.pending ? 'payout_pending' : null);
+    // A share that may have gone is what a person most needs to look at.
+    const error = left.unknown ? 'payout_unknown'
+      : left.refused ? 'payout_failed' : left.pending ? 'payout_pending' : null;
     if (PAYOUT_ERRORS.includes(fee.error) && fee.error !== error) {
       await c.query('UPDATE fee_charges SET error = $2::text WHERE id = $1::uuid', [fee.id, error]);
     }
@@ -380,18 +397,32 @@ async function sendTransfers(feeId) {
   if (failed.length) throw new Error(`Fee payout not sent yet (${failed.join('; ')}).`);
 }
 
+const SHARE_UNKNOWN = 'Stripe did not answer when this share was sent, so it may already have gone. Check it in Stripe; it is not sent again from here.';
+const SHARE_RETRYING = "This share is still being sent by Stripe's own retries.";
+const SHARE_NOWHERE = 'There is no Stripe account to send it to yet.';
+
 /**
- * The owner's Resend (or an admin's): the shares of a paid fee that are
- * still owed and unsent go again. A share with no destination, or one
- * Stripe refused, takes the stylist's or the salon's account as it is now
- * (they may have connected or fixed it since); each goes with its same key,
- * so one that did go is never sent twice. Nothing goes while the fee is
- * disputed.
+ * The owner's Resend (or an admin's), for the shares of a paid fee that are
+ * owed and certainly never made: one Stripe refused for good, and one that
+ * had nowhere to go. Each takes the stylist's or the salon's account as it
+ * is now (they may have connected or fixed it since) and a fresh key,
+ * fee-<id>-<kind>-r<n>, kept on the row: Stripe answers a key reused with
+ * other figures (a new amount after a refund, a new account) with an error,
+ * and keeps a refusal under its key for a day. A row Resend keyed whose
+ * send never happened goes under that same key.
+ *
+ * A share whose outcome is unknown (the answer was lost, so the transfer may
+ * exist) is never sent from here: past Stripe's 24 hours its key no longer
+ * protects it, and a second send would pay twice. It stays with Stripe's own
+ * webhook retries, and the reply says why it was not sent, so a person can
+ * check Stripe. Nothing goes while the fee is disputed.
+ *
+ * Returns { fee, notSent: [{ share, reason }] }.
  */
 export async function resendFee(tenant, user, feeId) {
   if (!seesAll(user)) throw new HttpError(403, 'Only the salon owner or an admin can send a payout again.');
   if (!UUID.test(String(feeId || ''))) throw new HttpError(404, 'No such fee.');
-  await transaction(async (c) => {
+  const { send, notSent } = await transaction(async (c) => {
     const fee = await lockFeeRow(c, 'id = $1::uuid AND tenant_id = $2::uuid', [feeId, tenant.id]);
     if (!fee) throw new HttpError(404, 'No such fee.');
     if (fee.stripe_fee_cents == null || FROZEN.includes(fee.status)) {
@@ -399,21 +430,41 @@ export async function resendFee(tenant, user, feeId) {
     }
     const salon = await salonOf(c, fee.tenant_id);
     const stylist = fee.stylist_id ? await stylistOf(c, fee.stylist_id) : null;
-    await c.query(
-      `UPDATE fee_transfers
-          SET destination = COALESCE(CASE WHEN kind = 'stylist' THEN $2::text ELSE $3::text END, destination),
-              send_error = NULL
-        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND (destination IS NULL OR send_error IS NOT NULL)`,
-      [fee.id, stylist?.account || null, salon.account],
-    );
+    const { rows } = await c.query(
+      `SELECT * FROM fee_transfers
+        WHERE fee_charge_id = $1::uuid AND transfer_id IS NULL AND amount_cents > reversed_cents
+        ORDER BY kind FOR UPDATE`,
+      [fee.id]);
+    const ids = [];
+    const skipped = [];
+    for (const t of rows) {
+      if (t.send_error || !t.destination) {
+        const destination = (t.kind === 'stylist' ? stylist?.account : salon.account) || t.destination;
+        if (!destination) { skipped.push({ share: t.kind, reason: SHARE_NOWHERE }); continue; }
+        const n = t.resend_n + 1;
+        await c.query(
+          `UPDATE fee_transfers SET destination = $2::text, send_error = NULL, resend_n = $3::int, send_key = $4::text
+            WHERE id = $1::uuid`,
+          [t.id, destination, n, `fee-${fee.id}-${t.kind}-r${n}`]);
+        ids.push(t.id);
+      } else if (t.send_key && !t.send_unknown) {
+        // Keyed by an earlier Resend whose send never happened.
+        ids.push(t.id);
+      } else {
+        skipped.push({ share: t.kind, reason: t.send_unknown ? SHARE_UNKNOWN : SHARE_RETRYING });
+      }
+    }
+    return { send: ids, notSent: skipped };
   });
-  try {
-    await sendTransfers(feeId);
-  } catch (err) {
-    console.error('fee resend: no clear answer from Stripe', feeId, err.message);
-    throw new HttpError(502, 'Stripe did not answer for every share. Try again: a share that went is never sent twice.');
+  if (send.length) {
+    try {
+      await sendTransfers(feeId, { only: send });
+    } catch (err) {
+      console.error('fee resend: no clear answer from Stripe', feeId, err.message);
+      throw new HttpError(502, 'Stripe did not answer, so a share may or may not have gone. Check it in Stripe before anything else.');
+    }
   }
-  return getFee(tenant, user, feeId);
+  return { fee: await getFee(tenant, user, feeId), notSent };
 }
 
 // ── Refunds ──────────────────────────────────────────────────────────────

@@ -652,6 +652,11 @@ END $$`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_error text`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS refund_target_cents integer`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS paid_alert_pi text`,
+  // 065: a share whose send got no clear answer (Resend never sends it), and
+  // the fresh key, counted, that Resend gives a refused or unplaced share.
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_unknown text`,
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_key text`,
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS resend_n integer NOT NULL DEFAULT 0`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.
