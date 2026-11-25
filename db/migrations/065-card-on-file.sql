@@ -146,3 +146,14 @@ ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_expires_at timestampt
 -- can be seen twice, by the approve's own reply and by Stripe's webhook, and
 -- whichever claims this first sends the one alert for that attempt.
 ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS alerted_attempt integer;
+-- When the fee's charge was made (Stripe's own time), so every ledger row a
+-- split, a refund or a dispute writes is tagged with the rent period that held
+-- the charge, however late the refund comes.
+ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS charged_at timestamptz;
+-- A lost dispute's fee, read from the dispute's balance transactions, and who
+-- carried it under the salon's setting at the time.
+ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_cents integer CHECK (dispute_fee_cents >= 0);
+ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_payer text CHECK (dispute_fee_payer IN ('salon','stylist','platform'));
+-- What a fee's split kept on the platform to pay off a stylist's refund fee:
+-- one such payoff per fee, so a retried webhook cannot take it twice.
+CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_payoff_once ON holdback_ledger (fee_charge_id) WHERE kind = 'refund_fee' AND amount_cents < 0;

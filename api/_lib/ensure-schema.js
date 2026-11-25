@@ -638,6 +638,13 @@ END $$`,
   // 065: the attempt of a fee whose failure the salon was told about, so the
   // approve's reply and Stripe's webhook send one alert between them.
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS alerted_attempt integer`,
+  // 065: when a fee's charge was made, so a split's, a refund's and a
+  // dispute's ledger rows are all tagged with the rent period that held it;
+  // a lost dispute's fee and who carried it; and one platform payoff per fee.
+  `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS charged_at timestamptz`,
+  `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_cents integer CHECK (dispute_fee_cents >= 0)`,
+  `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_payer text CHECK (dispute_fee_payer IN ('salon','stylist','platform'))`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_payoff_once ON holdback_ledger (fee_charge_id) WHERE kind = 'refund_fee' AND amount_cents < 0`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

@@ -1,0 +1,802 @@
+/**
+ * A no-show fee that succeeded is split by the stylist's arrangement and paid
+ * out, booth rent first; refunds and disputes take it back (card on file,
+ * Task 11). Every case is driven from a SIGNED payment_intent.succeeded
+ * through the staff router, as Stripe sends it, with a stand-in Stripe that
+ * dedupes on the idempotency key as Stripe does (never the network).
+ *
+ * Figures: a $100 fee (10000) that Stripe charged 320 for. Example values
+ * (60%, $200 a week) are the tests' own; nothing in the app has a default.
+ *
+ * A ZZ salon of its own (zz-cof-settle), removed before and after with every
+ * row it made; no key that could reach a provider is left set.
+ */
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+
+import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
+
+import { DateTime } from 'luxon';
+
+import { createSession } from '../api/_lib/auth.js';
+import { pool } from '../api/_lib/db.js';
+import { ensureSchema } from '../api/_lib/ensure-schema.js';
+import { flagFee } from '../api/_lib/fees.js';
+import { setGooglePushForTests } from '../api/_lib/google-mirror.js';
+import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
+import { accrueRent, ledgerDue, periodStartFor, rentStatement } from '../api/_lib/rent.js';
+import { StripeError, setStripeTransport } from '../api/_lib/stripe.js';
+import router from '../api/staff/[action].js';
+import ticketRoute from '../api/staff/_routes/appointment.js';
+import moneyRoute from '../api/staff/_routes/money.js';
+
+const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
+takeTurnsWithCardFixtures();
+
+const TENANT = 'zz-cof-settle';
+const SLUG = 'zz-cof-settle-st';
+const TZ = 'America/New_York';
+const FEE = 10000;
+const STRIPE_FEE = 320;
+const POLICY = { on: true, feeCents: FEE, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
+const SALON_ACCT = 'acct_zz_cof_settle_salon';
+const STYLIST_ACCT = 'acct_zz_cof_settle_stylist';
+const PM = 'pm_zz_cof_settle';
+const CUS = 'cus_zz_cof_settle';
+const SECRET = 'whsec_test_zz';
+const SENDERS = ['RESEND_API_KEY', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET', 'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'ANTHROPIC_API_KEY'];
+
+function quietEnv() {
+  const saved = Object.fromEntries(SENDERS.map((k) => [k, process.env[k]]));
+  for (const k of SENDERS) delete process.env[k];
+  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  return () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  };
+}
+
+function respond(resolve) {
+  return {
+    statusCode: 200, headers: {},
+    status(c) { this.statusCode = c; return this; },
+    setHeader(k, v) { this.headers[k.toLowerCase()] = v; return this; },
+    end(text) { resolve({ status: this.statusCode, body: text ? JSON.parse(text) : null }); },
+  };
+}
+
+function callRoute(route, url, body, method, cookie) {
+  return new Promise((resolve) => {
+    route({ method, url, headers: { cookie, host: 'localhost', origin: 'http://localhost' }, body }, respond(resolve));
+  });
+}
+const money = (f, who, body) => callRoute(moneyRoute, '/api/staff/money', body, 'PATCH', f.cookie[who]);
+const refund = (f, who, fee, amountCents) => money(f, who, { fee, action: 'refund', amountCents });
+
+const sign = (raw, t = Math.floor(Date.now() / 1000)) =>
+  `t=${t},v1=${createHmac('sha256', SECRET).update(`${t}.`).update(raw).digest('hex')}`;
+
+/** Stripe's webhook through the staff router, its body a raw signed stream as Vercel hands it over. */
+function hook(event) {
+  const bytes = Buffer.from(JSON.stringify(event));
+  const req = Readable.from([bytes]);
+  req.method = 'POST';
+  req.url = '/api/staff/stripe-hook';
+  req.query = { action: 'stripe-hook' };
+  req.headers = { host: 'localhost', 'stripe-signature': sign(bytes) };
+  Object.defineProperty(req, 'body', { get() { throw new Error('req.body was read before the raw stream'); } });
+  return new Promise((resolve) => { router(req, respond(resolve)); });
+}
+
+let evt = 0;
+const eventId = () => `evt_zz_cof_settle_${Date.now()}_${evt += 1}`;
+
+async function cleanup(db) {
+  const zzTenants = `SELECT id FROM tenants WHERE slug LIKE '${TENANT}%'`;
+  const zzFees = `SELECT id FROM fee_charges WHERE tenant_id IN (${zzTenants})`;
+  await db.query("DELETE FROM stripe_events WHERE id LIKE 'evt_zz_cof_settle%'");
+  await db.query(`DELETE FROM fee_transfers WHERE fee_charge_id IN (${zzFees})`);
+  await db.query(`DELETE FROM holdback_ledger WHERE tenant_id IN (${zzTenants})`);
+  await db.query(`DELETE FROM fee_charges WHERE tenant_id IN (${zzTenants})`);
+  await db.query(`DELETE FROM message_sends WHERE to_email LIKE '${TENANT}%'`);
+  await db.query(`DELETE FROM appointments WHERE tenant_id IN (${zzTenants})`);
+  // Everything else the salon owns goes with it (ON DELETE CASCADE).
+  await db.query(`DELETE FROM tenants WHERE slug LIKE '${TENANT}%'`);
+}
+
+async function sessionFor(user) {
+  const res = { headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; } };
+  await createSession(res, user);
+  return String(res.headers['set-cookie']).split(';')[0];
+}
+
+const today = () => DateTime.now().setZone(TZ).startOf('day');
+const day = (n) => today().plus({ days: n }).toISODate();
+
+/** The ZZ salon: its own Stripe account (or none), an owner, a manager, and one stylist with an Express account. */
+async function setup(db, { salonAccount = SALON_ACCT, paySettings = {} } = {}) {
+  await ensureSchema();
+  const { rows: [t] } = await db.query(
+    `INSERT INTO tenants (slug, name, timezone, stripe_account_id, noshow_policy, pay_settings)
+     VALUES ($1::text, 'ZZ Cof Settle Salon', $2::text, $3::text, $4::jsonb, $5::jsonb)
+     RETURNING id, slug, name, timezone`,
+    [TENANT, TZ, salonAccount, JSON.stringify(POLICY), JSON.stringify(paySettings)],
+  );
+  const person = async (key, role, account = null) => (await db.query(
+    `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at, stripe_account_id)
+     VALUES ($1::uuid, $2::text, 'x', $3::text, $4::staff_role, now(), $5::text) RETURNING *`,
+    [t.id, `${TENANT}-${key}@example.com`, `ZZ Cof Settle ${key}`, role, account])).rows[0];
+  const owner = await person('owner', 'owner');
+  const manager = await person('manager', 'manager');
+  const stylistUser = await person('stylist', 'stylist', STYLIST_ACCT);
+  const { rows: [st] } = await db.query(
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
+     VALUES ($1::uuid, $2::text, 'ZZ Cof Settle Stylist', $3::uuid, true, '{"lunch": false}'::jsonb) RETURNING id`,
+    [t.id, SLUG, stylistUser.id]);
+  const { rows: [svc] } = await db.query(
+    `INSERT INTO services (tenant_id, slug, name, category, duration_min)
+     VALUES ($1::uuid, 'zz-cof-settle-cut', 'ZZ Cut', 'cuts', 30) RETURNING id`, [t.id]);
+  const { rows: [c] } = await db.query(
+    `INSERT INTO contacts (tenant_id, name, email, phone, source, status, stripe_customer_id)
+     VALUES ($1::uuid, 'ZZ Cof Settle Client', $2::text, '8135550177', 'test', 'booked', $3::text) RETURNING id`,
+    [t.id, `${TENANT}-client@example.com`, CUS]);
+  return {
+    t, owner, manager, stylistUser, stylistId: st.id, svcId: svc.id, contactId: c.id,
+    cookie: { owner: await sessionFor(owner), manager: await sessionFor(manager), stylist: await sessionFor(stylistUser) },
+  };
+}
+
+/** The stylist's arrangement, written as the money settings save writes it. */
+async function arrange(db, f, a) {
+  await db.query(
+    `UPDATE stylists SET pay_type = $2::text, stylist_pct = $3::numeric, rent_cents = $4::int, rent_period = $5::text,
+            rent_starts_on = $6::date, rent_accrues_from = $6::date WHERE id = $1::uuid`,
+    [f.stylistId, a.payType, a.stylistPct ?? null, a.rentCents ?? null, a.rentPeriod ?? null, a.rentStartsOn ?? null]);
+}
+const commission = { payType: 'commission', stylistPct: 60 };
+const renter = (rentCents, rentPeriod = 'week', rentStartsOn = day(-2)) => ({ payType: 'booth_renter', rentCents, rentPeriod, rentStartsOn });
+
+const stylistRow = async (db, f) => (await db.query(
+  `SELECT id, tenant_id, pay_type, rent_cents, rent_period, to_char(rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on,
+          to_char(rent_accrues_from, 'YYYY-MM-DD') AS rent_accrues_from FROM stylists WHERE id = $1::uuid`, [f.stylistId])).rows[0];
+
+let seq = 0;
+/** A booked visit that started an hour ago, with the guest's card and agreement. */
+async function visit(db, f) {
+  seq += 1;
+  const ref = `ZZCOFS${String(Date.now()).slice(-4)}${seq}`.slice(0, 12);
+  const start = new Date(Date.now() - (seq + 1) * 3600000).toISOString();
+  const { rows: [a] } = await db.query(
+    `INSERT INTO appointments (tenant_id, ref, stylist_id, service_id, contact_id, starts_at, duration_min,
+                               buffer_min, during, guest_name, guest_email, guest_phone, manage_token, status,
+                               card_pm_id, card_brand, card_last4, card_saved_at, consent_at, policy)
+     VALUES ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::uuid, $6::timestamptz, 10, 0,
+             tstzrange($6::timestamptz, $6::timestamptz + interval '10 minutes', '[)'),
+             'ZZ Cof Settle Client', $7::text, '8135550177', $8::text, 'booked',
+             $9::text, 'visa', '4242', now(), now(), $10::jsonb)
+     RETURNING *`,
+    [f.t.id, ref, f.stylistId, f.svcId, f.contactId, start, `${TENANT}-client@example.com`, `tok-${ref}`, PM,
+      JSON.stringify({ ...POLICY, consent: 'zz consent' })],
+  );
+  return a;
+}
+
+/**
+ * A no-show flagged through the app's own flagFee (so its arrangement
+ * snapshot is the real one), then approved: charging on `attempt`, with the
+ * PaymentIntent's id stored unless `storePi` is false (the approve's reply lost).
+ */
+async function chargingFee(db, f, { attempt = 1, storePi = true } = {}) {
+  const a = await visit(db, f);
+  const fee = await flagFee(db, f.t, a, 'no_show', { userId: f.stylistUser.id, via: 'staff' });
+  assert.ok(fee, 'the fee is flagged');
+  await db.query("UPDATE appointments SET status = 'no_show' WHERE id = $1::uuid", [a.id]);
+  const pi = `pi_zz_cof_settle_${fee.id.slice(0, 8)}_a${attempt}`;
+  await db.query(
+    `UPDATE fee_charges SET status = 'charging', attempts = $2::int, decided_by = $3::uuid, decided_at = now(),
+            payment_intent_id = $4::text WHERE id = $1::uuid`,
+    [fee.id, attempt, f.owner.id, storePi ? pi : null]);
+  return { appt: a, fee: { ...fee, attempts: attempt }, pi, charge: `ch_zz_cof_settle_${fee.id.slice(0, 8)}_a${attempt}` };
+}
+
+/** The signed event Stripe sends when the fee's PaymentIntent succeeds. */
+const succeeded = (f, { fee, pi, charge }, { attempt = fee.attempts, id = eventId() } = {}) => ({
+  id, type: 'payment_intent.succeeded',
+  data: {
+    object: {
+      id: pi, object: 'payment_intent', status: 'succeeded', amount: FEE, currency: 'usd', latest_charge: charge,
+      metadata: { fee: fee.id, booking: fee.appointment_id, stylist: fee.stylist_id, tenant: f.t.id, attempt: String(attempt) },
+    },
+  },
+});
+
+/**
+ * A stand-in Stripe. Charges answer from state.charges (with their balance
+ * transaction, the only source of the Stripe fee); transfers, reversals and
+ * refunds are kept by idempotency key and a repeated key returns the first
+ * answer, as Stripe does. state.cutOff(call) can make one call create its
+ * object and then lose the answer, as a dropped connection does.
+ */
+function stripe(state) {
+  Object.assign(state, {
+    calls: [], charges: {}, transfers: new Map(), reversals: new Map(), refunds: new Map(), disputes: {},
+  });
+  setStripeTransport(async (method, path, params, headers) => {
+    const key = headers['Idempotency-Key'] || null;
+    const call = { method, path, params, key };
+    state.calls.push(call);
+    const lose = () => { if (state.cutOff?.(call)) { state.cutOff = null; throw new TypeError('fetch failed'); } };
+    if (method === 'GET' && path.startsWith('/charges/')) {
+      const ch = state.charges[decodeURIComponent(path.slice('/charges/'.length))];
+      if (!ch) throw new StripeError('No such charge', { status: 404, code: 'resource_missing' });
+      return ch;
+    }
+    if (method === 'GET' && path.startsWith('/disputes/')) return state.disputes[decodeURIComponent(path.slice(10))];
+    if (method === 'POST' && path === '/payment_intents') return state.paymentIntent(params);
+    if (method === 'POST' && path === '/transfers') {
+      if (!state.transfers.has(key)) state.transfers.set(key, { id: `tr_zz_cof_${state.transfers.size + 1}`, ...params });
+      lose();
+      return state.transfers.get(key);
+    }
+    const rev = path.match(/^\/transfers\/([^/]+)\/reversals$/);
+    if (method === 'POST' && rev) {
+      if (!state.reversals.has(key)) state.reversals.set(key, { id: `trr_zz_cof_${state.reversals.size + 1}`, transfer: rev[1], ...params });
+      lose();
+      return state.reversals.get(key);
+    }
+    if (method === 'POST' && path === '/refunds') {
+      if (!state.refunds.has(key)) state.refunds.set(key, { id: `re_zz_cof_${state.refunds.size + 1}`, ...params });
+      lose();
+      return state.refunds.get(key);
+    }
+    throw new Error(`unexpected Stripe call ${method} ${path}`);
+  });
+}
+
+/** Stripe's record of the fee's charge, with what it took (its balance transaction). */
+const charged = (state, { charge, pi }, stripeFee = STRIPE_FEE) => {
+  state.charges[charge] = {
+    id: charge, object: 'charge', amount: FEE, currency: 'usd', payment_intent: pi,
+    created: Math.floor(Date.now() / 1000), balance_transaction: { id: `txn_${charge}`, fee: stripeFee },
+  };
+};
+
+const posts = (state, path) => state.calls.filter((c) => c.method === 'POST' && c.path === path);
+const reversalCalls = (state) => state.calls.filter((c) => c.method === 'POST' && /\/reversals$/.test(c.path));
+const feeRow = async (db, id) => (await db.query('SELECT * FROM fee_charges WHERE id = $1::uuid', [id])).rows[0];
+/** The fee's shares by kind: [amount, destination, sent?, reversed]. */
+async function shares(db, feeId) {
+  const { rows } = await db.query('SELECT * FROM fee_transfers WHERE fee_charge_id = $1::uuid ORDER BY kind', [feeId]);
+  return Object.fromEntries(rows.map((r) => [r.kind, {
+    amount: r.amount_cents, destination: r.destination, transferId: r.transfer_id, reversed: r.reversed_cents,
+  }]));
+}
+const ledger = async (db, f, where = 'true') => (await db.query(
+  `SELECT owed_to, kind, amount_cents, to_char(period_start, 'YYYY-MM-DD') AS p, fee_charge_id
+     FROM holdback_ledger WHERE stylist_id = $1::uuid AND ${where} ORDER BY created_at, kind, owed_to`, [f.stylistId])).rows;
+const due = (db, f) => ledgerDue(db, f.stylistId, new Date(), { timeZone: TZ });
+
+/** Settles a fee from its signed event, asserting the webhook took it. */
+async function settle(f, state, c, opts) {
+  charged(state, c);
+  const r = await hook(succeeded(f, c, opts));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r;
+}
+
+async function withFixtures(opts, body) {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const state = {};
+  setGoogleReaderForTests(async () => []);
+  setGooglePushForTests(async () => ({ id: 'zz' }));
+  try {
+    const f = await setup(db, opts);
+    stripe(state);
+    await body(db, f, state);
+  } finally {
+    setStripeTransport(null);
+    setGoogleReaderForTests(null);
+    setGooglePushForTests(null);
+    restoreEnv();
+    await cleanup(db);
+  }
+}
+
+// ── Spec cases 1 to 7: the split ─────────────────────────────────────────
+
+test('case 1: commission 60% on $100 sends the stylist 5680 and the salon 4000, once', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    charged(state, c);
+    const event = succeeded(f, c);
+    const r = await hook(event);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.result, 'settled');
+
+    const [get] = state.calls.filter((x) => x.method === 'GET');
+    assert.equal(get.path, `/charges/${c.charge}`);
+    assert.deepEqual(get.params.expand, ['balance_transaction'], 'the Stripe fee is read from the charge');
+
+    assert.deepEqual(await shares(db, c.fee.id), {
+      salon: { amount: 4000, destination: SALON_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
+      stylist: { amount: 5680, destination: STYLIST_ACCT, transferId: 'tr_zz_cof_2', reversed: 0 },
+    });
+    const sent = posts(state, '/transfers');
+    assert.equal(sent.length, 2);
+    for (const t of sent) {
+      assert.equal(t.params.source_transaction, c.charge);
+      assert.equal(t.params.transfer_group, `booking_${c.appt.id}`);
+      assert.equal(t.params.currency, 'usd');
+      assert.equal(t.params.metadata.fee, c.fee.id);
+    }
+    assert.deepEqual(sent.map((t) => [t.key, t.params.amount, t.params.destination]).sort(), [
+      [`fee-${c.fee.id}-salon`, 4000, SALON_ACCT],
+      [`fee-${c.fee.id}-stylist`, 5680, STYLIST_ACCT],
+    ]);
+    const row = await feeRow(db, c.fee.id);
+    assert.equal(row.status, 'succeeded');
+    assert.equal(row.stripe_fee_cents, STRIPE_FEE);
+    assert.equal(row.charge_id, c.charge);
+    assert.equal(row.error, null);
+    assert.ok(row.charged_at);
+    assert.equal((await ledger(db, f)).length, 0, 'a commission stylist owes no rent');
+
+    // Stripe sends it twice (the same event), and again under a new id.
+    const twice = await hook(event);
+    assert.equal(twice.status, 200);
+    assert.equal(twice.body.duplicate, true);
+    const again = await hook(succeeded(f, c));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(posts(state, '/transfers').length, 2, 'no second transfer');
+    assert.equal(state.calls.filter((x) => x.method === 'GET').length, 1, 'a settled fee is not read again');
+    assert.equal((await ledger(db, f)).length, 0);
+  });
+});
+
+test('case 2: a booth renter with no rent due gets one transfer of 9680, and the salon none', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, renter(20000));
+    // This week's rent, paid at the desk.
+    await accrueRent(db, await stylistRow(db, f), new Date(), { timeZone: TZ });
+    await db.query(
+      `INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents)
+       VALUES ($1::uuid, $2::uuid, 'salon', 'payment', $3::date, -20000)`, [f.t.id, f.stylistId, day(-2)]);
+    assert.equal((await due(db, f)).rentCents, 0);
+
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    assert.deepEqual(await shares(db, c.fee.id), {
+      stylist: { amount: 9680, destination: STYLIST_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
+    });
+    assert.equal(posts(state, '/transfers').length, 1, 'no zero transfer to the salon');
+    assert.equal((await ledger(db, f, "kind = 'holdback'")).length, 0);
+  });
+});
+
+test('case 3: rent $200/week and one $100 fee: 9680 goes to rent, nothing to the stylist, the rest carries', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, renter(20000));
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+
+    assert.deepEqual(await shares(db, c.fee.id), {
+      booth_rent: { amount: 9680, destination: SALON_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
+    });
+    const [t] = posts(state, '/transfers');
+    assert.equal(t.params.metadata.type, 'booth_rent');
+    assert.equal(t.key, `fee-${c.fee.id}-booth_rent`);
+    assert.deepEqual((await ledger(db, f, "kind = 'holdback'")).map((r) => [r.amount_cents, r.p]), [[-9680, day(-2)]]);
+
+    const st = await rentStatement(db, f.stylistId, new Date(), { timeZone: TZ });
+    assert.deepEqual(st.periods, [{ periodStart: day(-2), owedCents: 20000, withheldCents: 9680 }]);
+    assert.equal(st.dueCents, 10320, 'the rest of the rent carries forward');
+    assert.equal(st.balanceCents, 10320);
+    assert.equal(st.currentPeriodStart, day(-2));
+  });
+});
+
+test('case 4: carried-forward rent is cleared first, then the stylist is paid; the statement says what is withheld and owed', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    // Last week's rent was part paid at the desk (15000 of 20000), and this week's is owed.
+    await arrange(db, f, renter(20000, 'week', day(-9)));
+    await accrueRent(db, await stylistRow(db, f), new Date(), { timeZone: TZ });
+    await db.query(
+      `INSERT INTO holdback_ledger (tenant_id, stylist_id, owed_to, kind, period_start, amount_cents)
+       VALUES ($1::uuid, $2::uuid, 'salon', 'payment', $3::date, -15000)`, [f.t.id, f.stylistId, day(-9)]);
+    assert.equal((await due(db, f)).rentCents, 25000);
+
+    const one = await chargingFee(db, f);
+    await settle(f, state, one);
+    assert.deepEqual(Object.keys(await shares(db, one.fee.id)), ['booth_rent']);
+    const two = await chargingFee(db, f);
+    await settle(f, state, two);
+    let st = await rentStatement(db, f.stylistId, new Date(), { timeZone: TZ });
+    assert.equal(st.dueCents, 5640, 'still owed after two fees');
+
+    const three = await chargingFee(db, f);
+    await settle(f, state, three);
+    const s3 = await shares(db, three.fee.id);
+    assert.equal(s3.booth_rent.amount, 5640, 'the rent still owed first');
+    assert.equal(s3.stylist.amount, 4040, 'then the stylist');
+    assert.equal(s3.stylist.destination, STYLIST_ACCT);
+
+    st = await rentStatement(db, f.stylistId, new Date(), { timeZone: TZ });
+    assert.deepEqual(st.periods, [
+      { periodStart: day(-2), owedCents: 20000, withheldCents: 9680 + 9680 + 5640 },
+      { periodStart: day(-9), owedCents: 20000, withheldCents: 15000 },
+    ]);
+    assert.equal(st.dueCents, 0);
+    assert.equal(st.balanceCents, 0);
+  });
+});
+
+test('case 5: a monthly rent is withheld the same way', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, renter(15000, 'month', day(-3)));
+    const one = await chargingFee(db, f);
+    await settle(f, state, one);
+    assert.deepEqual(await shares(db, one.fee.id), {
+      booth_rent: { amount: 9680, destination: SALON_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
+    });
+    assert.equal((await due(db, f)).rentCents, 5320);
+
+    const two = await chargingFee(db, f);
+    await settle(f, state, two);
+    const s2 = await shares(db, two.fee.id);
+    assert.equal(s2.booth_rent.amount, 5320);
+    assert.equal(s2.stylist.amount, 4360);
+    assert.deepEqual((await ledger(db, f, "kind = 'holdback'")).map((r) => [r.amount_cents, r.p]),
+      [[-9680, day(-3)], [-5320, day(-3)]], 'both tagged with the month\'s accrual');
+    const st = await rentStatement(db, f.stylistId, new Date(), { timeZone: TZ });
+    assert.deepEqual(st.periods, [{ periodStart: day(-3), owedCents: 15000, withheldCents: 15000 }]);
+    assert.equal(st.dueCents, 0);
+  });
+});
+
+test('case 6: switching a stylist to booth rent changes new fees only; each fee splits by its own snapshot', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    const save = (arrangement) => money(f, 'owner', { stylist: SLUG, arrangement });
+    assert.equal((await save(commission)).status, 200);
+    const before = await chargingFee(db, f);
+    assert.deepEqual(before.fee.arrangement, commission);
+
+    const r = await save({ payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', rentStartsOn: day(0) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const after = await chargingFee(db, f);
+    assert.equal(after.fee.arrangement.payType, 'booth_renter');
+
+    await settle(f, state, before);
+    const s1 = await shares(db, before.fee.id);
+    assert.deepEqual([s1.stylist.amount, s1.salon.amount, s1.booth_rent], [5680, 4000, undefined],
+      'the fee flagged under commission splits as commission');
+    assert.equal((await ledger(db, f, `kind = 'holdback' AND fee_charge_id = '${before.fee.id}'`)).length, 0);
+
+    await settle(f, state, after);
+    assert.deepEqual(await shares(db, after.fee.id), {
+      booth_rent: { amount: 9680, destination: SALON_ACCT, transferId: 'tr_zz_cof_3', reversed: 0 },
+    });
+  });
+});
+
+test('case 7: the stylist flags, the owner approves, the card is charged, and the split follows the arrangement', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const a = await visit(db, f);
+    const flagged = await callRoute(ticketRoute, '/api/staff/appointment', { ref: a.ref, action: 'no_show' }, 'POST', f.cookie.stylist);
+    assert.equal(flagged.status, 200, JSON.stringify(flagged.body));
+    const { rows: [fee] } = await db.query('SELECT * FROM fee_charges WHERE appointment_id = $1::uuid', [a.id]);
+    assert.equal(fee.status, 'pending_review');
+    assert.equal(fee.flagged_by, f.stylistUser.id);
+    assert.deepEqual(fee.arrangement, commission);
+
+    const pi = 'pi_zz_cof_settle_case7';
+    const charge = 'ch_zz_cof_settle_case7';
+    state.paymentIntent = (params) => ({ id: pi, object: 'payment_intent', status: 'succeeded', latest_charge: charge, metadata: params.metadata });
+    const ok = await money(f, 'owner', { fee: fee.id, action: 'approve' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.fee.status, 'charging', 'paid only once Stripe says so');
+    const [piCall] = posts(state, '/payment_intents');
+    assert.equal(piCall.params.off_session, true);
+    assert.equal(piCall.params.amount, FEE);
+
+    await settle(f, state, { fee: { ...fee, attempts: 1 }, pi, charge, appt: a });
+    const s = await shares(db, fee.id);
+    assert.deepEqual([s.stylist.amount, s.salon.amount], [5680, 4000]);
+    assert.equal((await feeRow(db, fee.id)).status, 'succeeded');
+  });
+});
+
+// ── Finding the fee ──────────────────────────────────────────────────────
+
+test('a success whose approve reply was lost is found by its attempt; a stale one for an earlier attempt settles nothing', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    // Attempt 1 was refused, Try again is attempt 2, and its reply never came back.
+    const c = await chargingFee(db, f, { attempt: 2, storePi: false });
+    const stale = { ...c, pi: 'pi_zz_cof_settle_stale_a1', charge: 'ch_zz_cof_settle_stale_a1' };
+    charged(state, stale);
+    const r1 = await hook(succeeded(f, stale, { attempt: 1 }));
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    assert.equal(r1.body.result, 'ignored');
+    let row = await feeRow(db, c.fee.id);
+    assert.equal(row.status, 'charging', 'an earlier attempt never settles a later one');
+    assert.equal(row.payment_intent_id, null);
+    assert.equal(state.calls.length, 0, 'not even read from Stripe');
+
+    // Metadata that is not the app's own finds nothing.
+    const forged = succeeded(f, c);
+    forged.data.object.metadata.attempt = '2x';
+    assert.equal((await hook(forged)).body.result, 'ignored');
+
+    await settle(f, state, c);
+    row = await feeRow(db, c.fee.id);
+    assert.equal(row.status, 'succeeded');
+    assert.equal(row.payment_intent_id, c.pi, 'the PaymentIntent is kept from then on');
+    assert.equal((await shares(db, c.fee.id)).stylist.amount, 5680);
+  });
+});
+
+// ── Exactly once ─────────────────────────────────────────────────────────
+
+test('a transfer lost on the wire fails the webhook; Stripe\'s retry completes it with one transfer of each kind', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, renter(5000));
+    const c = await chargingFee(db, f);
+    charged(state, c);
+    // Stripe makes the rent transfer, and the answer never arrives.
+    state.cutOff = (call) => call.path === '/transfers' && call.params.metadata.type === 'booth_rent';
+    const event = succeeded(f, c);
+    const r1 = await hook(event);
+    assert.equal(r1.status, 500, 'Stripe is told to send it again');
+    const { rows: kept } = await db.query('SELECT 1 FROM stripe_events WHERE id = $1::text', [event.id]);
+    assert.equal(kept.length, 0, 'the event is released for the retry');
+    let s = await shares(db, c.fee.id);
+    assert.equal(s.stylist.transferId, 'tr_zz_cof_2');
+    assert.equal(s.booth_rent.transferId, null, 'written, not confirmed');
+    assert.equal((await feeRow(db, c.fee.id)).error, 'payout_failed');
+
+    const r2 = await hook(event);
+    assert.equal(r2.status, 200, JSON.stringify(r2.body));
+    s = await shares(db, c.fee.id);
+    assert.equal(s.booth_rent.transferId, 'tr_zz_cof_1', 'the transfer Stripe already made');
+    assert.equal(state.transfers.size, 2, 'one transfer per kind in total');
+    const keys = posts(state, '/transfers').map((t) => t.key);
+    assert.deepEqual(keys.sort(), [`fee-${c.fee.id}-booth_rent`, `fee-${c.fee.id}-booth_rent`, `fee-${c.fee.id}-stylist`],
+      'only the unsent one again, with the same key');
+    assert.equal((await ledger(db, f, "kind = 'holdback'")).length, 1, 'one holdback');
+    assert.equal((await feeRow(db, c.fee.id)).error, null);
+
+    const dup = await hook(event);
+    assert.equal(dup.body.duplicate, true);
+    assert.equal(posts(state, '/transfers').length, 3);
+  });
+});
+
+test('a salon with no Stripe account: its share waits unsent and the fee says payout_pending', { skip }, async () => {
+  await withFixtures({ salonAccount: null }, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    assert.deepEqual(await shares(db, c.fee.id), {
+      salon: { amount: 4000, destination: null, transferId: null, reversed: 0 },
+      stylist: { amount: 5680, destination: STYLIST_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
+    });
+    assert.equal(posts(state, '/transfers').length, 1);
+    const row = await feeRow(db, c.fee.id);
+    assert.equal(row.status, 'succeeded');
+    assert.equal(row.error, 'payout_pending');
+    const shown = await callRoute(moneyRoute, `/api/staff/money?fee=${c.fee.id}`, null, 'GET', f.cookie.owner);
+    assert.equal(shown.body.fee.error, 'payout_pending');
+  });
+});
+
+test('a fee flagged before the stylist had an arrangement pays nothing out and says why', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    const c = await chargingFee(db, f);
+    assert.equal(c.fee.arrangement, null);
+    const r = await settle(f, state, c);
+    assert.equal(r.body.result, 'no_arrangement');
+    assert.deepEqual(await shares(db, c.fee.id), {});
+    assert.equal(posts(state, '/transfers').length, 0, 'the money stays on the platform');
+    const row = await feeRow(db, c.fee.id);
+    assert.deepEqual([row.status, row.error, row.stripe_fee_cents], ['succeeded', 'no_arrangement', STRIPE_FEE]);
+    assert.equal((await hook(succeeded(f, c))).body.result, 'settled', 'a resent event does nothing more');
+    assert.equal(posts(state, '/transfers').length, 0);
+  });
+});
+
+test('after a schedule change, the holdback is tagged with an accrual that exists', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, renter(20000, 'week', day(-3)));
+    await accrueRent(db, await stylistRow(db, f), new Date(), { timeZone: TZ });
+    // Weekly to monthly, from an earlier day of the month: the period the new
+    // schedule names now was never accrued (the weekly one still covers today).
+    await db.query("UPDATE stylists SET rent_period = 'month', rent_starts_on = $2::date WHERE id = $1::uuid", [f.stylistId, day(-10)]);
+    const named = periodStartFor(await stylistRow(db, f), new Date(), { timeZone: TZ });
+    assert.equal(named, day(-10));
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    const accruals = (await ledger(db, f, "kind = 'accrual'")).map((r) => r.p);
+    assert.deepEqual(accruals, [day(-3)], 'nothing accrued for the new schedule yet');
+    const [h] = await ledger(db, f, "kind = 'holdback'");
+    assert.equal(h.amount_cents, -9680);
+    assert.equal(h.p, day(-3), 'the accrual holding the charge, not the period the schedule names');
+  });
+});
+
+// ── Refunds ──────────────────────────────────────────────────────────────
+
+test('case 8: a half refund reverses both transfers by half and restores the rent; the rest from Stripe\'s dashboard completes it', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, renter(5000));
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    assert.deepEqual([(await shares(db, c.fee.id)).booth_rent.amount, (await shares(db, c.fee.id)).stylist.amount], [5000, 4680]);
+    assert.equal((await due(db, f)).rentCents, 0);
+
+    assert.equal((await refund(f, 'manager', c.fee.id, 5000)).status, 403, 'managers do not refund');
+    assert.equal((await refund(f, 'owner', c.fee.id, 0)).status, 400);
+    assert.equal((await refund(f, 'owner', c.fee.id, FEE + 1)).status, 400, 'no more than was charged');
+    assert.equal(posts(state, '/refunds').length, 0);
+
+    const r = await refund(f, 'owner', c.fee.id, 5000);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.fee.refundedCents, 5000);
+    assert.equal(r.body.fee.status, 'succeeded', 'part refunded is still paid');
+    const [re] = posts(state, '/refunds');
+    assert.deepEqual([re.params.charge, re.params.amount, re.key], [c.charge, 5000, `fee-${c.fee.id}-refund-5000`]);
+    assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount, x.key]), [
+      ['/transfers/tr_zz_cof_1/reversals', 2500, `fee-${c.fee.id}-reverse-booth_rent-5000`],
+      ['/transfers/tr_zz_cof_2/reversals', 2340, `fee-${c.fee.id}-reverse-stylist-5000`],
+    ]);
+    let s = await shares(db, c.fee.id);
+    assert.deepEqual([s.booth_rent.reversed, s.stylist.reversed], [2500, 2340]);
+    assert.deepEqual((await ledger(db, f, "kind IN ('restore', 'refund_fee')")).map((x) => [x.owed_to, x.kind, x.amount_cents, x.p]), [
+      ['platform', 'refund_fee', 160, day(-2)],
+      ['salon', 'restore', 2500, day(-2)],
+    ]);
+    assert.deepEqual(await due(db, f), { rentCents: 2500, platformCents: 160 });
+
+    // That refund's own charge.refunded books nothing more.
+    const refunded = (amountRefunded) => ({
+      id: eventId(), type: 'charge.refunded',
+      data: { object: { id: c.charge, object: 'charge', amount: FEE, amount_refunded: amountRefunded, payment_intent: c.pi } },
+    });
+    const own = await hook(refunded(5000));
+    assert.equal(own.status, 200, JSON.stringify(own.body));
+    assert.equal(reversalCalls(state).length, 2);
+
+    // The rest, refunded in Stripe's own dashboard.
+    const dash = await hook(refunded(FEE));
+    assert.equal(dash.status, 200, JSON.stringify(dash.body));
+    assert.equal(posts(state, '/refunds').length, 1, 'the app made no refund of its own for it');
+    assert.deepEqual(reversalCalls(state).slice(2).map((x) => [x.params.amount, x.key]), [
+      [2500, `fee-${c.fee.id}-reverse-booth_rent-10000`],
+      [2340, `fee-${c.fee.id}-reverse-stylist-10000`],
+    ]);
+    s = await shares(db, c.fee.id);
+    assert.deepEqual([s.booth_rent.reversed, s.stylist.reversed], [5000, 4680], 'fully taken back');
+    const row = await feeRow(db, c.fee.id);
+    assert.equal(row.refunded_cents, FEE);
+    assert.equal(row.status, 'refunded');
+    assert.deepEqual(await due(db, f), { rentCents: 5000, platformCents: 320 }, 'the rent is owed again, and the Stripe fee is the stylist\'s');
+    assert.equal((await refund(f, 'owner', c.fee.id, 1)).status, 409, 'nothing left to refund');
+  });
+});
+
+test('Luis\'s refund case: a half refund charges the stylist half the Stripe fee, withheld on the platform from their next fee', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const first = await chargingFee(db, f);
+    await settle(f, state, first);
+    const r = await refund(f, 'owner', first.fee.id, 5000);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(reversalCalls(state).map((x) => x.params.amount), [2000, 2840], 'salon 4000 and stylist 5680, by half');
+    assert.deepEqual((await ledger(db, f, "kind = 'refund_fee'")).map((x) => [x.owed_to, x.amount_cents]), [['platform', 160]]);
+    assert.equal((await due(db, f)).platformCents, 160);
+
+    const next = await chargingFee(db, f);
+    await settle(f, state, next);
+    const s = await shares(db, next.fee.id);
+    assert.deepEqual([s.stylist.amount, s.salon.amount], [5680 - 160, 4000], 'kept on the platform, not transferred');
+    assert.deepEqual((await ledger(db, f, `fee_charge_id = '${next.fee.id}'`)).map((x) => [x.owed_to, x.kind, x.amount_cents]),
+      [['platform', 'refund_fee', -160]]);
+    assert.equal((await due(db, f)).platformCents, 0);
+  });
+});
+
+test('a refund that fails half way is the same refund when tried again, and Stripe makes it once', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    // Stripe reverses the stylist's share and the answer is lost: the
+    // refund went, and nothing was booked.
+    state.cutOff = (call) => /\/reversals$/.test(call.path) && call.params.amount === 2840;
+    const r1 = await refund(f, 'owner', c.fee.id, 5000);
+    assert.equal(r1.status, 502, JSON.stringify(r1.body));
+    assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 0, 'rolled back');
+
+    const r2 = await refund(f, 'owner', c.fee.id, 5000);
+    assert.equal(r2.status, 200, JSON.stringify(r2.body));
+    assert.equal(state.refunds.size, 1, 'one refund at Stripe');
+    assert.equal(state.reversals.size, 2, 'one reversal of each share');
+    assert.deepEqual(new Set(posts(state, '/refunds').map((x) => x.key)), new Set([`fee-${c.fee.id}-refund-5000`]));
+    assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 5000);
+    assert.equal((await ledger(db, f, "kind = 'refund_fee'")).length, 1);
+  });
+});
+
+// ── Disputes ─────────────────────────────────────────────────────────────
+
+const disputeEvent = (type, c, status, extra = {}) => ({
+  id: eventId(), type,
+  data: { object: { id: `dp_zz_cof_settle_${c.fee.id.slice(0, 8)}`, object: 'dispute', charge: c.charge, payment_intent: c.pi, amount: FEE, status, ...extra } },
+});
+
+test('a lost dispute reverses both transfers in full, restores the rent and charges the dispute fee as the salon set', { skip }, async () => {
+  await withFixtures({ paySettings: { disputeFeePayer: 'stylist' } }, async (db, f, state) => {
+    await arrange(db, f, renter(5000));
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+
+    const opened = await hook(disputeEvent('charge.dispute.created', c, 'needs_response'));
+    assert.equal(opened.status, 200, JSON.stringify(opened.body));
+    assert.equal((await feeRow(db, c.fee.id)).status, 'disputed');
+    assert.equal((await hook(disputeEvent('charge.dispute.created', c, 'needs_response'))).status, 200);
+    assert.equal(reversalCalls(state).length, 0);
+
+    const lostEvent = () => disputeEvent('charge.dispute.closed', c, 'lost', {
+      balance_transactions: [{ id: 'txn_zz_dispute', amount: -FEE, fee: 1500 }],
+    });
+    const lost = await hook(lostEvent());
+    assert.equal(lost.status, 200, JSON.stringify(lost.body));
+    assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount, x.key]), [
+      ['/transfers/tr_zz_cof_1/reversals', 5000, `fee-${c.fee.id}-dispute-booth_rent`],
+      ['/transfers/tr_zz_cof_2/reversals', 4680, `fee-${c.fee.id}-dispute-stylist`],
+    ]);
+    const row = await feeRow(db, c.fee.id);
+    assert.equal(row.status, 'dispute_lost');
+    assert.equal(row.dispute_fee_cents, 1500, 'from the dispute\'s balance transaction');
+    assert.equal(row.dispute_fee_payer, 'stylist');
+    assert.deepEqual((await ledger(db, f, "kind IN ('restore', 'dispute_fee')")).map((x) => [x.owed_to, x.kind, x.amount_cents]), [
+      ['platform', 'dispute_fee', 1500],
+      ['salon', 'restore', 5000],
+    ]);
+    assert.deepEqual(await due(db, f), { rentCents: 5000, platformCents: 1500 });
+
+    assert.equal((await hook(lostEvent())).status, 200);
+    assert.equal(reversalCalls(state).length, 2, 'once, however often it is sent');
+    assert.equal((await ledger(db, f, "kind = 'dispute_fee'")).length, 1);
+    assert.equal((await refund(f, 'owner', c.fee.id, 100)).status, 409);
+  });
+});
+
+test('a dispute opened before the success arrives holds every payout; won, they go', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    assert.equal((await hook(disputeEvent('charge.dispute.created', c, 'needs_response'))).status, 200);
+    assert.equal((await feeRow(db, c.fee.id)).status, 'disputed');
+
+    await settle(f, state, c);
+    assert.equal(posts(state, '/transfers').length, 0, 'no transfer after a dispute');
+    const s = await shares(db, c.fee.id);
+    assert.deepEqual([s.stylist.amount, s.salon.amount, s.stylist.transferId], [5680, 4000, null], 'decided, held');
+    assert.equal((await feeRow(db, c.fee.id)).status, 'disputed');
+
+    const won = await hook(disputeEvent('charge.dispute.closed', c, 'won'));
+    assert.equal(won.status, 200, JSON.stringify(won.body));
+    assert.equal((await feeRow(db, c.fee.id)).status, 'succeeded');
+    assert.deepEqual(posts(state, '/transfers').map((t) => t.params.amount).sort(), [4000, 5680]);
+    assert.equal((await hook(disputeEvent('charge.dispute.closed', c, 'won'))).status, 200);
+    assert.equal(posts(state, '/transfers').length, 2);
+  });
+});

@@ -30,7 +30,8 @@ const COLUMNS = {
   stylists: ['pay_type', 'stylist_pct', 'rent_cents', 'rent_period', 'rent_starts_on', 'rent_accrues_from'],
   fee_charges: ['id', 'tenant_id', 'appointment_id', 'stylist_id', 'kind', 'amount_cents', 'status',
     'arrangement', 'flagged_by', 'flagged_via', 'flagged_at', 'decided_by', 'decided_at',
-    'payment_intent_id', 'charge_id', 'stripe_fee_cents', 'refunded_cents', 'error', 'attempts'],
+    'payment_intent_id', 'charge_id', 'stripe_fee_cents', 'refunded_cents', 'error', 'attempts',
+    'charged_at', 'dispute_fee_cents', 'dispute_fee_payer'],
   fee_transfers: ['id', 'fee_charge_id', 'kind', 'destination', 'amount_cents', 'transfer_id', 'reversed_cents'],
   holdback_ledger: ['id', 'tenant_id', 'stylist_id', 'owed_to', 'kind', 'period_start', 'period_end', 'amount_cents',
     'fee_charge_id', 'created_at'],
@@ -43,7 +44,7 @@ const CONSTRAINTS = {
   holdback_ledger_accrual_period_check: ['period_end'],
   holdback_ledger_sign_check: ['payment', 'dispute_fee'],
 };
-const INDEXES = ['holdback_ledger_holdback_once', 'fee_charges_payment_intent_once'];
+const INDEXES = ['holdback_ledger_holdback_once', 'fee_charges_payment_intent_once', 'holdback_ledger_payoff_once'];
 
 async function connect() {
   const c = new pg.Client({ connectionString: url, ssl: isLocal ? false : { rejectUnauthorized: false } });

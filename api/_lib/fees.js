@@ -185,6 +185,38 @@ export function ticketPayment(appt, fee) {
   return { status: 'not_tracked', card: null, fee: null };
 }
 
+/**
+ * The fee a PaymentIntent belongs to, locked (FOR UPDATE) when the caller is
+ * in a transaction, or null. Every Stripe event about a fee's payment finds
+ * it here, so the rule is written once.
+ *
+ * First by the PaymentIntent's id, which the approve stores from Stripe's
+ * reply. When that reply never came back (a timeout, a dropped connection)
+ * or has not yet (the event beat it), by the metadata the approve gave the
+ * charge: the fee's id and salon, and the attempt, while that attempt is
+ * still being charged and holds no other PaymentIntent. The attempt is what
+ * keeps a late event from an earlier attempt off the one now being charged:
+ * Try again lets the old PaymentIntent go, so its events find nothing. A fee
+ * found that way keeps the PaymentIntent's id from then on.
+ */
+export async function feeForIntent(db, pi) {
+  if (!pi?.id || typeof pi.id !== 'string') return null;
+  const { rows: [byId] } = await db.query(
+    'SELECT * FROM fee_charges WHERE payment_intent_id = $1::text FOR UPDATE', [pi.id]);
+  if (byId) return byId;
+  const meta = pi.metadata || {};
+  const attempt = /^\d{1,9}$/.test(String(meta.attempt ?? '')) ? Number(meta.attempt) : null;
+  if (!UUID.test(String(meta.fee || '')) || !UUID.test(String(meta.tenant || '')) || attempt === null) return null;
+  const { rows: [byMeta] } = await db.query(
+    `UPDATE fee_charges SET payment_intent_id = $1::text
+      WHERE id = $2::uuid AND tenant_id = $3::uuid AND attempts = $4::int AND status = 'charging'
+        AND (payment_intent_id IS NULL OR payment_intent_id = $1::text)
+      RETURNING *`,
+    [pi.id, meta.fee, meta.tenant, attempt],
+  );
+  return byMeta || null;
+}
+
 // ── Review: approve, waive, Try again (Task 10) ─────────────────────────
 
 /**
@@ -204,7 +236,7 @@ const RETRYABLE = ['failed', 'requires_action'];
 // What the visit must still be for its fee to be owed.
 const OWED_WHEN = { no_show: 'no_show', late_cancel: 'cancelled' };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Not a 400: a fee the person cannot see and one that does not exist read the same.
 const notFound = () => new HttpError(404, 'No such fee.');
 
@@ -216,7 +248,8 @@ const notFound = () => new HttpError(404, 'No such fee.');
 async function feeList(db, tenantId, chair, { id = null, statuses = null, newestFirst = false } = {}) {
   const { rows } = await db.query(
     `SELECT f.id, a.ref, COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist,
-            f.kind, f.amount_cents, f.status, f.flagged_at, f.flagged_via, u.name AS flagged_by_name, f.error
+            f.kind, f.amount_cents, f.status, f.flagged_at, f.flagged_via, u.name AS flagged_by_name, f.error,
+            f.refunded_cents
        FROM fee_charges f
        JOIN appointments a ON a.id = f.appointment_id
        LEFT JOIN contacts c ON c.id = a.contact_id
@@ -237,6 +270,7 @@ async function feeList(db, tenantId, chair, { id = null, statuses = null, newest
     stylist: r.stylist,
     kind: r.kind,
     amountCents: r.amount_cents,
+    refundedCents: r.refunded_cents,
     status: r.status,
     flaggedAt: r.flagged_at,
     // The person who marked it; a guest's own late cancel, or Karen, has none.

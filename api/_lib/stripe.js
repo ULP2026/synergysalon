@@ -334,6 +334,14 @@ export function refundCharge({ charge, amountCents, idempotencyKey }) {
   return call('POST', '/refunds', { charge, amount: amountCents }, { idempotencyKey });
 }
 
+/**
+ * A dispute as Stripe holds it, with its balance transactions, whose fees are
+ * what a lost dispute cost: read for an event that arrived without them.
+ */
+export function getDispute(id) {
+  return call('GET', `/disputes/${encodeURIComponent(id)}`);
+}
+
 /** Takes back part or all of a split sent to a stylist. */
 export function reverseTransfer({ transfer, amountCents, idempotencyKey }) {
   return call('POST', `/transfers/${encodeURIComponent(transfer)}/reversals`, { amount: amountCents }, { idempotencyKey });

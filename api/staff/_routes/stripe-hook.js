@@ -32,7 +32,7 @@
  */
 import { confirmCheckoutSession, confirmSetupIntent } from '../../_lib/card-hold.js';
 import { pool } from '../../_lib/db.js';
-import { alertFeeFailed } from '../../_lib/fees.js';
+import { alertFeeFailed, feeForIntent } from '../../_lib/fees.js';
 import { json } from '../../_lib/http.js';
 import { onDispute, onRefund, settleFee } from '../../_lib/settlement.js';
 import { StripeError, getEvent, verifyWebhook } from '../../_lib/stripe.js';
@@ -93,32 +93,22 @@ const salonOf = (obj) => tenantById(obj?.metadata?.tenant_id);
  * is found by the metadata the approve gave the charge instead: its id and
  * its attempt, still charging, in the same salon, and not already holding
  * another PaymentIntent. The attempt is what keeps a late event from an
- * earlier attempt off the one now being charged. Task 11's lookup by
- * metadata.fee for payment_intent.succeeded must use the same attempt guard.
+ * earlier attempt off the one now being charged. settleFee finds a fee for
+ * payment_intent.succeeded through the same feeForIntent.
  */
 async function markFee(db, pi, status) {
-  if (!pi?.id) return 'ignored';
+  const fee = await feeForIntent(db, pi);
+  if (!fee) return 'ignored';
   const error = pi.last_payment_error?.message || pi.last_payment_error?.code || null;
-  let { rows } = await db.query(
+  // Only while it is still being charged or was refused: a late failure
+  // must not undo a fee that has since succeeded.
+  const { rows } = await db.query(
     `UPDATE fee_charges SET status = $2::text, error = COALESCE($3::text, error)
-      WHERE payment_intent_id = $1::text AND status IN ('charging', 'failed', 'requires_action')
+      WHERE id = $1::uuid AND payment_intent_id = $4::text AND status IN ('charging', 'failed', 'requires_action')
       RETURNING id`,
-    [pi.id, status, error],
+    [fee.id, status, error, pi.id],
   );
-  if (!rows.length) {
-    const meta = pi.metadata || {};
-    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const attempt = /^\d{1,9}$/.test(String(meta.attempt ?? '')) ? Number(meta.attempt) : null;
-    if (!UUID.test(String(meta.fee || '')) || !UUID.test(String(meta.tenant || '')) || attempt === null) return 'ignored';
-    ({ rows } = await db.query(
-      `UPDATE fee_charges SET status = $2::text, error = COALESCE($3::text, error), payment_intent_id = $1::text
-        WHERE id = $4::uuid AND tenant_id = $5::uuid AND attempts = $6::int AND status = 'charging'
-          AND (payment_intent_id IS NULL OR payment_intent_id = $1::text)
-        RETURNING id`,
-      [pi.id, status, error, meta.fee, meta.tenant, attempt],
-    ));
-    if (!rows.length) return 'ignored';
-  }
+  if (!rows.length) return 'ignored';
   await alertFeeFailed(rows[0].id);
   return status;
 }
@@ -139,16 +129,15 @@ async function dispatch(db, event) {
       return markFee(db, obj, 'failed');
     case 'payment_intent.requires_action':
       return markFee(db, obj, 'requires_action');
+    // Each says what it did (settled, ignored, already, ...), for the log
+    // and the tests; a throw is a 500 and Stripe's retry.
     case 'payment_intent.succeeded':
-      await settleFee(db, obj);
-      return 'settled';
+      return settleFee(db, obj);
     case 'charge.refunded':
-      await onRefund(db, obj);
-      return 'refund';
+      return onRefund(db, obj);
     case 'charge.dispute.created':
     case 'charge.dispute.closed':
-      await onDispute(db, obj);
-      return 'dispute';
+      return onDispute(db, obj, event.type);
     default:
       // account.updated, transfer.created, transfer.reversed and anything
       // else: kept in stripe_events, nothing more yet.
