@@ -663,6 +663,9 @@ END $$`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_started_at timestamptz`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_mismatch text`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS mismatch_alerted_at timestamptz`,
+  // 065: when the app last asked Stripe for a share whose outcome is
+  // unknown, so its transfer group is read only once nothing can be running.
+  `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_tried_at timestamptz`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

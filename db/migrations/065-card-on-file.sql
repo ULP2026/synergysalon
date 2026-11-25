@@ -182,3 +182,7 @@ ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS resend_n integer NOT NULL DEF
 ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_started_at timestamptz;
 ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_mismatch text;
 ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS mismatch_alerted_at timestamptz;
+-- When the app last asked Stripe for a share whose outcome is unknown (the
+-- send, or a retry under its key): a share is looked for in its transfer
+-- group only once no request for it can still be running at Stripe.
+ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_tried_at timestamptz;
