@@ -10,12 +10,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
+
 import { createSession } from '../api/_lib/auth.js';
 import { pool } from '../api/_lib/db.js';
 import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import money from '../api/staff/_routes/money.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
+takeTurnsWithCardFixtures();
 const TENANT = 'zz-cof-money';
 const ZONE = 'America/New_York';
 

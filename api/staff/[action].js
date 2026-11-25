@@ -35,6 +35,7 @@ import profile from './_routes/profile.js';
 import requestAccess from './_routes/request-access.js';
 import reset from './_routes/reset.js';
 import stripe from './_routes/stripe.js';
+import stripeHook from './_routes/stripe-hook.js';
 import team from './_routes/team.js';
 
 const ROUTES = {
@@ -62,6 +63,8 @@ const ROUTES = {
   'request-access': requestAccess,
   reset,
   stripe,
+  // Stripe's webhook: never reads req.body here, or its raw bytes are gone.
+  'stripe-hook': stripeHook,
   team,
 };
 

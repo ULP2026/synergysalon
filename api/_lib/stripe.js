@@ -289,6 +289,14 @@ export function getCheckoutSession(id) {
   return call('GET', `/checkout/sessions/${encodeURIComponent(id)}`, { expand: ['setup_intent.payment_method'] });
 }
 
+/**
+ * A SetupIntent with its card, for the webhook's fallback event, which names
+ * the card only by id: brand, last 4 and expiry come from Stripe, never the event.
+ */
+export function getSetupIntent(id) {
+  return call('GET', `/setup_intents/${encodeURIComponent(id)}`, { expand: ['payment_method'] });
+}
+
 /** A charge with the guest absent (a no-show fee). The key makes a retry the same charge. */
 export function chargeOffSession({ customer, paymentMethod, amountCents, group, metadata, idempotencyKey }) {
   return call('POST', '/payment_intents', {
@@ -338,14 +346,19 @@ export function verifyWebhook(raw, sigHeader, secret, nowSec, toleranceSec = 300
   }
   if (!t || !/^\d+$/.test(t)) throw fail('no timestamp');
   if (!sigs.length) throw fail('no v1 signature');
+  // A missing or broken clock would make the age below NaN, and NaN is never
+  // greater than the tolerance, so the replay check would quietly pass.
+  if (typeof nowSec !== 'number' || !Number.isFinite(nowSec)) throw fail('no clock');
   if (Math.abs(nowSec - Number(t)) > toleranceSec) throw fail('too old');
-  const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
-  const want = createHmac('sha256', secret).update(`${t}.${text}`).digest();
+  // The bytes themselves: decoding to text and back would change any byte
+  // that is not valid UTF-8, and then a genuine signature would not match.
+  const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), 'utf8');
+  const want = createHmac('sha256', secret).update(`${t}.`).update(bytes).digest();
   // timingSafeEqual throws on unequal lengths, so a short one is a plain miss.
   const ok = sigs.some((s) => {
     const got = Buffer.from(s, 'hex');
     return got.length === want.length && timingSafeEqual(got, want);
   });
   if (!ok) throw fail('mismatch');
-  try { return JSON.parse(text); } catch { throw fail('not json'); }
+  try { return JSON.parse(bytes.toString('utf8')); } catch { throw fail('not json'); }
 }

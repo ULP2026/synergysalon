@@ -102,6 +102,18 @@ export async function tenantForRequest(req) {
 }
 
 export async function tenantForUser(user) {
+  const found = await tenantById(user.tenant_id);
+  if (!found) throw new HttpError(403, 'That salon is not active.');
+  return found;
+}
+
+/**
+ * The salon by its id, or null when there is none or it is not active. For
+ * callers with no session and no host to go by, such as Stripe's webhook,
+ * which learns the salon from the metadata of a session the app made.
+ */
+export async function tenantById(id) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id || ''))) return null;
   const { rows } = await query(
     `SELECT id, slug, name, timezone, host, app_host,
             address, phone, email, website, logo,
@@ -121,9 +133,8 @@ export async function tenantForUser(user) {
             -- to_jsonb so it reads as null before the column exists.
             to_jsonb(tenants) ->> 'karen_phone' AS karen_phone,
             ghl_location_id, ghl_calendar_id
-       FROM tenants WHERE id = $1 AND active`,
-    [user.tenant_id],
+       FROM tenants WHERE id = $1::uuid AND active`,
+    [id],
   );
-  if (!rows[0]) throw new HttpError(403, 'That salon is not active.');
-  return rows[0];
+  return rows[0] ?? null;
 }

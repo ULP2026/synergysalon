@@ -662,6 +662,26 @@ export function sendContactNotice({ name, email, phone, message, consent }, tena
 }
 
 /**
+ * A guest saved their card after their held time had already been given back
+ * (card on file): the booking cannot be revived, since the time may have been
+ * sold since, so they are told plainly and asked to book again. Not an
+ * automation and not switchable: it answers something the guest just did.
+ */
+export function sendHoldReleased(appt, tenant = {}) {
+  const shop = shopFrom(tenant);
+  if (!appt?.guest_email) return Promise.resolve({ skipped: true, noEmail: true });
+  const zone = shop.timezone;
+  return send(shop, appt.guest_email, `Please book again: ${prettyWhen(appt.starts_at, zone)} was released`, {
+    heading: `Hi ${first(appt.guest_name)},`,
+    intro: 'Your time was released before your card was saved. Please book again. '
+      + 'Nothing has been charged.',
+    rows: detailRows(appt, zone),
+    action: shop.site ? { label: 'Book again', href: shop.site } : undefined,
+    footnote: shop.phone ? `Or call us at ${shop.phone} and we will find you a time.` : '',
+  });
+}
+
+/**
  * A stylist asked to be paid out (2026-11-04): to the salon's inbox (the
  * reply-to set in Settings, else the salon's email), so the owner knows to
  * look in Settings, Money. The app moves no money.

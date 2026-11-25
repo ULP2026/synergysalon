@@ -8,6 +8,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
+
 import { DateTime } from 'luxon';
 
 import { availableSlots } from '../api/_lib/availability.js';
@@ -21,6 +23,7 @@ import book from '../api/book.js';
 import enquiry from '../api/enquiry.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
+takeTurnsWithCardFixtures();
 const SLUG = 'zz-cof-a';
 const POLICY = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
 const MANAGE_CHOOSE = /\/appointment\?ref=[A-Z0-9]+&t=[^&]+&card=choose$/;

@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
+
 import pg from 'pg';
 
 import { ensureSchema } from '../api/_lib/ensure-schema.js';
@@ -11,6 +13,7 @@ import { accrueRent, ledgerDue, periodStartFor, periodStarts, rentStatement } fr
 
 const url = process.env.DATABASE_URL;
 const skip = url ? false : 'DATABASE_URL is not set';
+takeTurnsWithCardFixtures();
 const isLocal = url?.includes('localhost') || url?.includes('127.0.0.1');
 
 // accruesFrom defaults to the start: a schedule saved on the day it begins.

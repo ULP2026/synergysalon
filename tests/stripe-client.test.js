@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import {
   StripeError, accountLink, chargeOffSession, createAccount, createCustomer, createSetupCheckout,
-  createTransfer, getCharge, getCheckoutSession, refundCharge, reverseTransfer, setStripeTransport, verifyWebhook,
+  createTransfer, getCharge, getCheckoutSession, getSetupIntent, refundCharge, reverseTransfer, setStripeTransport, verifyWebhook,
 } from '../api/_lib/stripe.js';
 
 async function recording(fn) {
@@ -170,4 +170,37 @@ test('verifyWebhook refuses a changed body, an old signature, a wrong secret, a 
   bad(body, '');
   bad(body, `v1=${good}`);
   assert.equal(verifyWebhook(body, `t=${NOW},v1=${good}`, SECRET, NOW + 300).id, 'evt_zz', 'exactly at the tolerance is fine');
+});
+
+test('verifyWebhook refuses an empty secret, a non-numeric timestamp and a clock that is not a number', () => {
+  const good = sign(NOW, body);
+  const bad = (fn) => assert.throws(fn, (e) => e instanceof StripeError && e.code === 'bad_signature');
+  bad(() => verifyWebhook(body, `t=${NOW},v1=${good}`, '', NOW));
+  bad(() => verifyWebhook(body, `t=${NOW},v1=${good}`, undefined, NOW));
+  bad(() => verifyWebhook(body, `t=17e8,v1=${sign('17e8', body)}`, SECRET, NOW));
+  bad(() => verifyWebhook(body, `t=abc,v1=${sign('abc', body)}`, SECRET, NOW));
+  // Without a clock the replay check would be skipped, so it is refused.
+  for (const now of [NaN, undefined, null, Infinity, String(NOW)]) {
+    bad(() => verifyWebhook(body, `t=${NOW},v1=${good}`, SECRET, now));
+  }
+});
+
+test('verifyWebhook hashes the bytes as received, not a UTF-8 round trip of them', () => {
+  // 0xff is not UTF-8: decoded and re-encoded it becomes three other bytes.
+  const raw = Buffer.concat([Buffer.from('{"id":"evt_zz","note":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+  const sig = createHmac('sha256', SECRET).update(`${NOW}.`).update(raw).digest('hex');
+  assert.equal(verifyWebhook(raw, `t=${NOW},v1=${sig}`, SECRET, NOW).id, 'evt_zz');
+  const roundTrip = createHmac('sha256', SECRET).update(`${NOW}.${raw.toString('utf8')}`).digest('hex');
+  assert.throws(() => verifyWebhook(raw, `t=${NOW},v1=${roundTrip}`, SECRET, NOW), (e) => e.code === 'bad_signature');
+});
+
+test('getSetupIntent expands its card', async () => {
+  const calls = [];
+  setStripeTransport(async (method, path, params) => { calls.push({ method, path, params }); return { id: 'seti_zz' }; });
+  try {
+    await getSetupIntent('seti_zz');
+    assert.deepEqual(calls, [{ method: 'GET', path: '/setup_intents/seti_zz', params: { expand: ['payment_method'] } }]);
+  } finally {
+    setStripeTransport(null);
+  }
 });

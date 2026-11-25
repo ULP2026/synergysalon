@@ -8,6 +8,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
+
 import { DateTime } from 'luxon';
 import pg from 'pg';
 
@@ -17,6 +19,7 @@ import { makeBookable } from './bookable.js';
 
 const url = process.env.DATABASE_URL;
 const skip = url ? false : 'DATABASE_URL is not set';
+takeTurnsWithCardFixtures();
 const isLocal = url?.includes('localhost') || url?.includes('127.0.0.1');
 
 const COLUMNS = {

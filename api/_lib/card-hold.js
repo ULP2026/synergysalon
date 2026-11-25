@@ -13,9 +13,12 @@
  */
 import { shopFrom } from './config.js';
 import { hasColumn } from './db.js';
-import { manageUrl } from './email.js';
+import { manageUrl, sendConfirmation, sendHoldReleased } from './email.js';
+import { mirrorToGoogle } from './google-mirror.js';
 import { consentText, policyFor } from './noshow-policy.js';
-import { createCustomer, createSetupCheckout } from './stripe.js';
+import { createCustomer, createSetupCheckout, getCheckoutSession, getSetupIntent } from './stripe.js';
+import { tenantById } from './tenant.js';
+import { visitLinesSql, visitNameSql } from './visit.js';
 
 /**
  * How long a booking is held for a card, by who made it. Online Checkout
@@ -237,4 +240,154 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
  */
 export function cardStepUrl(db, tenant, appointment, { origin } = {}) {
   return `${manageUrl({ site: origin }, appointment.ref, appointment.manage_token)}&card=choose`;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Runs `fn` in a transaction of its own on a pool; a client the caller holds is used as it is. */
+async function inTransaction(db, fn) {
+  if (typeof db.release === 'function' || typeof db.connect !== 'function') return fn(db);
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await fn(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** The appointment as the guest emails want it: its stylist, and the visit named whole. */
+async function forEmail(db, appointmentId) {
+  const { rows } = await db.query(
+    `SELECT a.*, s.name AS stylist_name, ${visitNameSql()} AS service_name, ${visitLinesSql()} AS lines
+       FROM appointments a
+       JOIN stylists s ON s.id = a.stylist_id
+       JOIN services v ON v.id = a.service_id
+      WHERE a.id = $1::uuid`,
+    [appointmentId],
+  );
+  return rows[0] || null;
+}
+
+/**
+ * A finished setup Checkout (or its SetupIntent) against the booking it was
+ * made for. Returns 'confirmed', 'released' or 'ignored'.
+ *
+ * The appointment is the one the session's own metadata names, in the salon
+ * the metadata names, never the one found by checkout_session_id: a guest may
+ * have started several Checkouts, and only Stripe's copy of the finished one
+ * says which card was saved for which booking. The card's details are read
+ * from the SetupIntent's expanded payment method, which Stripe filled in.
+ *
+ * A live hold is confirmed by one UPDATE that only matches a booked hold with
+ * no card yet, so it races safely with releaseExpiredHolds (which never
+ * releases a row with a card) and with a second event for the same card. A
+ * hold that was already released stays released, since its time may have been
+ * sold since, but the card is still kept on the client, who chose to save it,
+ * and they are told to book again.
+ */
+export async function confirmCard(db, session, { tenant = null } = {}) {
+  if (!session || (session.mode && session.mode !== 'setup')) return 'ignored';
+  const md = session.metadata || {};
+  const si = session.setup_intent;
+  if (!si || typeof si !== 'object' || si.status !== 'succeeded') return 'ignored';
+  const pm = si.payment_method;
+  if (!pm || typeof pm !== 'object' || !pm.id) return 'ignored';
+  if (!UUID.test(String(md.appointment_id || '')) || !UUID.test(String(md.tenant_id || ''))) return 'ignored';
+  if (tenant && tenant.id !== md.tenant_id) return 'ignored';
+  const card = pm.card || {};
+  const brand = card.brand || null;
+  const last4 = card.last4 || null;
+  const expMonth = Number.isInteger(card.exp_month) ? card.exp_month : null;
+  const expYear = Number.isInteger(card.exp_year) ? card.exp_year : null;
+
+  const outcome = await inTransaction(db, async (q) => {
+    const { rows: done } = await q.query(
+      `UPDATE appointments
+          SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
+              card_saved_at = now(), card_source = 'new',
+              -- The policy was shown beside the button that saved the card,
+              -- so that is the moment the guest agreed to it.
+              consent_at = now(), hold_until = NULL, updated_at = now()
+        WHERE id = $1::uuid AND tenant_id = $2::uuid
+          AND status = 'booked' AND hold_until IS NOT NULL AND card_pm_id IS NULL
+        RETURNING id, contact_id`,
+      [md.appointment_id, md.tenant_id, pm.id, brand, last4],
+    );
+    let result = 'confirmed';
+    let contactId = done[0]?.contact_id ?? null;
+    if (!done.length) {
+      const { rows } = await q.query(
+        'SELECT status, card_pm_id, contact_id FROM appointments WHERE id = $1::uuid AND tenant_id = $2::uuid',
+        [md.appointment_id, md.tenant_id],
+      );
+      const a = rows[0];
+      // Already confirmed (by this card's other event, or another Checkout),
+      // not this salon's, or never held: nothing to do and nothing to send.
+      if (!a || a.card_pm_id || a.status !== 'cancelled') return { result: 'ignored' };
+      result = 'released';
+      contactId = a.contact_id;
+    }
+    if (contactId) {
+      await q.query(
+        `UPDATE contacts
+            SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
+                card_exp_month = $6::int, card_exp_year = $7::int, card_saved_at = now(), card_on_file = true
+          WHERE id = $1::uuid AND tenant_id = $2::uuid`,
+        [contactId, md.tenant_id, pm.id, brand, last4, expMonth, expYear],
+      );
+    }
+    return { result };
+  });
+  if (outcome.result === 'ignored') return 'ignored';
+
+  // After the commit: a refused email or an unreachable Google must not undo
+  // a saved card, so each failure is logged and the result stands.
+  const salon = tenant || await tenantById(md.tenant_id).catch(() => null);
+  const appt = await forEmail(db, md.appointment_id).catch((err) => {
+    console.error('card saved but the booking could not be read for its email', md.appointment_id, err.message);
+    return null;
+  });
+  if (appt && salon) {
+    try {
+      if (outcome.result === 'confirmed') await sendConfirmation(appt, salon);
+      else await sendHoldReleased(appt, salon);
+    } catch (err) {
+      console.error(`card ${outcome.result}: email failed for`, appt.ref, err.message);
+    }
+  }
+  if (outcome.result === 'confirmed') {
+    await mirrorToGoogle({ tenantId: md.tenant_id, appointmentId: md.appointment_id })
+      .catch((err) => console.error('google mirror deferred', err.message));
+  }
+  return outcome.result;
+}
+
+/**
+ * The one way in for a finished Checkout, by its id: the webhook, and the
+ * manage page when the guest comes back from Stripe. The session is read from
+ * Stripe, so nothing the caller sends decides which card or which booking.
+ */
+export async function confirmCheckoutSession(db, tenant, sessionId) {
+  if (!tenant?.id || !sessionId) return 'ignored';
+  const session = await getCheckoutSession(sessionId);
+  if (session?.metadata?.tenant_id !== tenant.id) return 'ignored';
+  return confirmCard(db, session, { tenant });
+}
+
+/**
+ * The fallback for a SetupIntent's own event, which names its card only by
+ * id: the SetupIntent is read from Stripe with the card, and carries the same
+ * metadata as its Checkout (setup_intent_data).
+ */
+export async function confirmSetupIntent(db, tenant, setupIntentId) {
+  if (!tenant?.id || !setupIntentId) return 'ignored';
+  const si = await getSetupIntent(setupIntentId);
+  if (si?.metadata?.tenant_id !== tenant.id) return 'ignored';
+  return confirmCard(db, { mode: 'setup', metadata: si.metadata, setup_intent: si }, { tenant });
 }
