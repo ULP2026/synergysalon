@@ -106,7 +106,7 @@ test('fees: every action is locked while in flight, refunds confirm and say what
   // Resend's notSent reasons are shown, share by share.
   assert.match(act, /notSent/);
   for (const code of ['paid_after_waive', 'stale_attempt_paid', 'charge_mismatch', 'payout_pending', 'payout_failed',
-    'payout_unknown', 'send_error', 'not_created', 'no_arrangement']) {
+    'payout_unknown', 'send_error', 'not_created', 'no_arrangement', 'payouts_off']) {
     assert.match(html, new RegExp(`\\n  ${code}: '`), `${code} is explained in plain words`);
   }
 });

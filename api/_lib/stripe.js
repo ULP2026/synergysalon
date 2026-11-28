@@ -42,6 +42,16 @@ export function payoutsOn() {
 }
 
 /**
+ * Whether a no-show fee may be split between stylist and salon: only with
+ * STRIPE_PAYOUTS=on (the product owner, 2026-11-26). Unlike payoutsOn() it
+ * ignores the test transport on purpose: the stand-in would otherwise turn
+ * splitting on in every test and the gate could never be seen to hold.
+ */
+export function splitsOn() {
+  return process.env.STRIPE_PAYOUTS === 'on';
+}
+
+/**
  * Card on file's own switch: holds for a card, the policy's on switch, the
  * desk's card step, the manage page's card step, approving a fee and the
  * webhook's card saves all ask this, never stripeReady. The key alone is not

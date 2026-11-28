@@ -49,7 +49,7 @@ import { accrueRent, ledgerDue, salonToday } from './rent.js';
 import { seesAll } from './scope.js';
 import { reversalsFor, splitCharge } from './split.js';
 import {
-  StripeError, createTransfer, getCharge, getDispute, getTransfer, listTransfers, refundCharge, reverseTransfer,
+  StripeError, createTransfer, splitsOn, getCharge, getDispute, getTransfer, listTransfers, refundCharge, reverseTransfer,
 } from './stripe.js';
 import { tenantById } from './tenant.js';
 
@@ -241,6 +241,16 @@ export async function settleFee(_db, pi) {
                       charge_id = $3::text, charged_at = $4::timestamptz`;
     // A code that needs a person stays until a person acts.
     const keepNeedsPerson = (p) => `error = CASE WHEN error = ANY($${p}::text[]) THEN error ELSE $${p + 1}::text END`;
+    if (!splitsOn()) {
+      // Stylist fee splits stay off until payouts are switched on (the
+      // product owner, 2026-11-26): the charge is recorded exactly as above,
+      // but no share, holdback or refund-fee payoff is written and nothing
+      // is sent, so switching payouts on later never finds half-split fees.
+      // The money stays on the platform; the fee says why.
+      await c.query(`UPDATE fee_charges SET ${markPaid}, stripe_fee_cents = $5::int, ${keepNeedsPerson(6)} WHERE id = $1::uuid`,
+        [fee.id, PAYING, chargeId, chargedAt.toISOString(), stripeFee, NEEDS_PERSON, 'payouts_off']);
+      return { result: 'payouts_off' };
+    }
     if (!fee.arrangement || !fee.stylist_id) {
       // No arrangement was set when the fee was flagged, so there is no rule
       // to split it by: nothing is sent, the money stays on the platform

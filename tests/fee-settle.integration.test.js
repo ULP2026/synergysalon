@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { Readable } from 'node:stream';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
 
@@ -32,6 +32,13 @@ import { setAfterMarkForTests, setAfterSendForTests } from '../api/_lib/settleme
 import router from '../api/staff/[action].js';
 import ticketRoute from '../api/staff/_routes/appointment.js';
 import moneyRoute from '../api/staff/_routes/money.js';
+
+// Splitting is gated on STRIPE_PAYOUTS (the product owner, 2026-11-26): these
+// cases are about the split, so they run with payouts on; the gate's own test
+// switches it off for itself.
+const savedPayouts = process.env.STRIPE_PAYOUTS;
+process.env.STRIPE_PAYOUTS = 'on';
+after(() => { if (savedPayouts === undefined) delete process.env.STRIPE_PAYOUTS; else process.env.STRIPE_PAYOUTS = savedPayouts; });
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 takeTurnsWithCardFixtures();
@@ -1067,6 +1074,38 @@ test('a fee flagged before the stylist had an arrangement pays nothing out and s
     assert.deepEqual([row.status, row.error, row.stripe_fee_cents], ['succeeded', 'no_arrangement', STRIPE_FEE]);
     assert.equal((await hook(succeeded(f, c))).body.result, 'settled', 'a resent event does nothing more');
     assert.equal(posts(state, '/transfers').length, 0);
+  });
+});
+
+test('with STRIPE_PAYOUTS off a paid fee is recorded but never split: no shares, no ledger, no transfer', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    delete process.env.STRIPE_PAYOUTS;
+    try {
+      const r = await settle(f, state, c);
+      assert.equal(r.body.result, 'payouts_off');
+      const row = await feeRow(db, c.fee.id);
+      assert.deepEqual([row.status, row.error, row.stripe_fee_cents, row.charge_id], ['succeeded', 'payouts_off', STRIPE_FEE, c.charge]);
+      assert.ok(row.charged_at);
+      assert.deepEqual(await shares(db, c.fee.id), {});
+      assert.deepEqual(await ledger(db, f, `fee_charge_id = '${c.fee.id}'::uuid`), []);
+      assert.equal(posts(state, '/transfers').length, 0);
+      assert.equal((await hook(succeeded(f, c))).body.result, 'settled', 'a resent event does nothing more');
+      assert.equal(posts(state, '/transfers').length, 0);
+    } finally { process.env.STRIPE_PAYOUTS = 'on'; }
+  });
+});
+
+test('with STRIPE_PAYOUTS on the same fee is split', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    const r = await settle(f, state, c);
+    assert.equal(r.body.result, 'settled');
+    const s = await shares(db, c.fee.id);
+    assert.deepEqual([s.stylist.amount, s.salon.amount], [5680, 4000]);
+    assert.equal(posts(state, '/transfers').length, 2);
   });
 });
 

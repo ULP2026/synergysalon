@@ -6155,6 +6155,8 @@ const I18N_ES = {
   'Stripe refused this payout. Fix the account in Stripe, then press Resend payout.':
     'Stripe rechazó este pago. Corrige la cuenta en Stripe y luego pulsa Reenviar pago.',
   'This payout was never made. Press Resend payout to send it.': 'Este pago nunca se hizo. Pulsa Reenviar pago para enviarlo.',
+  'Paid. Not split: payouts are not switched on yet. The money stays with the salon.':
+    'Pagada. No se repartió: los pagos aún no están activados. El dinero se queda con el salón.',
   'Paid, but the stylist had no pay set up, so nothing was split. The money waits for the salon to decide.':
     'Pagada, pero la estilista no tenía su pago configurado, así que no se repartió nada. El dinero espera a que el salón decida.',
   'Client confirmed the last 4': 'El cliente confirmó los últimos 4', 'Send card link': 'Enviar enlace de tarjeta',
@@ -8531,6 +8533,7 @@ const FEE_WHY = {
   payout_unknown: 'Paid. Stripe did not answer about a payout, so the app checks with Stripe before sending it again.',
   send_error: 'Stripe refused this payout. Fix the account in Stripe, then press Resend payout.',
   not_created: 'This payout was never made. Press Resend payout to send it.',
+  payouts_off: 'Paid. Not split: payouts are not switched on yet. The money stays with the salon.',
   no_arrangement: 'Paid, but the stylist had no pay set up, so nothing was split. The money waits for the salon to decide.',
 };
 const feeWhy = (code) => (code ? FEE_WHY[code] || code : '');
