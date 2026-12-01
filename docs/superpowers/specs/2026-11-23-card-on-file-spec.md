@@ -114,7 +114,7 @@ webhook built here are what it will reuse.
 - Stripe fee kept on refunds: a per-salon setting, (a) the stylist carries it
   as a debit on the same holdback ledger, taken from their next payout
   (default), or (b) the platform absorbs it.
-- Order: Micah first. Then data and settings, and the split and rent ledger
+- Order: the former stylist's removal first. Then data and settings, and the split and rent ledger
   tests, on the local branch with no Stripe calls and no push. The booking,
   desk and manager screens wait for Luis's answers. The sandbox invite waits
   for Luis.

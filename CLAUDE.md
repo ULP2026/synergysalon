@@ -120,7 +120,7 @@ scalp page rather than the treatments page's anchor.
 (`2b1e0a12…jpg` on the home and Riverview pages, a byte-identical
 `82e0ffb4…jpg` on the service pages) loaded on every page before any
 scrolling. It is now `ff5219db…webp`, 2400 px and 279 KB, with
-`loading="lazy"`; the Kim and Micah portraits moved to WebP the same day. An
+`loading="lazy"`; two stylists' portraits (Kim's among them) moved to WebP the same day. An
 export brings the JPEGs back: after one, `grep -l "2b1e0a12\|82e0ffb4" *.html`
 should find nothing. The old files stay in `assets/` because
 `api/_lib/stylist-photos.js` serves the portraits to the console.
@@ -169,7 +169,10 @@ fit are unchanged (the `about-video` class went with the iframe; its CSS is
 left, unused). An export brings the video back: after one, `grep -c youtube
 index.html` should be 0.
 
-**Micah Shadle is off the website** (asked for 2026-11-23). Her Team
+**A former stylist is off the website** (asked for 2026-11-23), and since
+2026-12-01 she is not named anywhere in this repository (the salon's
+instruction, through Luis; `tests/former-stylist.test.js` checks every
+tracked file by the md5 of her first name, so not even the test names her). Her Team
 card is gone (heading "Three Master-Level Stylists"), and the three cards
 sit centred at their old width: from 992px `repeat(3, calc((100% - 3rem)
 / 4))` with `justify-content:center`, and from 560 to 991px the third
@@ -179,13 +182,15 @@ Janette C.) in the JSON-LD, the static copy, the `reviews` array and the
 `.rq-row` cards; her `bkTeam` fallback entry and `STYLIST_SLUG` map
 entry; and Riverview's "same stylist, for years" quote, now in the salon's
 own words. Her portrait `8f1a355d…webp` is deleted. An export brings all
-of it back: after one, `grep -il micah *.html` should find nothing.
-**And off the app** (same day, asked for): `REMOVE_MICAH_ONCE`
-(`api/_lib/former-stylists.js`, migration 065, also in ensure-schema) does
+of it back: after one, `node --test tests/former-stylist.test.js` should pass.
+**And off the app** (same day, asked for): `REMOVE_FORMER_STYLIST_ONCE`
+(`api/_lib/former-stylists.js`, migration 065-former-stylist-removed, also
+in ensure-schema; her chair and login matched by the md5 of their slug and
+name) does
 what "Remove from team" does, once per database (the comment on
 `stylists.removed_at` is the marker, so a later re-add is not undone): her
 chair off and `removed_at`, its photo cleared, a login of hers (linked, or
-named Micah Shadle, never an owner or admin) deleted with her own services
+with her name, never an owner or admin) deleted with her own services
 switched off. Visits still to come stay on her removed chair, which Appt.
 Book shows as "Removed from team" with Move appointments for the owner.
 She is out of `GOOGLE_OPTIONAL_STYLISTS`, `stylist-photos.js`, the seed and
@@ -2151,7 +2156,7 @@ Where it lives in the console (Task 12):
     The rows are untouched: tickets stay on each client's profile. The
     console no longer makes "Not connected" or "Removed from team" columns;
     the remove window's "Remove anyway, keep their tickets" says so. This
-    hides the four stylists without a sign-in (Dina, Micah, Tami, Kim) from
+    hides the stylists without a sign-in (Dina, Tami, Kim) from
     the book until they have a login with a calendar.
   - **Invited** is a yellow chip (`.chip.invited`), Setting up periwinkle.
   - **Karen in the team's emails smiles** (asked for 2026-11-04, later): the
@@ -2964,9 +2969,9 @@ must stay that way: anything committed here is served publicly.
 - **Go-live checklist for online booking** (the code is done and tested
   against a local Postgres; nothing below is code):
   1. In Team, give each stylist their services and the admin sets their
-     hours (Dina, Micah, Tami and Kim are there as stylists without a
+     hours (Dina, Tami and Kim are there as stylists without a
      sign-in, keeping the slugs the website's links use). Anybody added
-     after those four needs their Google Calendar connected to be offered
+     after them needs their Google Calendar connected to be offered
      online.
   2. ~~`RESEND_API_KEY` in Vercel~~ **done 2026-10-14**, together with
      `BOOKING_FROM_EMAIL=bookings@noreply.synergysalon.com` and the

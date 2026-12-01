@@ -59,7 +59,7 @@ export const CLIENT_PRICES = false;
  * anybody else. Matched on the stylist's slug, which never changes.
  */
 export const GOOGLE_OPTIONAL_STYLISTS = {
-  // Micah left the team on 2026-11-23 (former-stylists.js).
+  // A former stylist left the team on 2026-11-23 (former-stylists.js).
   synergy: ['dina', 'tami', 'kim'],
 };
 

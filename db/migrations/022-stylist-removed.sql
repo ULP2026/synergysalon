@@ -18,4 +18,4 @@ ALTER TABLE stylists ADD COLUMN IF NOT EXISTS removed_at timestamptz;
 UPDATE stylists SET removed_at = now()
  WHERE removed_at IS NULL AND staff_user_id IS NULL AND NOT active
    AND tenant_id IN (SELECT id FROM tenants WHERE slug = 'synergy')
-   AND slug <> ALL (ARRAY['dina', 'micah', 'tami', 'kim']);
+   AND slug <> ALL (ARRAY['dina', 'tami', 'kim']);

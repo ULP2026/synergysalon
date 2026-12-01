@@ -52,7 +52,7 @@ const NOTES_MAX = 8000;
  * was made, which nobody filters a client list by; who looks after them is.
  */
 // Whoever they last booked with who is still on the team. Somebody removed
-// (Micah, 2026-11-23) is not anybody's stylist any more: they cannot be
+// (a former stylist, 2026-11-23) is not anybody's stylist any more: they cannot be
 // booked, and the salon asked that she not be shown in the app. Those
 // clients read as having no stylist yet until their next booking; their
 // past visits still name whoever did them.

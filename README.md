@@ -513,7 +513,7 @@ That stack is stronger than the old guarantee, and none of it can be gamed.
 3. Hours are wrong or inconsistent on Yelp, Fresha, and both websites. Correct hours are in the Business Facts block above.
 4. Facebook lists 813.544.7931. Correct is 813.654.2055.
 5. Both sites' meta descriptions promise nails. Remove immediately.
-6. Team page lists Amie Morley, who no longer works at the salon, and omits Tami, Kim, and Micah. Remove her bio, photo, and certifications from both sites.
+6. Team page lists Amie Morley, who no longer works at the salon, and omits Tami and Kim. Remove her bio, photo, and certifications from both sites.
 7. Both sites display Summit Salon branding and the line "Synergy is proud to be a Summit Salon." The affiliation has ended. Remove the logo and the copy from both sites and check Google Business Profile, Yelp, and Facebook for the same claim.
 8. Every CTA on both sites says "call us." Booking online is now the primary conversion path and "Book your appointment now" must be the dominant button sitewide, with "Text us now" second and the phone number third.
 9. **URGENT: the money-back guarantee is currently the headline of synergysalon.com and appears across both sites.** It must be removed immediately, along with every close variant, and replaced with the consultation-first message. Also audit and scrub Google Business Profile, Yelp, Facebook, Birdeye, BBB, Fresha, any printed material, any signage in the salon, and any existing ad copy. This is the highest-priority item in the backlog because every day it stays up is continued exposure.
