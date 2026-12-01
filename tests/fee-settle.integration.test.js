@@ -19,6 +19,7 @@ import test, { after } from 'node:test';
 import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
 
 import { DateTime } from 'luxon';
+import pg from 'pg';
 
 import { createSession } from '../api/_lib/auth.js';
 import { pool } from '../api/_lib/db.js';
@@ -1140,6 +1141,44 @@ test('a charge Stripe has not priced yet is read again a moment later, and the f
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.body.result, 'settled');
       assert.equal(chargeReads(state, c.charge), 3, 'read until Stripe said what it cost');
+      assert.equal((await feeRow(db, c.fee.id)).stripe_fee_cents, STRIPE_FEE);
+    } finally { setFeeReadWaitsForTests(null); }
+  });
+});
+
+test('the fee row is not locked while the charge is read again (no database connection held across the waits)', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    setFeeReadWaitsForTests([1, 1, 1]);
+    try {
+      await arrange(db, f, commission);
+      const c = await chargingFee(db, f);
+      charged(state, c);
+      pricedLate(state, c.charge, 2);
+      // Each unpriced read tries the fee row from a connection of its own
+      // (not the app's pool, where it could queue until the lock is gone)
+      // without waiting: '55P03' means the settle held its lock across the read.
+      const probe = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await probe.connect();
+      after(() => probe.end().catch(() => {}));
+      const probes = [];
+      const ch = state.charges[c.charge];
+      const inner = Object.getOwnPropertyDescriptor(ch, 'balance_transaction').get;
+      Object.defineProperty(ch, 'balance_transaction', {
+        get: () => {
+          const bt = inner();
+          if (!bt) {
+            probes.push(probe.query('SELECT id FROM fee_charges WHERE id = $1::uuid FOR UPDATE NOWAIT', [c.fee.id])
+              .then(() => 'free', (e) => e.code));
+          }
+          return bt;
+        },
+        enumerable: true, configurable: true,
+      });
+      const r = await hook(succeeded(f, c));
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.result, 'settled');
+      assert.equal(probes.length, 2, 'two unpriced reads');
+      assert.deepEqual(await Promise.all(probes), ['free', 'free'], 'no lock held while waiting on Stripe');
       assert.equal((await feeRow(db, c.fee.id)).stripe_fee_cents, STRIPE_FEE);
     } finally { setFeeReadWaitsForTests(null); }
   });

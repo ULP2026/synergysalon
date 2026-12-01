@@ -258,6 +258,26 @@ export async function settleFromCharge(db, charge) {
  */
 export async function settleFee(_db, pi) {
   if (!pi?.id) return 'ignored';
+  const chargeId = typeof pi.latest_charge === 'string' ? pi.latest_charge : pi.latest_charge?.id;
+  // The charge is read, waits and all, before the fee row is locked: holding
+  // a transaction's connection across up to 3.5 s of Stripe calls and sleeps
+  // is a poor use of a serverless Postgres pool (BossAI, 2026-12-01). Only
+  // for a fee of ours still waiting on Stripe's figure, so an unrelated or
+  // already settled event (or one from an earlier attempt) costs no Stripe
+  // call: the same match as feeForIntent, unlocked. Inside the lock the fee
+  // is found and checked again as before; this read is only Stripe's figure,
+  // never a decision.
+  const meta = intentMetadata(pi);
+  const { rows: [waiting] } = chargeId ? await query(
+    `SELECT id FROM fee_charges
+      WHERE stripe_fee_cents IS NULL
+        AND (payment_intent_id = $1::text
+          OR (id = $2::uuid AND tenant_id = $3::uuid AND attempts = $4::int AND status = ANY($5::text[])
+              AND payment_intent_id IS NULL))
+      LIMIT 1`,
+    [pi.id, meta?.fee ?? null, meta?.tenant ?? null, meta?.attempt ?? null, PAYING],
+  ) : { rows: [] };
+  const readFirst = waiting ? await chargeWithItsFee(chargeId) : null;
   const out = await transaction(async (c) => {
     const fee = await feeForIntent(c, pi, { statuses: PAYING });
     if (!fee) {
@@ -269,10 +289,11 @@ export async function settleFee(_db, pi) {
     // Written already: only what is still unsent goes, below.
     if (fee.stripe_fee_cents != null) return { result: 'settled', feeId: fee.id };
     if (!PAYING.includes(fee.status) && fee.status !== 'disputed') return flagPaid(c, fee, pi, paidWhy(fee));
-    const chargeId = typeof pi.latest_charge === 'string' ? pi.latest_charge : pi.latest_charge?.id;
     if (!chargeId) throw new Error('The payment has no charge yet.');
-    // Stripe's own figure for what it took, never an estimate.
-    const charge = await chargeWithItsFee(chargeId);
+    // Stripe's own figure for what it took, never an estimate. Read above,
+    // outside the lock; once more here (no waits) only if the fee became
+    // ours to settle in between.
+    const charge = readFirst ?? await getCharge(chargeId);
     const stripeFee = charge?.balance_transaction?.fee;
     if (!Number.isInteger(stripeFee) || stripeFee < 0) throw new Error('Stripe has not said what this charge cost yet.');
     const chargePi = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
