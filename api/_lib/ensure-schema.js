@@ -13,6 +13,7 @@
 import { query } from './db.js';
 import { GOOGLE_OPTIONAL_STYLISTS } from './config.js';
 import { DROP_CLEAN_DOWNS_ONCE } from './clean-down.js';
+import { REMOVE_MICAH_ONCE } from './former-stylists.js';
 
 const STATEMENTS = [
   'ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS username text',
@@ -685,10 +686,19 @@ END $$`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_link_sent_at timestamptz`,
   // 065: one "your time was released" notice per visit, held by the database.
   `CREATE UNIQUE INDEX IF NOT EXISTS message_sends_hold_released_once ON message_sends (appointment_id) WHERE kind = 'hold_released'`,
+  // 066: which website survey session booked an appointment, so only that
+  // session may move it or be told its details (enquiry.js).
+  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS booked_session_id text`,
+  // And when a session last wrote to the contact it owns: a session id
+  // with no such time, or one over a day old, proves nothing.
+  `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS session_at timestamptz`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.
   DROP_CLEAN_DOWNS_ONCE,
+  // 065: Micah Shadle off the team (2026-11-23), once per database, as
+  // "Remove from team" does it (former-stylists.js).
+  REMOVE_MICAH_ONCE,
 ];
 
 let done = null;

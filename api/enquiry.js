@@ -13,13 +13,20 @@
  *
  * It is called repeatedly as they type, not once at the end. A person who
  * abandons on the last step has still told us who they are and what they want.
- * Matching on email or phone means those repeats update one contact rather than
+ * The survey's session id means those repeats update one contact rather than
  * littering the list.
+ *
+ * A guest is also matched to an existing client by email or phone, so a
+ * returning client keeps one record. But a match by email or phone alone is
+ * not proof it is the same person: anybody can type a client's address. So
+ * only the session a contact was created in may change its details, only the
+ * session that made an appointment may move it, and the reply only ever
+ * describes an appointment this session made.
  */
 import { DateTime } from 'luxon';
 
 import { availableSlots } from './_lib/availability.js';
-import { CARD_UNAVAILABLE, createBooking } from './_lib/booking.js';
+import { CARD_UNAVAILABLE, SLOT_UNAVAILABLE, createBooking } from './_lib/booking.js';
 import {
   cardStepUrl, holdCooling, publicOrigin, releaseExpiredHolds, releaseHold,
 } from './_lib/card-hold.js';
@@ -30,6 +37,7 @@ import { hasColumn, query, transaction } from './_lib/db.js';
 import { saveContactMessage, sendOptInConfirmation } from './_lib/contact-form.js';
 import { calendarUrl, sendConfirmation, sendContactNotice } from './_lib/email.js';
 import { emailProblem } from './_lib/email-check.js';
+import { ensureSchema } from './_lib/ensure-schema.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
 import {
   HttpError, handler, json, readJson, requireString,
@@ -146,6 +154,67 @@ export function sessionIdFrom(value) {
   return /^[A-Za-z0-9_-]{8,64}$/.test(s) ? s : '';
 }
 
+/**
+ * Whether the two columns (066) that decide what a request may touch are
+ * there: which session booked an appointment, and when a session last
+ * wrote to its contact.
+ *
+ * Asked of hasColumn, which remembers a yes for the life of the process, so
+ * a warm function asks once. Only when one is missing is ensureSchema run
+ * (it takes table locks even when there is nothing to add, so not on every
+ * cold start of a public endpoint), and then the question is asked afresh.
+ */
+const SESSION_COLUMNS = [['appointments', 'booked_session_id'], ['contacts', 'session_at']];
+
+async function sessionColumnsPresent(fresh) {
+  for (const [table, column] of SESSION_COLUMNS) {
+    if (!await hasColumn(table, column, null, { fresh })) return false;
+  }
+  return true;
+}
+
+async function defaultSessionColumnsReady() {
+  if (await sessionColumnsPresent(false)) return true;
+  await ensureSchema();
+  return sessionColumnsPresent(true);
+}
+
+let sessionColumnsReady = defaultSessionColumnsReady;
+
+/** For tests: answer "are the columns there" without touching the schema. */
+export function setSessionColumnsReadyForTests(fn) {
+  sessionColumnsReady = fn || defaultSessionColumnsReady;
+}
+
+/**
+ * The lead alone, for when the session columns cannot be had. Who may
+ * change or move what cannot be decided without them, so nothing is
+ * booked or moved and no contact is changed; but a guest who has told us
+ * who they are is still kept for the salon to ring. A new contact is saved
+ * without a session id, since nothing could later prove it was this
+ * session's.
+ */
+async function saveLeadOnly(tenant, { name, email, phone, body }) {
+  if (!email && !phone) return null;
+  return transaction(async (client) => {
+    const { rows: found } = await client.query(
+      `SELECT id FROM contacts
+        WHERE tenant_id = $1::uuid
+          AND (($2::text <> '' AND lower(email) = $2::text) OR ($3::text <> '' AND phone = $3::text))
+        ORDER BY created_at LIMIT 1`,
+      [tenant.id, email, phone],
+    );
+    if (found[0]) return found[0].id;
+    const { rows } = await client.query(
+      `INSERT INTO contacts (tenant_id, name, email, phone, source, notes, status)
+       VALUES ($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::text, 'new')
+       RETURNING id`,
+      [tenant.id, name, email, phone, clean(body.heard, 60) || 'Website booking form', notesFrom(body)],
+    );
+    return rows[0].id;
+  });
+}
+
 function serviceSlugFor(label) {
   return SERVICE_BY_LABEL[clean(label).toLowerCase()] ?? null;
 }
@@ -245,25 +314,62 @@ export default handler({
       .map((v) => serviceSlugFor(v)).filter((x) => x && x !== serviceSlug))];
     const start = startInstant(body.month, body.day, body.time, tenant.timezone);
 
+    // Which session booked an appointment, and when a session last wrote to
+    // its contact (066), decide what this request may touch, so they must
+    // exist before it runs rather than be guessed at. If they cannot be had,
+    // the lead is still kept (the rule above) and the guest is asked to call:
+    // never a booking decided without them, and never a lost lead.
+    if (!await sessionColumnsReady()) {
+      console.error('enquiry: session columns (066) missing; lead saved, nothing booked');
+      const contactId = await saveLeadOnly(tenant, { name, email, phone, body });
+      return json(res, 200, {
+        saved: Boolean(contactId),
+        ref: null,
+        stylist: null,
+        startsAt: null,
+        calendar: null,
+        bookingError: 'call_salon',
+      });
+    }
+
     const result = await transaction(async (client) => {
       // Who this is, in order of how much the answer can be trusted.
       //
       // The session id first, because it is the only identifier that does not
       // change while they type. Then email or phone, which is what matches a
       // guest who has booked before to the record they already have.
+      //
+      // A session id only counts with session_at: the survey once wrote the
+      // typed session id onto any contact whose email or phone matched, so an
+      // id with no record of when this code wrote it, or one over a day old,
+      // is not proof the contact is this session's, and finds nothing by
+      // itself; the email or phone may still match as for anyone.
       const { rows: found } = await client.query(
-        `SELECT id, email, phone FROM contacts
-          WHERE tenant_id = $1
-            AND (($2 <> '' AND session_id = $2)
-              OR ($3 <> '' AND lower(email) = $3)
-              OR ($4 <> '' AND phone = $4))
-          ORDER BY ($2 <> '' AND session_id = $2) DESC, created_at
+        `SELECT id, email, phone,
+                COALESCE($2::text <> '' AND session_id = $2::text
+                         AND session_at > now() - interval '24 hours', false) AS by_session
+           FROM contacts
+          WHERE tenant_id = $1::uuid
+            AND (($2::text <> '' AND session_id = $2::text
+                  AND session_at IS NOT NULL AND session_at > now() - interval '24 hours')
+              OR ($3::text <> '' AND lower(email) = $3::text)
+              OR ($4::text <> '' AND phone = $4::text))
+          ORDER BY by_session DESC, created_at
           LIMIT 1`,
         [tenant.id, sessionId, email, phone],
       );
 
       let contactId = found[0]?.id;
-      if (contactId) {
+      // Whether this contact is this session's own: found by the session id
+      // it was given here, or created just now with it. Only then may what
+      // was typed change it.
+      let ownContact = Boolean(found[0]?.by_session);
+      if (contactId && !ownContact) {
+        // Matched by email or phone alone (or by a session id that proves
+        // nothing), which anybody can type. The booking is linked to the
+        // client's record, but nothing on it is changed: not their name,
+        // details, notes, source or session.
+      } else if (contactId) {
         // Only overwrite a detail with one that is complete. Otherwise the
         // guest correcting a typo in their address would blank it on the way
         // through.
@@ -273,6 +379,7 @@ export default handler({
                   email = CASE WHEN $3 <> '' THEN $3 ELSE email END,
                   phone = CASE WHEN $4 <> '' THEN $4 ELSE phone END,
                   session_id = COALESCE(NULLIF($6, ''), session_id),
+                  session_at = now(),
                   -- "How did you hear" is now the last question, asked after
                   -- the contact already exists, so fill the source in late.
                   source = CASE WHEN $7::text <> '' AND source = 'Website booking form'
@@ -287,13 +394,47 @@ export default handler({
         if (!email && !phone) return { contactId: null, booked: null };
 
         const { rows } = await client.query(
-          `INSERT INTO contacts (tenant_id, name, email, phone, source, notes, status, session_id)
-           VALUES ($1, $2, $3, $4, $5, $6, 'new', NULLIF($7, ''))
+          `INSERT INTO contacts (tenant_id, name, email, phone, source, notes, status,
+                                 session_id, session_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'new', NULLIF($7::text, ''),
+                   CASE WHEN $7::text <> '' THEN now() END)
            RETURNING id`,
           [tenant.id, name, email, phone,
             clean(body.heard, 60) || 'Website booking form', notesFrom(body), sessionId],
         );
         contactId = rows[0].id;
+        ownContact = Boolean(sessionId);
+      }
+
+      // This session's booking, made while it was matched to somebody else's
+      // record (they first typed a client's email, then their own): it goes
+      // with them once the session has a contact of its own, with the
+      // details they have given, whether or not the time changes too.
+      // Otherwise that client's reminders, history and Karen's lists would
+      // carry a visit that is not theirs.
+      if (ownContact && sessionId) {
+        const { rowCount: relinked } = await client.query(
+          `UPDATE appointments
+              SET contact_id = $3::uuid, guest_name = $4::text,
+                  guest_email = CASE WHEN $5::text <> '' THEN $5::text ELSE guest_email END,
+                  guest_phone = CASE WHEN $6::text <> '' THEN $6::text ELSE guest_phone END,
+                  updated_at = now()
+            WHERE tenant_id = $1::uuid AND booked_session_id = $2::text
+              AND status = 'booked' AND starts_at >= now()
+              AND contact_id IS DISTINCT FROM $3::uuid`,
+          [tenant.id, sessionId, contactId, name, email, phone],
+        );
+        if (relinked) {
+          // As createBooking marks whoever it books for.
+          await client.query(
+            `UPDATE contacts
+                SET status = CASE WHEN status IN ('new', 'contacted')
+                                  THEN 'booked'::contact_status ELSE status END,
+                    first_booked_at = COALESCE(first_booked_at, now()), updated_at = now()
+              WHERE id = $1::uuid`,
+            [contactId],
+          );
+        }
       }
 
       // Book as soon as there is enough to book with, rather than waiting for
@@ -324,12 +465,25 @@ export default handler({
       // themselves in once per character -- which is exactly what happened:
       // two bookings for the same slot, one from "test232" and one from
       // "test232@gmail.com", with different stylists.
-      const { rows: live } = await client.query(
-        `SELECT id, ref, starts_at, stylist_id FROM appointments
-          WHERE contact_id = $1 AND status = 'booked' AND starts_at >= now()
-          ORDER BY created_at DESC LIMIT 1`,
-        [contactId],
-      );
+      //
+      // One per session, not per contact: only an appointment this session
+      // booked is its own to keep or move. The contact's others (another
+      // session's, the desk's, Karen's, or from before sessions were kept)
+      // are never moved from here, and nothing about them is replied.
+      //
+      // Found by the session alone, whichever contact it is on: a guest
+      // whose details change mid-flow may now be matched to another record,
+      // and must still move the booking they made rather than make a second.
+      let live = [];
+      if (sessionId) {
+        ({ rows: live } = await client.query(
+          `SELECT id, ref, starts_at, stylist_id FROM appointments
+            WHERE tenant_id = $1::uuid AND booked_session_id = $2::text
+              AND status = 'booked' AND starts_at >= now()
+            ORDER BY created_at DESC LIMIT 1`,
+          [tenant.id, sessionId],
+        ));
+      }
 
       if (live[0]) {
         const same = new Date(live[0].starts_at).getTime() === start.toMillis();
@@ -402,6 +556,22 @@ export default handler({
         return { contactId, booked: null, bookingError: 'card_unavailable' };
       }
 
+      // The session's own contact, already booked at this very time some
+      // other way (at the desk, say): not booked twice. Only for a contact
+      // this session owns. For one matched by email or phone the request
+      // goes the way any guest's does, so neither its answer nor how long it
+      // takes says whether that client has a visit then; a stylist who
+      // really is taken is still refused by the diary itself.
+      if (ownContact) {
+        const { rows: clash } = await client.query(
+          `SELECT 1 FROM appointments
+            WHERE contact_id = $1::uuid AND status = 'booked' AND starts_at = $2::timestamptz
+            LIMIT 1`,
+          [contactId, start.toISO()],
+        );
+        if (clash[0]) return { contactId, booked: null, bookingError: SLOT_UNAVAILABLE };
+      }
+
       try {
         const appt = await createBooking(client, tenant, {
           serviceSlug,
@@ -415,9 +585,17 @@ export default handler({
           channel: 'online',
           contactId,
         });
-        // Whose hold it is: only this session is later handed the card step.
-        if (appt.hold_until && sessionId) {
-          await client.query('UPDATE appointments SET hold_session_id = $2::text WHERE id = $1::uuid', [appt.id, sessionId]);
+        // Which session made it, so later saves from this session find it
+        // and no other session's do; and, for a booking held for a card,
+        // whose hold it is: only this session is later handed the card step.
+        if (sessionId) {
+          await client.query(
+            'UPDATE appointments SET booked_session_id = $2::text WHERE id = $1::uuid',
+            [appt.id, sessionId],
+          );
+          if (appt.hold_until) {
+            await client.query('UPDATE appointments SET hold_session_id = $2::text WHERE id = $1::uuid', [appt.id, sessionId]);
+          }
         }
         return { contactId, booked: appt };
       } catch (err) {
@@ -469,7 +647,7 @@ export default handler({
           // call, and the time is given back.
           await releaseHold({ query }, appt.id, 'card unavailable');
           return json(res, 200, {
-            saved: Boolean(result.contactId), contactId: result.contactId, ref: null, stylist: null,
+            saved: Boolean(result.contactId), ref: null, stylist: null,
             startsAt: null, calendar: null, bookingError: 'card_unavailable', cardRequired: false,
           });
         }
@@ -477,8 +655,10 @@ export default handler({
       }
     }
     return json(res, 200, {
+      // Whether the lead was kept, but not its record's id: that would say
+      // which address or number is already a client, and nothing on the
+      // page needs it.
       saved: Boolean(result.contactId),
-      contactId: result.contactId,
       ref: someoneElses ? null : (result.booked?.ref ?? result.already ?? null),
       stylist: appt?.stylist_name ?? null,
       startsAt: appt?.starts_at ?? null,

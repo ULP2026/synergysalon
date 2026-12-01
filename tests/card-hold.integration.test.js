@@ -233,7 +233,14 @@ test("typing somebody else's email gets none of their booking: no token, no link
     const before = await appt(db, 'zz-cof-victim@example.com');
     const { rows: [{ manage_token: token }] } = await db.query('SELECT manage_token FROM appointments WHERE id = $1', [before.id]);
 
-    // Another session types the same address, for the same time.
+    // What any guest is told who asks for that time: it is simply taken.
+    const nobody = survey({ email: 'zz-cof-nobody@example.com', name: 'ZZ Cof Nobody', phone: '8135550198', session: 'zzcofsession17', hour: 13, tenant });
+    const plain = await call({ ...nobody.body, complete: true });
+
+    // Another session types the same address, for the same time. Under the
+    // session guard (066) the client's booking is never this session's, so it
+    // is answered as any guest is: nothing of that booking, and nothing that
+    // says the address has a visit then.
     const other = survey({ email: 'zz-cof-victim@example.com', name: 'ZZ Cof Attacker', phone: '8135550199', session: 'zzcofsession16', hour: 13, tenant });
     for (const complete of [false, true]) {
       const r = await call({ ...other.body, complete });
@@ -241,9 +248,11 @@ test("typing somebody else's email gets none of their booking: no token, no link
       assert.ok(!text.includes(token), 'the manage token is not in the reply');
       assert.ok(!text.includes('/appointment'), 'no link to the booking');
       assert.ok(!text.includes(before.ref), 'not even its reference');
-      assert.equal(r.body.cardRequired, true);
-      assert.equal(r.body.cardUrl, null);
-      assert.equal(r.body.bookingError, 'call_salon');
+      assert.equal(r.body.ref, null);
+      assert.ok(!r.body.cardUrl, 'no card step');
+      assert.ok(r.body.bookingError, 'told the time is not available');
+      assert.equal(r.body.bookingError, plain.body.bookingError, 'the same answer any guest gets');
+      assert.equal(Boolean(r.body.cardRequired), Boolean(plain.body.cardRequired));
     }
     const after = await appt(db, 'zz-cof-victim@example.com');
     for (const k of ['status', 'hold_until', 'card_pm_id', 'card_source', 'checkout_session_id', 'consent_at', 'hold_session_id']) {

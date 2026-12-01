@@ -52,6 +52,24 @@ Type follows the main site's measured scale: labels 14px/500 untracked, the
 fold headline as its h1, the fold paragraph as its hero lede, paragraphs
 16px/1.5, small titles and FAQ questions 20px/500. The GoHighLevel iframe,
 its embed script and the thank-you message listener are untouched.
+**The round of 2026-11-23** (asked for): the fold badge reads "All your
+Marketing, done-for-you"; the form section "Book a salon tour" over "Come
+see the salon & pick a chair"; the Why Synergy section (Commission salon,
+Solo suite, A chair at Synergy) is gone, and What You Get sits right under
+the form with the badge "Why Synergy" ("Why you get" for a day, then changed on request), "Here's
+everything that comes with it.", the old Why lede, and a **Learn more
+about Karen** button (`.kcta`, the app's Call Karen layout: her round
+picture with the green dot, the name over "Synergy Salon's Assistant", the
+arrow; `join/assets/karen-still-v2.webp`, to https://app.synergysalon.com/)
+inside The Big One card under its text (`.g-big-cta`; moved there on
+request the same day from beside Book a Salon Tour). The big card's icon is
+a star. The menus lost Why Synergy and list What You Get first. The final
+band's Call button is Learn more about Karen, the same `.kcta` (her picture, name and role) on the band's glass style. The fold's top strip
+(`.util-bar.util-powered`) reads "This Salon is powered by TheSynergyApp™ |
+Learn more about Karen >" in place of the phone, today's hours and "Se
+habla español" (moved there on request from a banner at the foot), and
+shows on phones too (it was hidden under 992px). The scroll-in image
+frames skip `.kc-pic`.
 
 ## The pages are design-tool exports
 
@@ -143,6 +161,14 @@ reviews on Google" link: the home shows the two rows of cards only. The section 
 `reviews` array and the marquee script stay, unused (the script finds no
 `.tmq-track`). An export undoes both: re-apply.
 
+**Our Story shows a photo, not the video** (asked for 2026-11-24). The
+home page's `#about` frame held a YouTube embed (`EOUPcv5vH80`); it is now
+the team photo `assets/1a8c816c-6eca-49d9-bc35-abe8028253fa.webp` (2000x1342)
+in the same `.frame.about-frame`, so the 16:9 box and `.frame img`'s cover
+fit are unchanged (the `about-video` class went with the iframe; its CSS is
+left, unused). An export brings the video back: after one, `grep -c youtube
+index.html` should be 0.
+
 **Micah Shadle is off the website** (asked for 2026-11-23). Her Team
 card is gone (heading "Three Master-Level Stylists"), and the three cards
 sit centred at their old width: from 992px `repeat(3, calc((100% - 3rem)
@@ -152,11 +178,31 @@ removed from every page: the two reviews that name her (Shelley L.,
 Janette C.) in the JSON-LD, the static copy, the `reviews` array and the
 `.rq-row` cards; her `bkTeam` fallback entry and `STYLIST_SLUG` map
 entry; and Riverview's "same stylist, for years" quote, now in the salon's
-own words. Her portrait `8f1a355d…webp` is deleted. The staff app and its
-data were left alone (`GOOGLE_OPTIONAL_STYLISTS`, `stylist-photos.js`'s
-`861d841d…jpg`, her `stylists` row and past visits): she is not offered
-online today. An export brings all of it back: after one, `grep -il
-micah *.html` should find nothing.
+own words. Her portrait `8f1a355d…webp` is deleted. An export brings all
+of it back: after one, `grep -il micah *.html` should find nothing.
+**And off the app** (same day, asked for): `REMOVE_MICAH_ONCE`
+(`api/_lib/former-stylists.js`, migration 065, also in ensure-schema) does
+what "Remove from team" does, once per database (the comment on
+`stylists.removed_at` is the marker, so a later re-add is not undone): her
+chair off and `removed_at`, its photo cleared, a login of hers (linked, or
+named Micah Shadle, never an owner or admin) deleted with her own services
+switched off. Visits still to come stay on her removed chair, which Appt.
+Book shows as "Removed from team" with Move appointments for the owner.
+She is out of `GOOGLE_OPTIONAL_STYLISTS`, `stylist-photos.js`, the seed and
+Karen's guide; her two other portrait files are deleted. A client's
+stylist (`STYLIST_OF`, `contactDetail`) is now whoever they last booked
+with **who is still on the team**, for anyone removed: past visits still
+name who did them. The tests that used her chair use Tami's and Kim's.
+
+**The testimonial marquee has no gap** (2026-11-23, asked for: "not cut
+off"). With three reviews left, each `.rq-set` was narrower than a wide
+screen and the old `.rq-set{min-width:100vw}` showed as a hole in the
+loop. On all five pages with `rv-rq-sec`, each set now holds its reviews
+three times (the copies `aria-hidden`, hidden for reduced motion), so a
+set is ~3,300px; the min-width rule is gone; the edges fade over 6% (5% on
+phones, which had a hard cut); each row has 4px above and below; and the
+track runs 110s (90s on phones) to keep the old ~30px/s. An export undoes
+it: re-apply.
 
 **The Services menu's categories open their pages** (asked for 2026-11-18,
 all nine pages with the menu, Riverview and its three copies included).
@@ -311,6 +357,36 @@ was then rejected by CENTRO with a permanent 422, which killed the appointment
 push attached to it. A detail is only stored or sent once it is whole: a
 half-typed address is not a worse email, it is not an email yet.
 
+**Only the same session changes anything** (2026-11-25). A match by email or
+phone alone is not proof it is the same person, since anybody can type a
+client's address. A contact counts as the session's own only if its
+`session_id` matches and `contacts.session_at` (066) is under a day old:
+the survey once wrote the typed session id onto any contact whose email or
+phone matched, so an id with no `session_at` proves nothing and finds no
+contact by itself (the email or phone may still match). An owned
+contact is updated as typed (and `session_at` renewed); any other match is
+linked to the booking and left exactly as it is (name, details, notes,
+source, session). "One person, one appointment" is one per session:
+`appointments.booked_session_id` (066) records which survey session booked,
+the session's appointment is found by it alone (whichever contact it is
+on, so a guest whose details change mid-flow still moves it; once the
+session owns a contact, a booking it made on somebody else's record moves
+onto its own, guest details included), and only
+that appointment is kept, moved or described in the reply (ref, stylist,
+time, calendar). The contact's other appointments (another session's, the
+desk's, Karen's, or from before 066) are never moved from the survey.
+Only an owned contact already booked at exactly the time asked is refused
+there, with the ordinary taken-slot words (`SLOT_UNAVAILABLE`); any other
+request goes through `createBooking` like any guest, so neither the answer
+nor its timing says whether a client has a visit then. The reply carries
+`saved` but no `contactId`. `/api/enquiry` checks the two 066 columns with
+`hasColumn` (a yes is kept per process) and runs `ensureSchema()` only when
+one is missing, since it takes table locks even with nothing to add. If
+they still cannot be had, the lead is saved (no session id, a matched
+contact untouched), nothing is booked or moved, and the reply is
+`saved: true, bookingError: 'call_salon'`, never a 500. With no session id, nothing is moved
+or overwritten. `tests/enquiry-session-guard.integration.test.js`.
+
 **An email must be able to receive mail** (2026-11-12, after a Nov 2 test
 booking to "...@gmail.conm" showed Sent). `emailProblem` in
 `api/_lib/email-check.js` is the one check: the shape as before, an ending
@@ -356,7 +432,7 @@ taking online bookings yet", and so refused by online `createBooking` too.
 Their services and prices are untouched and they reappear the moment they
 connect. `GOOGLE_CONNECTED_SQL` in `google-busy.js` is the one test, signed
 in or pasted address. The exception is the salon's four current stylists
-(Dina, Micah, Tami, Kim: `GOOGLE_OPTIONAL_STYLISTS` in `config.js`, by
+(Dina, Tami, Kim: `GOOGLE_OPTIONAL_STYLISTS` in `config.js`, by
 slug), kept on request: they are offered from their Synergy Calendar hours
 alone until they connect, then Google takes its busy time out as for anyone.
 Empty that list once all four have connected. The desk still books anyone. Google only ever takes
@@ -401,7 +477,7 @@ nightly run. A copy whose owner is no longer the appointment's stylist
 old time. Deleting a client now sets `updated_at` on the appointments it
 cancels, or their Google copies never heard of it.
 `tests/synergy-calendar.integration.test.js` ("a move reaches Google")
-runs the desk's move from Dina to Micah.
+runs the desk's move from Dina to Tami.
 
 **Several services are one appointment.** The survey's other services go to
 the server (`body.services` on `/api/enquiry`, `&with=` on
@@ -2162,8 +2238,9 @@ Where it lives in the console (Task 12):
     Google busy time (google-busy.js), the Google copies of bookings
     (google-mirror.js) and blocks. `tests/chair-login.integration.test.js`.
   - **The tab title is "Synergy Salon" on every page** (public pages, the
-    bundles' templates as well as their static heads, join, shop, the
-    manage page and the console, whose `go()` no longer adds the page
+    bundles' templates as well as their static heads, join, shop and the
+    manage page). The console's is **"Synergy App"** (asked for
+    2026-11-23; `<title>` and `go()`, which no longer adds the page
     name). A new export brings the old titles back: re-apply.
   - Popups that cap their height with `100dvh` have a `100vh` line first,
     for older iPhone Safari, which drops the whole declaration otherwise.

@@ -675,10 +675,14 @@ test("a stranger typing the client's phone while the client is at Stripe does no
 
     // Before the client finishes, somebody else's survey types their phone.
     await surveyAs(tenant, { email: stranger, name: 'ZZ Cof Stranger', phone, session: 'zzcofm11x', hour: 15 });
-    assert.equal((await cardRecord(db, a.contact_id)).email, stranger, 'the contact now carries the typed address');
-    // This branch's survey also writes the stranger's session onto the
-    // contact; main's session guard (066) keeps it the client's, as here.
-    await db.query("UPDATE contacts SET session_id = 'zzcofm11' WHERE id = $1::uuid", [a.contact_id]);
+    // The session guard (066): a match by phone alone changes nothing on the
+    // client's record, neither its address nor its session.
+    const guarded = await db.query('SELECT email, session_id FROM contacts WHERE id = $1::uuid', [a.contact_id]);
+    assert.equal(guarded.rows[0].email, victim, 'a phone match does not change the address');
+    assert.equal(guarded.rows[0].session_id, 'zzcofm11', 'nor the session');
+    // The address can still change another way (the desk edits it): the card
+    // must still go with the booking's own address, never the record's.
+    await db.query('UPDATE contacts SET email = $2 WHERE id = $1::uuid', [a.contact_id, stranger]);
 
     // The client comes back from Stripe: their card is kept with their own booking's address.
     assert.equal((await get(a, `&card=saved&cs=${SESSION}`)).body.cardSaved, true);
