@@ -128,14 +128,15 @@ test('the console reads who may act, the desk card and a held visit from the ser
     const o = await call(money, '/api/staff/money', cookie.owner);
     assert.equal(o.status, 200);
     assert.equal(o.body.canEdit, true);
-    assert.equal(o.body.canReview, true);
+    // Luis, 2026-12-01: the stylist whose client it is decides a fee, alone.
+    assert.equal(o.body.canReview, false, 'the owner, with no chair, decides none');
     assert.equal(typeof o.body.chargesReady, 'boolean');
     const m = await call(money, '/api/staff/money', cookie.manager);
     assert.equal(m.body.canEdit, false);
-    assert.equal(m.body.canReview, true);
+    assert.equal(m.body.canReview, false, 'nor a manager with no chair');
     const s = await call(money, '/api/staff/money', cookie.mine);
     assert.equal(s.body.canEdit, false);
-    assert.equal(s.body.canReview, false);
+    assert.equal(s.body.canReview, true, "the stylist decides their own clients' fees");
 
     // The desk's look at a client's card: brand and last 4, only when reusable.
     const usable = await client(db, t, 'usable', { card: true, cardEmail: 'zz-cof-u-usable@example.com' });

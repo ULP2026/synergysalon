@@ -19,7 +19,8 @@ import { sendFeeFailedAlert } from './email.js';
 import { hasColumn, query, transaction } from './db.js';
 import { HttpError } from './http.js';
 import { arrangementFrom, isLateCancel, noShowFlagOpen, policyFrom } from './noshow-policy.js';
-import { chairOf, inChair, seesAll } from './scope.js';
+import { chairLoginSql } from './google-busy.js';
+import { chairOf, inChair } from './scope.js';
 import {
   StripeError, cancelPaymentIntent, chargeOffSession, cardFeesOn, getPaymentIntent, stripeReady,
 } from './stripe.js';
@@ -242,13 +243,23 @@ export function intentMetadata(pi) {
 // ── Review: approve, waive, Try again (Task 10) ─────────────────────────
 
 /**
- * Who decides a fee: the owner and admins (seesAll) for every fee, and a
- * manager for the fees on their own chair (Luis, 2026-11-23). A stylist can
- * put a fee up for review by marking a no-show, but never decide one: it is
- * their own client and their own share.
+ * Who decides a fee: the stylist whose client it is, alone (Luis,
+ * 2026-12-01: "stylist alone"; it replaces his 2026-11-23 rule of owner,
+ * admins and managers). They confirm the no-show and approve or waive the
+ * charge; never anyone else, the owner included, who still sees every fee.
+ * Their chair is chairLoginSql's: linked to the login, or matched to it by
+ * first name, as Dina's chair is to her own login. A chair with no login has
+ * no fee to decide (policyFor covers none). Refunds are not a decision about
+ * a no-show and stay the owner's and admins' (settlement.js).
  */
-export function canReviewFees(user) {
-  return seesAll(user) || user?.role === 'manager';
+export async function decidingChairIds(db, user) {
+  if (!user?.id) return [];
+  const { rows } = await db.query(
+    `SELECT s.id FROM stylists s JOIN staff_users u ON u.id = $1::uuid
+      WHERE s.tenant_id = $2::uuid AND ${chairLoginSql('s', 'u')}`,
+    [user.id, user.tenant_id],
+  );
+  return rows.map((x) => String(x.id));
 }
 
 // A fee waiting for a person: never decided, or tried and refused.
@@ -267,9 +278,9 @@ const notFound = () => new HttpError(404, 'No such fee.');
  * appointment's own stylist, the chair the visit was booked into, which is
  * the same rule as Appt. Book. `chair` null is everyone (the owner).
  */
-async function feeList(db, tenantId, chair, { id = null, statuses = null, newestFirst = false } = {}) {
+async function feeList(db, tenantId, chair, { id = null, statuses = null, newestFirst = false, deciding = [] } = {}) {
   const { rows } = await db.query(
-    `SELECT f.id, a.ref, COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist,
+    `SELECT f.id, a.ref, a.stylist_id, COALESCE(NULLIF(c.name, ''), a.guest_name) AS client, s.name AS stylist,
             f.kind, f.amount_cents, f.status, f.flagged_at, f.flagged_via, u.name AS flagged_by_name, f.error,
             f.refunded_cents
        FROM fee_charges f
@@ -298,6 +309,8 @@ async function feeList(db, tenantId, chair, { id = null, statuses = null, newest
     // The person who marked it; a guest's own late cancel, or Karen, has none.
     flaggedBy: r.flagged_by_name || ({ karen: 'Karen', guest: 'Client' }[r.flagged_via] || null),
     error: r.error,
+    // Whether this person may approve, waive or try it again: theirs to decide.
+    canDecide: deciding.includes(String(r.stylist_id)),
   }));
 }
 
@@ -306,16 +319,18 @@ async function feeList(db, tenantId, chair, { id = null, statuses = null, newest
  * refused, which needs Try again or a waive), oldest first, so the longest
  * waiting is on top. `recent`: the rest, newest decision first.
  *
- * Anyone signed in may ask, within their own chair: a stylist sees the fees
- * on their own clients, read-only (canReviewFees is false for them), and a
- * team member with no chair sees none, as with appointments.
+ * Anyone signed in may ask, within their own chair, as with appointments:
+ * the owner sees every fee, a stylist the fees on their own clients, and a
+ * team member with no chair none. Each row says whether this person decides
+ * it (`canDecide`: their own client's, decidingChairIds).
  */
 export async function listFees(tenant, user, which) {
   if (!await feesExist()) return [];
   const chair = await chairOf(user);
   if (chair && !chair.ids.length) return [];
   const pending = which !== 'recent';
-  return feeList({ query }, tenant.id, chair, { statuses: pending ? NEEDS_DECISION : DECIDED, newestFirst: !pending });
+  const deciding = await decidingChairIds({ query }, user);
+  return feeList({ query }, tenant.id, chair, { statuses: pending ? NEEDS_DECISION : DECIDED, newestFirst: !pending, deciding });
 }
 
 /** One fee in the list's shape, or 404 when it is not this person's to see. */
@@ -323,7 +338,7 @@ export async function getFee(tenant, user, feeId) {
   if (!UUID.test(String(feeId || '')) || !await feesExist()) throw notFound();
   const chair = await chairOf(user);
   if (chair && !chair.ids.length) throw notFound();
-  const [fee] = await feeList({ query }, tenant.id, chair, { id: feeId });
+  const [fee] = await feeList({ query }, tenant.id, chair, { id: feeId, deciding: await decidingChairIds({ query }, user) });
   if (!fee) throw notFound();
   return fee;
 }
@@ -335,7 +350,6 @@ export async function getFee(tenant, user, feeId) {
  * them the other way round here could deadlock against a reopen.
  */
 async function lockFee(db, tenant, user, feeId) {
-  if (!canReviewFees(user)) throw new HttpError(403, 'Only the salon owner, an admin or a manager can decide a fee.');
   if (!UUID.test(String(feeId || ''))) throw notFound();
   const chair = await chairOf(user, db);
   const { rows: [peek] } = await db.query(
@@ -350,6 +364,10 @@ async function lockFee(db, tenant, user, feeId) {
   );
   // A manager with no chair is in no chair: inChair is false for every visit.
   if (!appt || !inChair(chair, appt.stylist_id)) throw notFound();
+  // Seen is not decided: only the stylist whose client it is (decidingChairIds).
+  if (!(await decidingChairIds(db, user)).includes(String(appt.stylist_id))) {
+    throw new HttpError(403, 'Only the stylist whose client it is can decide this fee.', 'NOT_YOUR_FEE');
+  }
   const { rows: [fee] } = await db.query('SELECT * FROM fee_charges WHERE id = $1::uuid FOR UPDATE', [feeId]);
   if (!fee || fee.appointment_id !== appt.id) throw notFound();
   return { fee, appt };

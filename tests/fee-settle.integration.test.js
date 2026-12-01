@@ -594,7 +594,7 @@ test('case 6: switching a stylist to booth rent changes new fees only; each fee 
   });
 });
 
-test('case 7: the stylist flags, the owner approves, the card is charged, and the split follows the arrangement', { skip }, async () => {
+test('case 7: the stylist flags, the stylist approves (Luis, 2026-12-01: stylist alone), the card is charged, and the split follows the arrangement', { skip }, async () => {
   await withFixtures({}, async (db, f, state) => {
     await arrange(db, f, commission);
     const a = await visit(db, f);
@@ -608,7 +608,7 @@ test('case 7: the stylist flags, the owner approves, the card is charged, and th
     const pi = 'pi_zz_cof_settle_case7';
     const charge = 'ch_zz_cof_settle_case7';
     state.paymentIntent = (params) => ({ id: pi, object: 'payment_intent', status: 'succeeded', latest_charge: charge, metadata: params.metadata });
-    const ok = await money(f, 'owner', { fee: fee.id, action: 'approve' });
+    const ok = await money(f, 'stylist', { fee: fee.id, action: 'approve' });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.equal(ok.body.fee.status, 'charging', 'paid only once Stripe says so');
     const [piCall] = posts(state, '/payment_intents');
@@ -1148,7 +1148,10 @@ test('a charge Stripe has not priced yet is read again a moment later, and the f
 
 test('the fee row is not locked while the charge is read again (no database connection held across the waits)', { skip }, async () => {
   await withFixtures({}, async (db, f, state) => {
-    setFeeReadWaitsForTests([1, 1, 1]);
+    // Long enough for each probe below to reach the database before the read
+    // ends: with 1 ms the settle could lock the row first and the probe would
+    // report a lock that was taken after the waits (a race in the test).
+    setFeeReadWaitsForTests([200, 200, 200]);
     try {
       await arrange(db, f, commission);
       const c = await chargingFee(db, f);
@@ -1588,7 +1591,7 @@ test('Try again cancels the old payment still waiting on the guest; a waive does
     await db.query("UPDATE fee_charges SET status = 'requires_action' WHERE id = $1::uuid", [c.fee.id]);
     state.intents[c.pi] = { id: c.pi, object: 'payment_intent', status: 'requires_action' };
     state.paymentIntent = (params) => ({ id: 'pi_zz_cof_settle_retry', object: 'payment_intent', status: 'processing', metadata: params.metadata });
-    const r = await money(f, 'owner', { fee: c.fee.id, action: 'retry' });
+    const r = await money(f, 'stylist', { fee: c.fee.id, action: 'retry' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(state.calls.map((x) => `${x.method} ${x.path}`),
       [`GET /payment_intents/${c.pi}`, `POST /payment_intents/${c.pi}/cancel`, 'POST /payment_intents'],
@@ -1599,20 +1602,20 @@ test('Try again cancels the old payment still waiting on the guest; a waive does
     const w = await chargingFee(db, f);
     await db.query("UPDATE fee_charges SET status = 'failed' WHERE id = $1::uuid", [w.fee.id]);
     state.intents[w.pi] = { id: w.pi, object: 'payment_intent', status: 'requires_payment_method' };
-    assert.equal((await money(f, 'owner', { fee: w.fee.id, action: 'waive' })).status, 200);
+    assert.equal((await money(f, 'stylist', { fee: w.fee.id, action: 'waive' })).status, 200);
     assert.equal(state.intents[w.pi].status, 'canceled');
 
     // One that has gone through is never cancelled.
     const paid = await chargingFee(db, f);
     await db.query("UPDATE fee_charges SET status = 'failed' WHERE id = $1::uuid", [paid.fee.id]);
     state.intents[paid.pi] = { id: paid.pi, object: 'payment_intent', status: 'succeeded' };
-    assert.equal((await money(f, 'owner', { fee: paid.fee.id, action: 'waive' })).status, 200);
+    assert.equal((await money(f, 'stylist', { fee: paid.fee.id, action: 'waive' })).status, 200);
     assert.equal(state.calls.filter((x) => x.path === `/payment_intents/${paid.pi}/cancel`).length, 0);
 
     const x = await chargingFee(db, f);
     await db.query("UPDATE fee_charges SET status = 'failed' WHERE id = $1::uuid", [x.fee.id]);
     state.intentsDown = true;
-    const down = await money(f, 'owner', { fee: x.fee.id, action: 'waive' });
+    const down = await money(f, 'stylist', { fee: x.fee.id, action: 'waive' });
     assert.equal(down.status, 200, JSON.stringify(down.body));
     assert.equal((await feeRow(db, x.fee.id)).status, 'waived');
   });

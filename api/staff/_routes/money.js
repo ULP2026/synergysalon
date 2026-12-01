@@ -45,7 +45,7 @@ import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { query, transaction } from '../../_lib/db.js';
 import { cardDestination } from '../../_lib/card-codes.js';
 import { savedCardFor } from '../../_lib/card-hold.js';
-import { UUID, approveFee, canReviewFees, getFee, listFees, waiveFee } from '../../_lib/fees.js';
+import { UUID, approveFee, decidingChairIds, getFee, listFees, waiveFee } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import { NOSHOW_CHAIRS_SQL } from '../../_lib/noshow-chairs.js';
 import {
@@ -138,11 +138,14 @@ export default handler({
     await ensureSchema();
     const q = new URL(req.url, 'http://localhost').searchParams;
     if (q.has('card')) return json(res, 200, await deskCard(tenant, user, q.get('card')));
-    if (q.has('fee')) return json(res, 200, { fee: await getFee(tenant, user, q.get('fee')), canReview: canReviewFees(user) });
+    // canReview: whether this person decides any fee (a chair of their own);
+    // each fee says whether it is theirs (canDecide).
+    const canReview = async () => (await decidingChairIds({ query }, user)).length > 0;
+    if (q.has('fee')) return json(res, 200, { fee: await getFee(tenant, user, q.get('fee')), canReview: await canReview() });
     if (q.has('fees')) {
       const which = q.get('fees');
       if (which !== 'pending' && which !== 'recent') throw new HttpError(400, 'Ask for pending or recent fees.');
-      return json(res, 200, { fees: await listFees(tenant, user, which), canReview: canReviewFees(user) });
+      return json(res, 200, { fees: await listFees(tenant, user, which), canReview: await canReview() });
     }
     const { policy, pay, chairs } = await stored(tenant);
     const chair = await chairOf(user);
@@ -172,7 +175,7 @@ export default handler({
       // Each chair's own fee and login: the desk's line and its policyFee.
       chairs,
       canEdit: canManageTeam(user),
-      canReview: canReviewFees(user),
+      canReview: await canReview(),
       chargesReady: cardFeesOn(),
       paySettings,
       stylists: rows.map((r) => ({
@@ -186,10 +189,10 @@ export default handler({
     assertSameOrigin(req);
     const user = await requireStaff(req);
     const body = await readJson(req);
-    // A fee decision has its own rule (a manager decides their own chair's),
-    // so it is answered before the owner-only settings below.
+    // A fee decision has its own rule (the stylist whose client it is,
+    // fees.js lockFee; refunds the owner's and admins', settlement.js), so it
+    // is answered before the owner-only settings below.
     if (body?.fee !== undefined) {
-      if (!canReviewFees(user)) throw new HttpError(403, 'Only the salon owner, an admin or a manager can decide a fee.');
       const actions = {
         approve: (t, u, id) => approveFee(t, u, id),
         retry: (t, u, id) => approveFee(t, u, id, { retry: true }),

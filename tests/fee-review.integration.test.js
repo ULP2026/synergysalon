@@ -241,22 +241,45 @@ const list = (f, who, which = 'pending') => money('GET', `/api/staff/money?fees=
 const one = (f, who, id) => money('GET', `/api/staff/money?fee=${id}`, null, f.cookie[who]);
 const ids = (r) => r.body.fees.map((x) => x.id);
 
-test('a stylist reads only their own chair, read-only, and can approve nothing', { skip }, async () => {
+// Luis, 2026-12-01: "stylist alone". The stylist whose client it is
+// confirms the no-show and approves or waives the fee; nobody else does.
+test("a stylist reads and decides their own chair's fees, and only those", { skip }, async () => {
   await withFixtures(async (db, f, state) => {
     stripe(state, succeeded);
     const mine = await feeOn(db, f, f.r2);
+    const waive = await feeOn(db, f, f.r2);
     const theirs = await feeOn(db, f, f.r1);
     const r = await list(f, 'stylist');
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.canReview, false);
-    assert.deepEqual(ids(r), [mine.fee.id]);
+    assert.equal(r.body.canReview, true, 'they have a chair, so they decide');
+    assert.deepEqual(ids(r).sort(), [mine.fee.id, waive.fee.id].sort());
+    assert.ok(r.body.fees.every((x) => x.canDecide === true));
     assert.equal((await one(f, 'stylist', theirs.fee.id)).status, 404, 'another chair is not found');
+    assert.equal((await patch(f, 'stylist', theirs.fee.id, 'approve')).status, 404);
 
-    const no = await patch(f, 'stylist', mine.fee.id, 'approve');
-    assert.equal(no.status, 403);
-    assert.equal((await patch(f, 'stylist', mine.fee.id, 'waive')).status, 403);
+    const yes = await patch(f, 'stylist', mine.fee.id, 'approve');
+    assert.equal(yes.status, 200, JSON.stringify(yes.body));
+    assert.equal(piCalls(state).length, 1, 'charged once they approve');
+    const no = await patch(f, 'stylist', waive.fee.id, 'waive');
+    assert.equal(no.status, 200, JSON.stringify(no.body));
+    assert.equal((await feeRow(db, waive.fee.id)).status, 'waived');
+  });
+});
+
+test("the owner sees every fee but decides none: approve and waive are the stylist's", { skip }, async () => {
+  await withFixtures(async (db, f, state) => {
+    stripe(state, succeeded);
+    const fee = await feeOn(db, f, f.r1);
+    const r = await list(f, 'owner');
+    assert.ok(ids(r).includes(fee.fee.id), 'the owner sees it');
+    assert.equal(r.body.fees.find((x) => x.id === fee.fee.id).canDecide, false);
+    for (const action of ['approve', 'waive']) {
+      const res = await patch(f, 'owner', fee.fee.id, action);
+      assert.equal(res.status, 403, `${action}: ${JSON.stringify(res.body)}`);
+      assert.equal(res.body.code, 'NOT_YOUR_FEE');
+    }
     assert.equal(piCalls(state).length, 0);
-    assert.equal((await feeRow(db, mine.fee.id)).status, 'pending_review');
+    assert.equal((await feeRow(db, fee.fee.id)).status, 'pending_review');
   });
 });
 
@@ -330,10 +353,10 @@ test('an approve charges once, off session, the agreed amount, to the visit\'s o
     assert.equal(row.amount_cents, 2500);
     assert.equal(box.mails.length, 0, 'no alert for a charge that went');
 
-    const again = await patch(f, 'owner', fee.id, 'approve');
+    const again = await patch(f, 'manager', fee.id, 'approve');
     assert.equal(again.status, 409, 'approved once');
-    assert.equal((await patch(f, 'owner', fee.id, 'retry')).status, 409, 'nothing failed to try again');
-    assert.equal((await patch(f, 'owner', fee.id, 'waive')).status, 409, 'too late to waive');
+    assert.equal((await patch(f, 'manager', fee.id, 'retry')).status, 409, 'nothing failed to try again');
+    assert.equal((await patch(f, 'manager', fee.id, 'waive')).status, 409, 'too late to waive');
     assert.equal(piCalls(state).length, 1);
   });
 });
@@ -345,7 +368,7 @@ test('two approves at the same time make one Stripe call', { skip }, async () =>
       return succeeded(call);
     });
     const { fee } = await feeOn(db, f, f.r1);
-    const both = await Promise.all([patch(f, 'manager', fee.id, 'approve'), patch(f, 'owner', fee.id, 'approve')]);
+    const both = await Promise.all([patch(f, 'manager', fee.id, 'approve'), patch(f, 'manager', fee.id, 'approve')]);
     assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], JSON.stringify(both.map((r) => r.body)));
     assert.equal(piCalls(state).length, 1);
     assert.equal((await feeRow(db, fee.id)).attempts, 1);
@@ -408,7 +431,7 @@ test('the webhook alone reporting a failure sends the one alert, and the next at
     // Stripe accepted the request; the bank's refusal arrives later, by webhook.
     stripe(state, (call) => ({ id: `pi_zz_cof_r_${call.n}`, object: 'payment_intent', status: 'processing' }));
     const { fee } = await feeOn(db, f, f.r1);
-    assert.equal((await patch(f, 'owner', fee.id, 'approve')).body.fee.status, 'charging');
+    assert.equal((await patch(f, 'manager', fee.id, 'approve')).body.fee.status, 'charging');
     const failed = (evt, pi) => hook({
       id: evt, type: 'payment_intent.payment_failed',
       data: { object: { id: pi, object: 'payment_intent', last_payment_error: { message: 'Insufficient funds.' } } },
@@ -424,7 +447,7 @@ test('the webhook alone reporting a failure sends the one alert, and the next at
     });
     assert.equal(box.mails.length, 1);
 
-    assert.equal((await patch(f, 'owner', fee.id, 'retry')).status, 200);
+    assert.equal((await patch(f, 'manager', fee.id, 'retry')).status, 200);
     assert.equal((await failed('evt_zz_cof_r_4', 'pi_zz_cof_r_2')).status, 200);
     assert.equal(box.mails.length, 2, 'a new attempt that fails is a new alert');
   });
@@ -438,7 +461,7 @@ test('a card that needs the client to authenticate is requires_action, alerted o
       });
     });
     const { fee } = await feeOn(db, f, f.r1, { kind: 'late_cancel' });
-    const r = await patch(f, 'owner', fee.id, 'approve');
+    const r = await patch(f, 'manager', fee.id, 'approve');
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.fee.status, 'requires_action');
     assert.equal(box.mails.length, 1);
@@ -450,14 +473,14 @@ test('an answer that does not prove a failure leaves the fee charging, with no a
   await withFixtures(async (db, f, state, box) => {
     stripe(state, () => { throw new Error('socket hang up'); });
     const { fee } = await feeOn(db, f, f.r1);
-    const r = await patch(f, 'owner', fee.id, 'approve');
+    const r = await patch(f, 'manager', fee.id, 'approve');
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.fee.status, 'charging');
     const row = await feeRow(db, fee.id);
     assert.equal(row.status, 'charging', 'the charge may have gone through');
     assert.equal(row.attempts, 1);
     assert.equal(box.mails.length, 0);
-    assert.equal((await patch(f, 'owner', fee.id, 'retry')).status, 409, 'never charged twice by a retry');
+    assert.equal((await patch(f, 'manager', fee.id, 'retry')).status, 409, 'never charged twice by a retry');
     assert.equal(piCalls(state).length, 1);
   });
 });
@@ -480,7 +503,7 @@ for (const [type, status, extra] of [
     await withFixtures(async (db, f, state, box) => {
       stripe(state, () => { throw new Error('socket hang up'); });
       const { fee } = await feeOn(db, f, f.r1);
-      await patch(f, 'owner', fee.id, 'approve');
+      await patch(f, 'manager', fee.id, 'approve');
       let row = await feeRow(db, fee.id);
       assert.equal(row.status, 'charging');
       assert.equal(row.payment_intent_id, null, 'no reply, so no PaymentIntent id');
@@ -510,7 +533,7 @@ test("payment_failed for a bank that wants the client's approval keeps the fee a
   await withFixtures(async (db, f, state, box) => {
     stripe(state, () => { throw new Error('socket hang up'); });
     const { fee } = await feeOn(db, f, f.r1);
-    await patch(f, 'owner', fee.id, 'approve');
+    await patch(f, 'manager', fee.id, 'approve');
     const w = await lostReplyEvent('evt_zz_cof_r_auth', 'payment_intent.payment_failed', 'pi_zz_cof_r_auth', metaOf(f, fee, 1), {
       status: 'requires_payment_method',
       last_payment_error: {
@@ -532,7 +555,7 @@ test('an event for an earlier attempt, or another salon, never touches the fee b
     const { fee } = await feeOn(db, f, f.r1);
     // Attempt 1 failed, and Try again is now charging attempt 2 with no reply yet.
     await db.query("UPDATE fee_charges SET status = 'failed', attempts = 1 WHERE id = $1::uuid", [fee.id]);
-    assert.equal((await patch(f, 'owner', fee.id, 'retry')).status, 200);
+    assert.equal((await patch(f, 'manager', fee.id, 'retry')).status, 200);
     const before = await feeRow(db, fee.id);
     assert.equal(before.status, 'charging');
     assert.equal(before.attempts, 2);
@@ -573,7 +596,7 @@ test('a waive never calls Stripe; a reopened visit or one without its own card i
     // A failed fee on a visit reopened since: nothing is owed any more.
     const reopened = await feeOn(db, f, f.r1, { feeStatus: 'failed' });
     await db.query("UPDATE appointments SET status = 'booked' WHERE id = $1::uuid", [reopened.appt.id]);
-    const no = await patch(f, 'owner', reopened.fee.id, 'retry');
+    const no = await patch(f, 'manager', reopened.fee.id, 'retry');
     assert.equal(no.status, 409);
     assert.match(no.body.error, /no longer/i);
     assert.equal((await feeRow(db, reopened.fee.id)).status, 'failed', 'left as it was');
@@ -582,17 +605,17 @@ test('a waive never calls Stripe; a reopened visit or one without its own card i
     // A late-cancel fee on a visit no longer cancelled, likewise.
     const lc = await feeOn(db, f, f.r1, { kind: 'late_cancel' });
     await db.query("UPDATE appointments SET status = 'completed' WHERE id = $1::uuid", [lc.appt.id]);
-    assert.equal((await patch(f, 'owner', lc.fee.id, 'approve')).status, 409);
+    assert.equal((await patch(f, 'manager', lc.fee.id, 'approve')).status, 409);
 
     // No card on the visit itself: never the client's other card.
     const bare = await feeOn(db, f, f.r1, { card: false });
-    const nc = await patch(f, 'owner', bare.fee.id, 'approve');
+    const nc = await patch(f, 'manager', bare.fee.id, 'approve');
     assert.equal(nc.status, 409);
     assert.match(nc.body.error, /card/i);
     assert.equal((await feeRow(db, bare.fee.id)).status, 'pending_review');
 
-    assert.equal((await patch(f, 'owner', w.fee.id, 'zap')).status, 400, 'an unknown action');
-    assert.equal((await patch(f, 'owner', 'not-a-fee', 'approve')).status, 404);
+    assert.equal((await patch(f, 'manager', w.fee.id, 'zap')).status, 400, 'an unknown action');
+    assert.equal((await patch(f, 'manager', 'not-a-fee', 'approve')).status, 404);
     assert.equal(piCalls(state).length, 0);
   });
 });
@@ -618,7 +641,7 @@ test('the fee is charged with the customer the card was saved under, even after 
        VALUES ($1::uuid, 'ZZ Cof R Other', 'zz-cof-r-other@example.com', '8135550192', 'test', 'booked', 'cus_zz_cof_r_other')
        RETURNING id`, [f.t.id]);
     await db.query('UPDATE appointments SET contact_id = $2::uuid WHERE id = $1::uuid', [appt.id, other.id]);
-    const r = await patch(f, 'owner', fee.id, 'approve');
+    const r = await patch(f, 'manager', fee.id, 'approve');
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const [{ params }] = piCalls(state);
     assert.equal(params.customer, CUS, 'the card\'s own customer, not the new contact\'s');
@@ -631,7 +654,7 @@ test('a visit whose card has no customer kept is refused in plain words, and not
     stripe(state, succeeded);
     const { appt, fee } = await feeOn(db, f, f.r1);
     await db.query('UPDATE appointments SET card_customer_id = NULL WHERE id = $1::uuid', [appt.id]);
-    const r = await patch(f, 'owner', fee.id, 'approve');
+    const r = await patch(f, 'manager', fee.id, 'approve');
     assert.equal(r.status, 409);
     assert.match(r.body.error, /saved before the app kept whose card it is/);
     assert.equal(piCalls(state).length, 0);
@@ -644,13 +667,13 @@ for (const [status, words] of [[401, /did not accept the app's access/], [403, /
     await withFixtures(async (db, f, state, box) => {
       stripe(state, () => { throw new StripeError(`Stripe said ${status}`, { status, type: status === 429 ? 'rate_limit_error' : 'invalid_request_error' }); });
       const { fee } = await feeOn(db, f, f.r1);
-      const r = await patch(f, 'owner', fee.id, 'approve');
+      const r = await patch(f, 'manager', fee.id, 'approve');
       assert.equal(r.status, 200, JSON.stringify(r.body));
       const row = await feeRow(db, fee.id);
       assert.equal(row.status, 'failed', 'no charge was made, so it is not left charging');
       assert.match(row.error, words);
       assert.equal(box.mails.length, 1, 'the one alert');
-      assert.equal((await patch(f, 'owner', fee.id, 'approve')).status, 409, 'Try again is the way on');
+      assert.equal((await patch(f, 'manager', fee.id, 'approve')).status, 409, 'Try again is the way on');
     });
   });
 }

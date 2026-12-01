@@ -47,7 +47,7 @@ test('who may act comes from the server, never a role check of the console', () 
   }
   assert.match(body('paintPolicyCard'), /c\.canEdit/);
   assert.match(body('paintPayCard'), /c\.canEdit/);
-  assert.match(body('feeActs'), /feeData\.canReview/);
+  assert.match(body('feeActs'), /f\.canDecide/);
   assert.match(body('loadFees'), /canReview/);
 });
 
@@ -210,7 +210,7 @@ const PHRASES = [
   // Fees to review
   'Fees to review', 'No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.',
   'Card charges are not switched on yet, so Approve cannot charge anything yet.', 'Waiting', 'Decided',
-  'No fees waiting for a decision.', 'No fees decided yet.', 'The salon owner, an admin or a manager decides each fee.',
+  'No fees waiting for a decision.', 'No fees decided yet.', 'The stylist decides each no-show fee for their own clients.',
   'No-show', 'Late cancel', 'Awaiting review', 'Charging', 'Needs the client’s bank', 'Waived', 'Refunded', 'Disputed',
   'Refunded after a dispute', 'Approve', 'Waive', 'Try again', 'Refund', 'Resend payout', 'Amount to refund',
   'Some of it was not sent:', 'That refund already went through.',
@@ -361,4 +361,22 @@ test("the desk reads out, ticks and sends the stylist's own fee, and covers only
   assert.match(body('paintBookCof'), /cofConsentLine\(card, \$\('bookStylist'\)\.value\)/);
   assert.match(html, /policyFee: cofFeeFor\(karen\.stylist\)/);
   assert.match(html, /policyFee: cofFeeFor\(a\.stylistSlug\)/);
+});
+
+// Luis, 2026-12-01: "stylist alone". Approve, Waive and Try again only on a
+// fee the server says is this person's to decide; refunds stay the owner's.
+test('Approve and Waive show only on a fee this person decides, and the card says who decides', () => {
+  const { feeActs } = lift(['feeActs'], `const feeBusy = new Set(); const RESENDABLE = [];
+    const esc = (s) => String(s); let feeRefund = null;
+    let feeData = { canReview: true }; let moneyCfg = { canEdit: true };`);
+  const mine = feeActs({ id: 'a', status: 'pending_review', canDecide: true, amountCents: 2500 });
+  assert.match(mine, /data-fee-act="approve"/);
+  assert.match(mine, /data-fee-act="waive"/);
+  const theirs = feeActs({ id: 'b', status: 'pending_review', canDecide: false, amountCents: 2500 });
+  assert.doesNotMatch(theirs, /approve|waive/, "the owner sees it but it is not theirs");
+  assert.doesNotMatch(feeActs({ id: 'c', status: 'failed', canDecide: false, amountCents: 2500 }), /retry/);
+  assert.match(feeActs({ id: 'd', status: 'succeeded', canDecide: false, amountCents: 2500, refundedCents: 0 }), /data-fee-act="refund"/,
+    'refunds are still the owner\'s');
+  assert.ok(body('paintFeeCard').includes('The stylist decides each no-show fee for their own clients.'));
+  assert.ok(es('The stylist decides each no-show fee for their own clients.'));
 });
