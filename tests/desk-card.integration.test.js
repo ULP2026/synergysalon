@@ -35,6 +35,7 @@ import { tenantForUser } from '../api/_lib/tenant.js';
 import appointmentRoute from '../api/appointment.js';
 import ticketRoute from '../api/staff/_routes/appointment.js';
 import bookRoute from '../api/staff/_routes/book.js';
+import moneyRoute from '../api/staff/_routes/money.js';
 import profileRoute from '../api/staff/_routes/profile.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
@@ -737,6 +738,10 @@ test("each stylist's own fee: saved with their prices, used for new bookings, ke
     assert.equal(put.status, 200, JSON.stringify(put.body));
     const { rows: [onChair] } = await db.query('SELECT noshow_fee_cents FROM stylists WHERE id = $1', [f.mine.stylistId]);
     assert.equal(onChair.noshow_fee_cents, 4000, 'copied onto their chair');
+    // What the desk reads out comes from Money's settings, chair by chair.
+    const cfg = await callRoute(moneyRoute, '/api/staff/money', undefined, 'GET', f.ownerCookie);
+    assert.equal(cfg.status, 200, JSON.stringify(cfg.body));
+    assert.deepEqual(cfg.body.chairs[SLUG], { fee: 4000, login: true });
 
     // The desk read out the salon's $25: refused, as for any policy change.
     const stale = await desk(f, { ...saved, policyFee: 2500, start: at(f.t, 11).toISO() });

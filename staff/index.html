@@ -5197,6 +5197,13 @@
           <textarea id="memberNotes" rows="3" maxlength="2000"
             placeholder="For example: arrive with dry hair, a patch test 48 hours before color."
             aria-label="Special instructions when booking clients, for all of these services"></textarea></label>
+        <!-- Their own no-show and late-cancel fee (Luis, 2026-12-01: "just like
+             they set a price"). Empty is the salon's, shown as the placeholder.
+             Hidden for a chair with no login: no fee until they have one. -->
+        <label class="svc-notes" id="memberFeeWrap"><span>No-show &amp; late-cancel fee</span>
+          <span class="cof-money"><i aria-hidden="true">$</i><input id="memberNoShowFee" inputmode="decimal" autocomplete="off"
+            aria-label="Your no-show and late-cancel fee, in dollars"></span>
+          <small class="cof-hint">Charged only after you confirm a no-show or a late cancel. Empty uses the salon's fee.</small></label>
         </div>
         <div class="mw-hrs">
 
@@ -6124,6 +6131,9 @@ const I18N_ES = {
   'Choose the day the rent starts.': 'Elige el día en que empieza la renta.',
   'Pay settings saved.': 'Configuración de pagos guardada.', 'Saved.': 'Guardado.',
   'Fees to review': 'Tarifas por revisar',
+  'No-show & late-cancel fee': 'Tarifa por no presentarse o cancelar tarde',
+  'Each stylist can set their own fee in their settings. This one is for anyone who has not.': 'Cada estilista puede poner su propia tarifa en su configuración. Esta es para quien no la haya puesto.',
+  "Charged only after you confirm a no-show or a late cancel. Empty uses the salon's fee.": 'Solo se cobra después de que confirmes que no se presentó o canceló tarde. Vacía, se usa la tarifa del salón.',
   'No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.':
     'Las tarifas por ausencia y cancelación tardía esperan aquí a una persona. No se cobra nada hasta que alguien la apruebe.',
   'Card charges are not switched on yet, so Approve cannot charge anything yet.':
@@ -8106,10 +8116,20 @@ function cardLabel(card) {
  * booking, and the server refuses (POLICY_CHANGED) if the policy moved since
  * this was read out. Null when the policy is not loaded.
  */
-function cofConsentLine(card) {
+function cofConsentLine(card, slug) {
   const p = moneyCfg?.policyActive ? moneyCfg.policy : null;
   if (!p?.feeCents || !card?.last4) return null;
-  return `Client confirmed the card ending ${card.last4} and agreed to the ${finMoney(p.feeCents)} no-show fee (${p.windowHours}-hour cancellation window)`;
+  return `Client confirmed the card ending ${card.last4} and agreed to the ${finMoney(cofFeeFor(slug))} no-show fee (${p.windowHours}-hour cancellation window)`;
+}
+/**
+ * The fee a booking with this stylist agrees to: their own (Luis,
+ * 2026-12-01: each stylist sets it beside their prices), else the salon's.
+ * What the desk reads out and sends as `policyFee`, which the server checks
+ * against the same rule (policyFor).
+ */
+function cofFeeFor(slug) {
+  const own = moneyCfg?.chairs?.[slug]?.fee;
+  return Number.isInteger(own) ? own : (moneyCfg?.policy?.feeCents ?? null);
 }
 const cofPolicyVersion = () => (moneyCfg?.policyActive && Number.isInteger(moneyCfg.policy?.version) ? moneyCfg.policy.version : null);
 const COF_TICK_FIRST = 'Tick the client’s confirmation first, or send a card link.';
@@ -8183,10 +8203,12 @@ function cofCovers(slug, lines = []) {
 function cofPolicyCovers(slug, lines = []) {
   const p = moneyCfg?.policyActive ? moneyCfg.policy : null;
   if (!p) return false;
-  if (p.stylists == null) return true;
-  if (slug && slug !== 'any') return p.stylists.includes(slug);
+  // No fee for a stylist until they have a login (Luis via Chief,
+  // 2026-12-01), whatever the list says: the server's own rule (policyFor).
+  const one = (s) => moneyCfg?.chairs?.[s]?.login === true && (p.stylists == null || p.stylists.includes(s));
+  if (slug && slug !== 'any') return one(slug);
   // First available: the server picks, so ask whenever anyone it could pick is covered.
-  return bookStylistsFor(lines).some((s) => p.stylists.includes(s.slug));
+  return bookStylistsFor(lines).some((s) => one(s.slug));
 }
 
 /** GET /api/staff/money, kept for a minute: New appointment and Karen ask it on every open. */
@@ -8310,7 +8332,8 @@ function paintPolicyCard() {
     </div>
     <div class="ns-grid">
       <label><span>Fee</span><span class="cof-money"><i aria-hidden="true">$</i><input id="nsFee" inputmode="decimal" autocomplete="off" value="${esc(f.fee)}" aria-describedby="nsFeeHint"></span>
-        <small class="cof-hint" id="nsFeeHint">In dollars and cents.</small></label>
+        <small class="cof-hint" id="nsFeeHint">In dollars and cents.</small>
+        <small class="cof-hint">Each stylist can set their own fee in their settings. This one is for anyone who has not.</small></label>
       <label><span>Cancel window (hours)</span><input id="nsWindow" inputmode="numeric" autocomplete="off" value="${esc(f.windowHours)}"></label>
       <label><span>Grace period (minutes)</span><input id="nsGrace" inputmode="numeric" autocomplete="off" value="${esc(f.graceMin)}"></label>
     </div>
@@ -11040,7 +11063,7 @@ function ticketPayment(a) {
         return `${head}${skeleton(1)}`;
       }
       const busy = tpayBusy ? ' disabled' : '';
-      const agree = cofConsentLine(info.card);
+      const agree = cofConsentLine(info.card, a.stylistSlug);
       return `${head}
         ${info.card && agree ? `<div class="tpay-card"><b>${esc(`Card on file: ${cardLabel(info.card)}`)}</b>
           <label class="cof-tick"><input type="checkbox" id="tpayOk"><span>${esc(agree)}</span></label></div>`
@@ -11077,7 +11100,7 @@ $('adPay').addEventListener('click', async (e) => {
     const r = await api('/api/staff/appointment', {
       method: 'POST',
       body: JSON.stringify({
-        ref: a.ref, action: saved ? 'card-saved' : 'card-link', ...(saved ? { cardConfirmed: true, policyVersion: cofPolicyVersion() } : {}),
+        ref: a.ref, action: saved ? 'card-saved' : 'card-link', ...(saved ? { cardConfirmed: true, policyVersion: cofPolicyVersion(), policyFee: cofFeeFor(a.stylistSlug) } : {}),
       }),
     });
     tpayBusy = false;
@@ -13800,7 +13823,7 @@ async function paintBookCof() {
   $('bookCofNone').classList.toggle('hidden', Boolean(card));
   if (card) {
     $('bookCofCard').textContent = `Card on file: ${cardLabel(card)}`;
-    $('bookCofOkText').textContent = cofConsentLine(card) || 'Client confirmed the card and the no-show fee';
+    $('bookCofOkText').textContent = cofConsentLine(card, $('bookStylist').value) || 'Client confirmed the card and the no-show fee';
   } else {
     $('bookCofNone').textContent = DESK_CARD_WHY[bookCofInfo.reason] || DESK_CARD_WHY.none;
     // A card link is the only way in, so it is chosen for them.
@@ -13817,7 +13840,7 @@ function bookCofBody() {
   if (!way) return { error: 'Choose how the card comes in: their card on file, or a card link.' };
   if (way === 'saved' && !$('bookCofOk').checked) return { error: COF_TICK_FIRST };
   if (way === 'saved' && cofPolicyVersion() == null) return { error: 'Could not read the no-show policy. Close this and try again, or send a card link.' };
-  return { card: way, cardConfirmed: way === 'saved', ...(way === 'saved' ? { policyVersion: cofPolicyVersion() } : {}) };
+  return { card: way, cardConfirmed: way === 'saved', ...(way === 'saved' ? { policyVersion: cofPolicyVersion(), policyFee: cofFeeFor($('bookStylist').value) } : {}) };
 }
 
 // Ticking the confirmation chooses the card on file.
@@ -14782,7 +14805,7 @@ async function kAskCard() {
   if (info.card) {
     await loadMoneyCfg().catch(() => {});
     if (run !== karenRun) return;
-    const agree = cofConsentLine(info.card);
+    const agree = cofConsentLine(info.card, karen.stylist);
     kSay(`<p>${esc(`Card on file: ${cardLabel(info.card)}`)}</p>`
       + (agree ? `<p>${esc(`Ask the client to confirm: ${agree}.`)}</p>` : '')
       + '<p>Did the client confirm the last 4 digits?</p>');
@@ -15160,7 +15183,7 @@ async function kDoBook() {
         // Recorded as Karen's booking, so the client's history says so.
         via: 'karen',
         ...(karen.card ? { card: karen.card, cardConfirmed: karen.card === 'saved' } : {}),
-        ...(karen.card === 'saved' ? { policyVersion: cofPolicyVersion() } : {}),
+        ...(karen.card === 'saved' ? { policyVersion: cofPolicyVersion(), policyFee: cofFeeFor(karen.stylist) } : {}),
       }),
     });
     if (run !== karenRun) return;
@@ -15739,6 +15762,11 @@ function paintServices(services = {}, own = []) {
     .map(([key, label]) => (services[key]?.notes ? `${label}: ${services[key].notes}` : ''))
     .filter(Boolean).join('\n');
   $('memberNotes').value = typeof services.notes === 'string' ? services.notes : legacy;
+  $('memberNoShowFee').value = services.noShowFee == null ? '' : Number(services.noShowFee).toFixed(2);
+  // The salon's fee, which applies while the box is empty; $25.00 is the
+  // usual (Luis, 2026-12-01) when the salon has not set one.
+  const salonFee = moneyCfg?.policy?.feeCents;
+  $('memberNoShowFee').placeholder = Number.isInteger(salonFee) ? (salonFee / 100).toFixed(2) : '25.00';
   const lunchOn = services.lunch !== false;
   $('memberLunch').querySelector('.switch').setAttribute('aria-checked', String(lunchOn));
   $('memberLunch').classList.toggle('off', !lunchOn);
@@ -16403,6 +16431,8 @@ function readServices() {
     out.items[x.slug] = { on: x.on !== false, duration: num(x.duration ?? ''), price: num(x.price ?? '') };
   }
   out.notes = $('memberNotes').value.trim();
+  // Dollars as typed; the server checks and stores it (servicesFrom).
+  out.noShowFee = $('memberNoShowFee').value.trim();
   out.lunch = $('memberLunch').querySelector('.switch').getAttribute('aria-checked') === 'true';
   return out;
 }
@@ -16494,6 +16524,8 @@ async function openMember(who) {
     if (viewOnly) sw.disabled = true;
   }
   $('memberNotes').disabled = Boolean(viewOnly);
+  $('memberNoShowFee').disabled = Boolean(viewOnly);
+  $('memberFeeWrap').hidden = Boolean(noLogin);
   $('memberPic').disabled = Boolean(viewOnly || noLogin);
 
   $('memberCreate').classList.toggle('hidden', Boolean(m));
@@ -19021,6 +19053,8 @@ function obRefresh({ speak = false } = {}) {
 function obSvcsHome() {
   const el = $('memberSvcs');
   if ($('obForm').contains(el)) $('memberNotesWrap').before(el);
+  const fee = $('memberFeeWrap');
+  if ($('obForm').contains(fee)) $('memberNotesWrap').after(fee);
   const hw = $('memberHoursWrap');
   if ($('obForm').contains(hw)) $('whNote').after(hw);
 }
@@ -19148,6 +19182,9 @@ function obPaint() {
       <p class="ob-hint">Each service has its own price: what you charge in the salon. Clients don't see prices online.</p>
       ${acts}`;
     $('obSvcSlot').appendChild($('memberSvcs'));
+    // Their no-show fee too, under the services (Luis, 2026-12-01).
+    $('obSvcSlot').after($('memberFeeWrap'));
+    $('memberFeeWrap').hidden = false;
     paintServices(p.services || {}, p.ownServices || []);
   } else if (step === 'hours') {
     // The hours control from My Settings (#memberHoursWrap), the same way.

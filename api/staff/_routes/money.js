@@ -47,6 +47,7 @@ import { cardDestination } from '../../_lib/card-codes.js';
 import { savedCardFor } from '../../_lib/card-hold.js';
 import { UUID, approveFee, canReviewFees, getFee, listFees, waiveFee } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
+import { NOSHOW_CHAIRS_SQL } from '../../_lib/noshow-chairs.js';
 import {
   EMPTY_POLICY, arrangementFrom, paySettingsFrom, paySettingsPatch, policyFrom, policyPatch,
 } from '../../_lib/noshow-policy.js';
@@ -61,12 +62,15 @@ const STYLIST_ROW = `s.id, s.tenant_id, s.slug, s.name, s.pay_type, s.stylist_pc
        to_char(s.rent_accrues_from, 'YYYY-MM-DD') AS rent_accrues_from`;
 
 async function stored(tenant) {
+  // With each chair's own fee and whether it has a login (noshow-chairs.js),
+  // so the desk reads out what policyFor will store.
   const { rows: [r] } = await query(
-    `SELECT to_jsonb(t) -> 'noshow_policy' AS policy, to_jsonb(t) -> 'pay_settings' AS pay
-       FROM tenants t WHERE t.id = $1::uuid`,
+    `SELECT to_jsonb(tenants) -> 'noshow_policy' AS policy, to_jsonb(tenants) -> 'pay_settings' AS pay,
+            ${NOSHOW_CHAIRS_SQL} AS chairs
+       FROM tenants WHERE tenants.id = $1::uuid`,
     [tenant.id],
   );
-  return { policy: r?.policy || null, pay: r?.pay || {} };
+  return { policy: r?.policy || null, pay: r?.pay || {}, chairs: r?.chairs || {} };
 }
 
 async function storedForUpdate(db, tenant) {
@@ -140,7 +144,7 @@ export default handler({
       if (which !== 'pending' && which !== 'recent') throw new HttpError(400, 'Ask for pending or recent fees.');
       return json(res, 200, { fees: await listFees(tenant, user, which), canReview: canReviewFees(user) });
     }
-    const { policy, pay } = await stored(tenant);
+    const { policy, pay, chairs } = await stored(tenant);
     const chair = await chairOf(user);
     const { rows } = await query(
       `SELECT ${STYLIST_ROW}, (u.stripe_account_id IS NOT NULL) AS has_account
@@ -165,6 +169,8 @@ export default handler({
     return json(res, 200, {
       policy: policy || EMPTY_POLICY,
       policyActive: policyFrom(policy) !== null,
+      // Each chair's own fee and login: the desk's line and its policyFee.
+      chairs,
       canEdit: canManageTeam(user),
       canReview: canReviewFees(user),
       chargesReady: cardFeesOn(),

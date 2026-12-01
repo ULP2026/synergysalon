@@ -129,8 +129,8 @@ test('the client step offers the card on file with its confirm tick, or a card l
   // The tick names the card, the fee and the window from the policy that
   // will be stored, and the booking carries that policy's version.
   assert.match(body('cofConsentLine'),
-    /Client confirmed the card ending \$\{card\.last4\} and agreed to the \$\{finMoney\(p\.feeCents\)\} no-show fee \(\$\{p\.windowHours\}-hour cancellation window\)/);
-  assert.match(body('paintBookCof'), /cofConsentLine\(card\)/);
+    /Client confirmed the card ending \$\{card\.last4\} and agreed to the \$\{finMoney\(cofFeeFor\(slug\)\)\} no-show fee \(\$\{p\.windowHours\}-hour cancellation window\)/);
+  assert.match(body('paintBookCof'), /cofConsentLine\(card, \$\('bookStylist'\)\.value\)/);
   assert.match(body('bookCofBody'), /policyVersion: cofPolicyVersion\(\)/);
   assert.ok(pane.includes('Send card link'));
   assert.match(body('paintBookCof'), /Card on file: \$\{cardLabel\(card\)\}/);
@@ -324,4 +324,41 @@ test("Karen's guide knows the screens", () => {
   assert.ok(APP_GUIDE.includes('Stylist pay'));
   assert.ok(APP_GUIDE.includes('Client confirmed the card ending 4242 and agreed to the $25.00 no-show fee (24-hour cancellation window)'));
   assert.ok(!/Luis/.test(APP_GUIDE), 'the guide names nobody for switching charges on');
+});
+
+// Luis, 2026-12-01: each stylist's own no-show fee, beside their prices;
+// none for a chair with no login (via Chief, same day).
+test("the no-show fee sits beside the prices, is read with them, and is not offered to a chair with no login", () => {
+  const work = html.slice(html.indexOf('<div class="mw-svc">'), html.indexOf('<div class="mw-hrs">'));
+  assert.ok(work.includes('id="memberNoShowFee"'), 'in the shared Services & pricing block (My Settings, Team, setup)');
+  assert.ok(work.includes('No-show &amp; late-cancel fee'));
+  assert.match(body('readServices'), /out\.noShowFee = \$\('memberNoShowFee'\)\.value\.trim\(\)/);
+  assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.value = /);
+  assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.placeholder = /);
+  assert.match(body('openMember'), /\$\('memberFeeWrap'\)\.hidden = Boolean\(noLogin\)/);
+  // The setup steps borrow it with the services, and give it back.
+  assert.match(html, /\$\('obSvcSlot'\)\.after\(\$\('memberFeeWrap'\)\)/);
+  assert.match(body('obSvcsHome'), /\$\('memberNotesWrap'\)\.after\(fee\)/);
+  assert.equal(es('No-show & late-cancel fee'), 'Tarifa por no presentarse o cancelar tarde');
+  // The owner's policy card says the salon's fee is only for who has not set one.
+  assert.ok(html.includes('Each stylist can set their own fee in their settings. This one is for anyone who has not.'));
+  assert.ok(es('Each stylist can set their own fee in their settings. This one is for anyone who has not.'));
+  assert.ok(es("Charged only after you confirm a no-show or a late cancel. Empty uses the salon's fee."), 'its help line has Spanish too');
+});
+
+test("the desk reads out, ticks and sends the stylist's own fee, and covers only chairs with a login", () => {
+  const { cofFeeFor, cofPolicyCovers } = lift(['cofFeeFor', 'cofPolicyCovers'],
+    `let moneyCfg = { policyActive: true, policy: { feeCents: 2500, windowHours: 24, stylists: null },
+       chairs: { a: { fee: 4000, login: true }, b: { fee: null, login: true }, c: { fee: 3000, login: false } } };
+     const bookStylistsFor = () => [{ slug: 'c' }, { slug: 'a' }];`);
+  assert.equal(cofFeeFor('a'), 4000);
+  assert.equal(cofFeeFor('b'), 2500);
+  assert.equal(cofPolicyCovers('a'), true);
+  assert.equal(cofPolicyCovers('c'), false, 'no login, never covered');
+  assert.equal(cofPolicyCovers('any'), true, 'first available can land on a covered chair');
+  assert.match(body('cofConsentLine'), /finMoney\(cofFeeFor\(slug\)\)/);
+  assert.match(body('bookCofBody'), /policyFee: cofFeeFor\(\$\('bookStylist'\)\.value\)/);
+  assert.match(body('paintBookCof'), /cofConsentLine\(card, \$\('bookStylist'\)\.value\)/);
+  assert.match(html, /policyFee: cofFeeFor\(karen\.stylist\)/);
+  assert.match(html, /policyFee: cofFeeFor\(a\.stylistSlug\)/);
 });
