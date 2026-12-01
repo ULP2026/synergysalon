@@ -117,7 +117,7 @@ export default handler({
         if (!card) throw new HttpError(400, 'This stylist needs a card on file.', 'CARD_NEEDED');
         if (card === 'saved') {
           await attachSavedCard(client, tenant, booked.id, {
-            source: 'saved_desk', confirmedBy: user.id, policyVersion: body.policyVersion,
+            source: 'saved_desk', confirmedBy: user.id, policyVersion: body.policyVersion, policyFee: body.policyFee,
           });
           return { ...booked, hold_until: null, cardSaved: true };
         }

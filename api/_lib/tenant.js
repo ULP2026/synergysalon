@@ -19,6 +19,7 @@
  */
 import { query } from './db.js';
 import { HttpError } from './http.js';
+import { NOSHOW_CHAIRS_SQL } from './noshow-chairs.js';
 
 async function bySlug(slug) {
   const { rows } = await query(
@@ -36,6 +37,8 @@ async function bySlug(slug) {
             -- 065: the no-show policy, null until the salon sets it; policyFor
             -- refuses a tenant read without it.
             to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
+            -- 069: each chair's own fee and whether it has a login (policyFor).
+            ${NOSHOW_CHAIRS_SQL} AS noshow_chairs,
             ghl_location_id, ghl_calendar_id
        FROM tenants WHERE slug = $1 AND active`,
     [slug],
@@ -64,6 +67,8 @@ async function byHost(host) {
             -- 065: the no-show policy, null until the salon sets it; policyFor
             -- refuses a tenant read without it.
             to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
+            -- 069: each chair's own fee and whether it has a login (policyFor).
+            ${NOSHOW_CHAIRS_SQL} AS noshow_chairs,
             ghl_location_id, ghl_calendar_id
        FROM tenants WHERE (host = $1 OR app_host = $1) AND active`,
     [host],
@@ -129,6 +134,8 @@ export async function tenantById(id) {
             -- 065: the no-show policy, null until the salon sets it; policyFor
             -- refuses a tenant read without it.
             to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
+            -- 069: each chair's own fee and whether it has a login (policyFor).
+            ${NOSHOW_CHAIRS_SQL} AS noshow_chairs,
             -- Karen's number, shown under Call Karen in the console; through
             -- to_jsonb so it reads as null before the column exists.
             to_jsonb(tenants) ->> 'karen_phone' AS karen_phone,

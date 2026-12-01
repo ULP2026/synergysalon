@@ -608,6 +608,8 @@ END $$`,
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_saved_at timestamptz`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_source text CHECK (card_source IN ('new','saved_code','saved_link','saved_desk'))`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_confirmed_by uuid`,
+  // 069: each stylist's own no-show fee in cents (Luis, 2026-12-01); null is the salon's.
+  `ALTER TABLE stylists ADD COLUMN IF NOT EXISTS noshow_fee_cents integer CHECK (noshow_fee_cents BETWEEN 50 AND 100000)`,
   `CREATE TABLE IF NOT EXISTS card_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL,

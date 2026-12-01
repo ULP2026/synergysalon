@@ -121,6 +121,25 @@ async function serviceIdsFor(client, tenantId, kinds, items = {}, ownerId = null
 }
 
 /**
+ * The stylist's own no-show fee (Luis, 2026-12-01), copied from what they
+ * typed beside their prices (`services.noShowFee`, dollars; servicesFrom
+ * cleans it) onto their chair, where every tenant load reads it
+ * (noshow-chairs.js). Empty clears it back to the salon's. Its own
+ * statement under a savepoint, so a database before 069 still saves the rest.
+ */
+async function keepNoShowFee(client, stylistId, services) {
+  if (!services || !Object.hasOwn(services, 'noShowFee')) return;
+  const cents = services.noShowFee == null ? null : Math.round(Number(services.noShowFee) * 100);
+  await client.query('SAVEPOINT noshow_fee');
+  try {
+    await client.query('UPDATE stylists SET noshow_fee_cents = $2::int WHERE id = $1', [stylistId, cents]);
+    await client.query('RELEASE SAVEPOINT noshow_fee');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT noshow_fee');
+  }
+}
+
+/**
  * Bring the booking side into line with one team member.
  *
  * `services` is the object the team dialog already sends: { cuts: { on, price } }.
@@ -171,6 +190,8 @@ export async function syncStylist(client, tenantId, user, { services, hours, tit
       [stylist.id, user.name, title == null ? null : String(title).slice(0, 120)],
     );
   }
+
+  await keepNoShowFee(client, stylist.id, services);
 
   // Services: replace wholesale. Working out the difference would save two
   // statements and cost the certainty that the table says what the switches say.
@@ -295,6 +316,7 @@ export async function syncStandalone(client, tenantId, stylistId, { services, ho
     } catch {
       await client.query('ROLLBACK TO SAVEPOINT details');
     }
+    await keepNoShowFee(client, stylistId, services);
   }
 
   const ids = await serviceIdsFor(client, tenantId, kinds, services?.items);

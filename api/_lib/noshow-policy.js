@@ -90,10 +90,27 @@ export function policyFor(tenant, stylistSlug) {
   if (!tenant || typeof tenant !== 'object' || !Object.hasOwn(tenant, 'noshow_policy')) {
     throw new Error('policyFor needs the tenant loaded with noshow_policy.');
   }
+  // Each chair's own fee and whether it has a login (`noshow_chairs`, loaded
+  // with the policy by tenant.js and withPolicy). Required for the same
+  // reason as the policy: missing, every chair would look covered at the
+  // salon's fee.
+  const chairs = tenant.noshow_chairs;
+  if (!Object.hasOwn(tenant, 'noshow_chairs') || !chairs || typeof chairs !== 'object') {
+    throw new Error('policyFor needs the tenant loaded with noshow_chairs.');
+  }
   const p = policyFrom(tenant?.noshow_policy);
   if (!p) return null;
   if (p.stylists && !p.stylists.includes(stylistSlug)) return null;
-  return p;
+  // No fee for a stylist until they have a login (Luis via Chief,
+  // 2026-12-01), and no owner workaround: such a chair is simply not
+  // covered, so it books with no card and nothing is ever flagged.
+  const chair = Object.hasOwn(chairs, stylistSlug) ? chairs[stylistSlug] : null;
+  if (!chair || chair.login !== true) return null;
+  // Each stylist's own fee (Luis, 2026-12-01), else the salon's. What a
+  // guest agrees to is kept on their booking, so a later change of either
+  // never reaches a booking already made.
+  const own = intIn(chair.fee, MIN_FEE_CENTS, 100000);
+  return own == null ? p : { ...p, feeCents: own };
 }
 
 const dollars = (cents) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));

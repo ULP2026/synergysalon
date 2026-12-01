@@ -15,6 +15,7 @@ import { shopFrom } from './config.js';
 import { hasColumn } from './db.js';
 import { claimHoldReleased, manageUrl, sendConfirmation, sendHoldReleased } from './email.js';
 import { mirrorToGoogle } from './google-mirror.js';
+import { NOSHOW_CHAIRS_SQL } from './noshow-chairs.js';
 import { consentText, isLateCancel, policyFor } from './noshow-policy.js';
 import { createCustomer, createSetupCheckout, getCheckoutSession, getSetupIntent } from './stripe.js';
 import { tenantById } from './tenant.js';
@@ -48,12 +49,18 @@ export function holdApplies(tenant, stylistSlug) {
  * read it as 'off'; asking the database here keeps them booking correctly.
  */
 export async function withPolicy(db, tenant) {
-  if (Object.hasOwn(tenant, 'noshow_policy')) return tenant;
+  if (Object.hasOwn(tenant, 'noshow_policy') && Object.hasOwn(tenant, 'noshow_chairs')) return tenant;
+  // The chairs' own fees and logins come with it (noshow-chairs.js): policyFor
+  // refuses one without the other.
   const { rows } = await db.query(
-    "SELECT to_jsonb(tenants) -> 'noshow_policy' AS p FROM tenants WHERE id = $1::uuid",
+    `SELECT to_jsonb(tenants) -> 'noshow_policy' AS p, ${NOSHOW_CHAIRS_SQL} AS chairs FROM tenants WHERE id = $1::uuid`,
     [tenant.id],
   );
-  return { ...tenant, noshow_policy: rows[0]?.p ?? null };
+  return {
+    ...tenant,
+    noshow_policy: Object.hasOwn(tenant, 'noshow_policy') ? tenant.noshow_policy : (rows[0]?.p ?? null),
+    noshow_chairs: rows[0]?.chairs ?? {},
+  };
 }
 
 /**
@@ -246,7 +253,8 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
   // made anew: each new one would otherwise hold the time a little longer,
   // and asking over and over would keep it off sale for ever.
   if (a.checkout_open && a.checkout_url) return { url: a.checkout_url };
-  const policy = holdApplies(tenant, a.stylist_slug);
+  // The policy and the chairs' own fees, whatever the caller loaded (withPolicy).
+  const policy = holdApplies(await withPolicy(db, tenant), a.stylist_slug);
   if (!policy) throw new Error('No no-show policy covers this stylist.');
 
   const customer = await customerFor(db, tenant, {

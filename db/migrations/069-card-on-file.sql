@@ -107,6 +107,9 @@ ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_saved_at timestamptz;
 -- How an appointment got its card, and who at the desk attached a saved one.
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_source text CHECK (card_source IN ('new','saved_code','saved_link','saved_desk'));
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_confirmed_by uuid;
+-- Each stylist's own no-show and late-cancel fee (Luis, 2026-12-01), in
+-- cents, copied from what they type beside their prices; null is the salon's.
+ALTER TABLE stylists ADD COLUMN IF NOT EXISTS noshow_fee_cents integer CHECK (noshow_fee_cents BETWEEN 50 AND 100000);
 -- Whose hold it is comes from main's booked_session_id (066): only the
 -- session that booked it is handed the way to finish the booking, so typing
 -- somebody else's email gets nothing of theirs.

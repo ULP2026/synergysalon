@@ -35,6 +35,7 @@ import { tenantForUser } from '../api/_lib/tenant.js';
 import appointmentRoute from '../api/appointment.js';
 import ticketRoute from '../api/staff/_routes/appointment.js';
 import bookRoute from '../api/staff/_routes/book.js';
+import profileRoute from '../api/staff/_routes/profile.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 takeTurnsWithCardFixtures();
@@ -110,7 +111,7 @@ function callRoute(route, url, body, method = 'POST', cookie = '') {
 
 async function cleanup(db) {
   const zzContacts = "SELECT id FROM contacts WHERE email LIKE 'zz-cof-d%' OR name LIKE 'ZZ Cof D%'";
-  const zzStylists = "SELECT id FROM stylists WHERE slug IN ('zz-cof-d', 'zz-cof-dn')";
+  const zzStylists = "SELECT id FROM stylists WHERE slug IN ('zz-cof-d', 'zz-cof-dn', 'zz-cof-dl')";
   const zzUsers = "SELECT id FROM staff_users WHERE email LIKE 'zz-cof-d%'";
   await db.query(`DELETE FROM card_codes WHERE contact_id IN (${zzContacts})
                      OR appointment_id IN (SELECT id FROM appointments WHERE stylist_id IN (${zzStylists}))`);
@@ -329,7 +330,7 @@ test("the desk: 'saved' needs the last 4 read back, a card it may use, and confi
     assert.equal(unconfirmed.status, 400);
     assert.equal(unconfirmed.body.code, 'CARD_NOT_CONFIRMED');
 
-    const refused = await desk(f, { ...base, contact: nowhere, cardConfirmed: true, policyVersion: 1, start: at(f.t, 10).toISO() });
+    const refused = await desk(f, { ...base, contact: nowhere, cardConfirmed: true, policyVersion: 1, policyFee: 2500, start: at(f.t, 10).toISO() });
     assert.equal(refused.status, 409, JSON.stringify(refused.body));
     assert.equal(refused.body.code, 'NO_SAVED_CARD');
     assert.match(refused.body.error, /card link/);
@@ -340,7 +341,7 @@ test("the desk: 'saved' needs the last 4 read back, a card it may use, and confi
     const unshown = await desk(f, { ...base, contact: withCard, cardConfirmed: true, start: at(f.t, 12).toISO() });
     assert.equal(unshown.status, 400);
     assert.equal(unshown.body.code, 'POLICY_NOT_SHOWN');
-    const ok = await desk(f, { ...base, contact: withCard, cardConfirmed: true, policyVersion: 1, start: at(f.t, 12).toISO() });
+    const ok = await desk(f, { ...base, contact: withCard, cardConfirmed: true, policyVersion: 1, policyFee: 2500, start: at(f.t, 12).toISO() });
     assert.equal(ok.status, 201, JSON.stringify(ok.body));
     assert.equal(ok.body.cardSaved, true);
     const a = await byRef(db, ok.body.ref);
@@ -538,7 +539,7 @@ test('the ticket: a held visit gets a fresh link or the card on file, and only i
     assert.equal(unconfirmed.status, 400);
     assert.equal(unconfirmed.body.code, 'CARD_NOT_CONFIRMED');
 
-    const saved = await ticket(f, { ref, action: 'card-saved', cardConfirmed: true, policyVersion: 1 });
+    const saved = await ticket(f, { ref, action: 'card-saved', cardConfirmed: true, policyVersion: 1, policyFee: 2500 });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const a = await byRef(db, ref);
     assert.equal(a.hold_until, null);
@@ -657,24 +658,24 @@ test('the desk and the ticket: a policy changed between showing it and booking i
     // The owner raises the fee after the desk read out version 1.
     await db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid',
       [f.t.id, JSON.stringify({ ...POLICY, feeCents: 4000, version: 2 })]);
-    const base = { service: 'womens-cut', stylist: SLUG, contact: c, card: 'saved', cardConfirmed: true, policyVersion: 1 };
+    const base = { service: 'womens-cut', stylist: SLUG, contact: c, card: 'saved', cardConfirmed: true, policyVersion: 1, policyFee: 2500 };
     const stale = await desk(f, { ...base, start: at(f.t, 11).toISO() });
     assert.equal(stale.status, 409, JSON.stringify(stale.body));
     assert.equal(stale.body.code, 'POLICY_CHANGED');
     const { rows } = await db.query('SELECT 1 FROM appointments WHERE contact_id = $1', [c]);
     assert.equal(rows.length, 0, 'the booking went with the refusal');
-    const fresh = await desk(f, { ...base, policyVersion: 2, start: at(f.t, 11).toISO() });
+    const fresh = await desk(f, { ...base, policyVersion: 2, policyFee: 4000, start: at(f.t, 11).toISO() });
     assert.equal(fresh.status, 201, JSON.stringify(fresh.body));
     assert.equal((await byRef(db, fresh.body.ref)).policy.feeCents, 4000, 'what was read out is what is stored');
 
     // The ticket's Use saved card, likewise.
     const held = await desk(f, { contact: c, service: 'womens-cut', stylist: SLUG, start: at(f.t, 14).toISO(), card: 'link' });
     assert.equal(held.status, 201, JSON.stringify(held.body));
-    const old = await ticket(f, { ref: held.body.ref, action: 'card-saved', cardConfirmed: true, policyVersion: 1 });
+    const old = await ticket(f, { ref: held.body.ref, action: 'card-saved', cardConfirmed: true, policyVersion: 1, policyFee: 2500 });
     assert.equal(old.status, 409);
     assert.equal(old.body.code, 'POLICY_CHANGED');
     assert.equal((await byRef(db, held.body.ref)).card_pm_id, null);
-    assert.equal((await ticket(f, { ref: held.body.ref, action: 'card-saved', cardConfirmed: true, policyVersion: 2 })).status, 200);
+    assert.equal((await ticket(f, { ref: held.body.ref, action: 'card-saved', cardConfirmed: true, policyVersion: 2, policyFee: 4000 })).status, 200);
   } finally {
     setStripeTransport(null);
     box.restore();
@@ -704,6 +705,89 @@ test('the ticket never sends a card link for a visit that has started', { skip }
     const late = await ticket(f, { ref: r.body.ref, action: 'card-link' });
     assert.equal(late.status, 409, JSON.stringify(late.body));
     assert.equal(late.body.code, 'VISIT_STARTED');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restore(db, f);
+    await cleanup(db);
+  }
+});
+
+// Luis, 2026-12-01: each stylist sets their own no-show fee "just like they
+// set a price"; and (via Chief) no fee for a stylist until they have a login.
+test("each stylist's own fee: saved with their prices, used for new bookings, kept by those already made", { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const f = await setup(db);
+  try {
+    noStripe();
+    const c = await client(db, f.t, { email: 'zz-cof-dfc@example.com', card: true, cardEmail: 'zz-cof-dfc@example.com' });
+    const saved = { contact: c, service: 'womens-cut', stylist: SLUG, card: 'saved', cardConfirmed: true, policyVersion: 1 };
+    // The policy is stored on a booking when its card is attached: at once
+    // for a saved card at the desk.
+    const before = await desk(f, { ...saved, policyFee: 2500, start: at(f.t, 9).toISO() });
+    assert.equal(before.status, 201, JSON.stringify(before.body));
+    assert.equal((await byRef(db, before.body.ref)).policy.feeCents, 2500, "the salon's fee while theirs is not set");
+
+    const mineCookie = await sessionFor(f.mine.user);
+    const put = await callRoute(profileRoute, '/api/staff/profile', { services: { cuts: { on: true }, noShowFee: '40' } }, 'PATCH', mineCookie);
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    const { rows: [onChair] } = await db.query('SELECT noshow_fee_cents FROM stylists WHERE id = $1', [f.mine.stylistId]);
+    assert.equal(onChair.noshow_fee_cents, 4000, 'copied onto their chair');
+
+    // The desk read out the salon's $25: refused, as for any policy change.
+    const stale = await desk(f, { ...saved, policyFee: 2500, start: at(f.t, 11).toISO() });
+    assert.equal(stale.status, 409, JSON.stringify(stale.body));
+    assert.equal(stale.body.code, 'POLICY_CHANGED');
+    const unsaid = await desk(f, { ...saved, start: at(f.t, 11).toISO() });
+    assert.equal(unsaid.status, 400, 'the fee read out must be sent too');
+    assert.equal(unsaid.body.code, 'POLICY_NOT_SHOWN');
+    const after = await desk(f, { ...saved, policyFee: 4000, start: at(f.t, 11).toISO() });
+    assert.equal(after.status, 201, JSON.stringify(after.body));
+    const b = await byRef(db, after.body.ref);
+    assert.equal(b.policy.feeCents, 4000, 'their own fee from now on');
+    assert.match(b.policy.consent, /charges \$40 if you miss/);
+    assert.equal((await byRef(db, before.body.ref)).policy.feeCents, 2500, 'a booking already made keeps what was agreed');
+
+    // Emptied, it is the salon's again.
+    await callRoute(profileRoute, '/api/staff/profile', { services: { cuts: { on: true }, noShowFee: '' } }, 'PATCH', mineCookie);
+    const { rows: [cleared] } = await db.query('SELECT noshow_fee_cents FROM stylists WHERE id = $1', [f.mine.stylistId]);
+    assert.equal(cleared.noshow_fee_cents, null);
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restore(db, f);
+    await cleanup(db);
+  }
+});
+
+test('a chair with no login is never covered: it books with no card and no fee, whatever the policy lists', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const f = await setup(db);
+  try {
+    noStripe();
+    const { rows: [s] } = await db.query(
+      `INSERT INTO stylists (tenant_id, slug, name, active, service_details)
+       VALUES ($1, 'zz-cof-dl', 'Zzlogin Nobody', true, '{"lunch": false}'::jsonb) RETURNING id`, [f.t.id]);
+    await db.query(`INSERT INTO stylist_services (stylist_id, service_id)
+                    SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [s.id, f.t.id]);
+    for (let d = 0; d <= 6; d += 1) {
+      await db.query("INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1, $2, '07:00', '21:00')", [s.id, d]);
+    }
+    await db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid', [f.t.id, JSON.stringify({ ...POLICY, stylists: null })]);
+    const r = await desk(f, { name: 'ZZ Cof D Nologin', email: 'zz-cof-dnl@example.com', service: 'womens-cut', stylist: 'zz-cof-dl', start: at(f.t, 10).toISO() });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.ok(!r.body.cardRequired, 'no card asked');
+    const a = await byRef(db, r.body.ref);
+    assert.equal(a.hold_until, null, 'booked outright, not held for a card');
+    assert.equal(a.policy, null, 'nothing agreed, so nothing can ever be charged');
   } finally {
     setStripeTransport(null);
     box.restore();

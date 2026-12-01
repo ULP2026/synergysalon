@@ -275,14 +275,16 @@ const SOURCES = ['saved_code', 'saved_link', 'saved_desk'];
  * to. One guarded UPDATE, so it races safely with releaseExpiredHolds and
  * with a card being saved at Stripe for the same booking.
  */
-export async function attachSavedCard(q, tenant, appointmentId, { source, confirmedBy = null, policyVersion = null }) {
+export async function attachSavedCard(q, tenant, appointmentId, { source, confirmedBy = null, policyVersion = null, policyFee = null }) {
   if (!SOURCES.includes(source)) throw new Error(`unknown card source ${source}`);
   const desk = source === 'saved_desk';
   if (desk && !confirmedBy) throw new Error('A card used at the desk needs the login that confirmed it.');
   // At the desk the client agrees out loud to the fee and window the screen
   // showed, so that is the policy that must be stored: shown one version and
-  // stored another would be an agreement nobody made.
-  if (desk && !Number.isInteger(policyVersion)) {
+  // stored another would be an agreement nobody made. The fee is said with
+  // the version because each stylist has their own (Luis, 2026-12-01): a
+  // stylist's change does not move the salon's version.
+  if (desk && (!Number.isInteger(policyVersion) || !Number.isInteger(policyFee))) {
     throw new HttpError(400, 'Read the no-show fee and window to the client, then confirm again.', 'POLICY_NOT_SHOWN');
   }
   const released = () => (desk
@@ -312,7 +314,7 @@ export async function attachSavedCard(q, tenant, appointmentId, { source, confir
       : new HttpError(409, 'There is no card on file to use. Please add a new card.', 'NO_SAVED_CARD');
   }
   const policy = holdApplies(salon, a.stylist_slug);
-  if (desk && (!policy || policy.version !== policyVersion)) {
+  if (desk && (!policy || policy.version !== policyVersion || policy.feeCents !== policyFee)) {
     throw new HttpError(409, 'The no-show policy changed since this was shown. Read the new fee and window to the client and confirm again.', 'POLICY_CHANGED');
   }
   const text = policy ? consentText(policy, tenant.name) : null;
@@ -334,8 +336,8 @@ export async function attachSavedCard(q, tenant, appointmentId, { source, confir
  * after the commit, so a refused email cannot undo a confirmed booking) and
  * the stylist's Google copy.
  */
-export async function useSavedCard(db, tenant, appointmentId, { source, confirmedBy = null, policyVersion = null }) {
-  await inTransaction(db, (q) => attachSavedCard(q, tenant, appointmentId, { source, confirmedBy, policyVersion }));
+export async function useSavedCard(db, tenant, appointmentId, { source, confirmedBy = null, policyVersion = null, policyFee = null }) {
+  await inTransaction(db, (q) => attachSavedCard(q, tenant, appointmentId, { source, confirmedBy, policyVersion, policyFee }));
   const appt = await appointmentForEmail(db, appointmentId).catch(() => null);
   if (appt) {
     await sendConfirmation(appt, tenant).catch((err) => console.error('confirmation email failed for', appt.ref, err.message));

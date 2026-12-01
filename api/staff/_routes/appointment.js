@@ -692,7 +692,7 @@ export async function cardAction(tenant, user, ref, action, body, origin) {
     if (body.cardConfirmed !== true) {
       throw new HttpError(400, 'Confirm the card and the no-show fee with the client first.', 'CARD_NOT_CONFIRMED');
     }
-    await useSavedCard(pool(), tenant, a.id, { source: 'saved_desk', confirmedBy: user.id, policyVersion: body.policyVersion });
+    await useSavedCard(pool(), tenant, a.id, { source: 'saved_desk', confirmedBy: user.id, policyVersion: body.policyVersion, policyFee: body.policyFee });
     return { ref, action, status: 'booked', cardSaved: true };
   }
   // Held again for as long as a desk booking's, but never past the start

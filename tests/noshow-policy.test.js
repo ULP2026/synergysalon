@@ -24,11 +24,34 @@ test('policyFrom: the window defaults to 24 hours and a valid policy keeps its v
   assert.equal(policyFrom({ on: true, feeCents: 2500 }).stylists, null);
 });
 
+const ON_25 = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: null, version: 1 };
+
 test('policyFor reads the tenant and respects the stylist list', () => {
-  const tenant = { noshow_policy: { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: ['zz-a'], version: 1 } };
+  const tenant = { noshow_policy: { ...ON_25, stylists: ['zz-a'] }, noshow_chairs: { 'zz-a': { login: true }, 'zz-b': { login: true } } };
   assert.equal(policyFor(tenant, 'zz-a').feeCents, 2500);
   assert.equal(policyFor(tenant, 'zz-b'), null);
-  assert.equal(policyFor({ noshow_policy: null }, 'zz-a'), null);
+  assert.equal(policyFor({ noshow_policy: null, noshow_chairs: {} }, 'zz-a'), null);
+});
+
+// Luis, 2026-12-01: each stylist sets their own fee; the salon's is for
+// anyone who has not.
+test("policyFor charges the stylist's own fee, else the salon's", () => {
+  const tenant = { noshow_policy: ON_25, noshow_chairs: { 'zz-a': { fee: 4000, login: true }, 'zz-b': { fee: null, login: true } } };
+  assert.equal(policyFor(tenant, 'zz-a').feeCents, 4000);
+  assert.equal(policyFor(tenant, 'zz-b').feeCents, 2500);
+  assert.match(consentText(policyFor(tenant, 'zz-a'), 'Synergy Salon'), /charges \$40 if you miss/);
+});
+
+// Luis via Chief, 2026-12-01: no fee for a stylist until they have a login,
+// and no owner workaround.
+test('policyFor covers no chair without a login, whatever the stylist list says', () => {
+  const tenant = { noshow_policy: ON_25, noshow_chairs: { 'zz-a': { fee: 4000, login: false } } };
+  assert.equal(policyFor(tenant, 'zz-a'), null);
+  assert.equal(policyFor(tenant, 'zz-unknown'), null);
+});
+
+test('policyFor fails loud on a tenant loaded without its chairs', () => {
+  assert.throws(() => policyFor({ noshow_policy: ON_25 }, 'zz-a'), /noshow_chairs/);
 });
 
 test('policyFor fails loud on a tenant loaded without its policy', () => {

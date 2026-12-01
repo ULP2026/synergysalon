@@ -45,3 +45,15 @@ test('the team form keeps a service\'s parts and No break', () => {
   assert.deepEqual(s.items.balayage, { on: true, duration: 120, noBreak: true });
   assert.throws(() => servicesFrom({ items: { balayage: { break: 30 } } }), /Start and a Finish around its Break/);
 });
+
+// Luis, 2026-12-01: each stylist's own no-show and late-cancel fee, typed
+// like a price, beside their prices.
+test('servicesFrom keeps a no-show fee in dollars, at least $0.50 and at most $1,000', () => {
+  assert.equal(servicesFrom({ noShowFee: '30' }).noShowFee, 30);
+  assert.equal(servicesFrom({ noShowFee: 27.505 }).noShowFee, 27.51);
+  assert.equal(servicesFrom({ noShowFee: '' }).noShowFee, null);
+  assert.equal(servicesFrom({}).noShowFee, null);
+  assert.throws(() => servicesFrom({ noShowFee: 0.25 }), /no-show fee is at least \$0\.50 and no more than \$1,000/);
+  assert.throws(() => servicesFrom({ noShowFee: 1001 }), /no-show fee/);
+  assert.throws(() => servicesFrom({ noShowFee: 'abc' }), /no-show fee/);
+});
