@@ -324,6 +324,12 @@ test("Karen's guide knows the screens", () => {
   assert.ok(APP_GUIDE.includes('Stylist pay'));
   assert.ok(APP_GUIDE.includes('Client confirmed the card ending 4242 and agreed to the $25.00 no-show fee (24-hour cancellation window)'));
   assert.ok(!/Luis/.test(APP_GUIDE), 'the guide names nobody for switching charges on');
+  // She explains the app as it is now (2026-12-01): each stylist's own fee,
+  // none without a login, the stylist alone deciding, and the alert.
+  assert.ok(APP_GUIDE.includes('No-show & late-cancel fee'), "the stylist's own fee box");
+  assert.ok(APP_GUIDE.includes('has no fee until they have a login'));
+  assert.ok(APP_GUIDE.includes('The stylist whose client it is decides the fee'));
+  assert.ok(APP_GUIDE.includes('Is this a no-show?'));
 });
 
 // Luis, 2026-12-01: each stylist's own no-show fee, beside their prices;
