@@ -383,6 +383,9 @@ test("the desk: 'link' holds 23 hours and emails one link that only adds a new c
     assert.equal(a.status, 'booked');
     assert.equal(a.card_pm_id, null);
     assert.ok(Math.abs(a.hold_min - 1380) < 2, `held 23 hours (${a.hold_min} min)`);
+    const { rows: [sentAt] } = await db.query(
+      'SELECT card_link_sent_at > now() - interval \'1 minute\' AS just FROM appointments WHERE ref = $1', [r.body.ref]);
+    assert.equal(sentAt.just, true, 'the link sent at booking is recorded, for the resend wait');
 
     const links = linkMails(box);
     assert.equal(box.mails.length, 1, 'one email, and no confirmation yet');
@@ -512,6 +515,14 @@ test('the ticket: a held visit gets a fresh link or the card on file, and only i
     const elsewhere = await ticket(f, { ref, action: 'card-link' }, f.otherCookie);
     assert.equal(elsewhere.status, 404, 'another chair does not see it');
     assert.equal((await ticket(f, { ref, action: 'card-saved', cardConfirmed: true }, f.otherCookie)).status, 404);
+
+    // The link sent at booking starts the ten minutes too: pressing Send
+    // card link straight after booking would text or email the client twice.
+    const first = await ticket(f, { ref, action: 'card-link' });
+    assert.equal(first.status, 409, 'the link sent at booking counts');
+    assert.equal(first.body.code, 'LINK_RECENT');
+    assert.equal(linkMails(box).length, 1);
+    await db.query("UPDATE appointments SET card_link_sent_at = now() - interval '11 minutes' WHERE ref = $1", [ref]);
 
     const again = await ticket(f, { ref, action: 'card-link' });
     assert.equal(again.status, 200, JSON.stringify(again.body));

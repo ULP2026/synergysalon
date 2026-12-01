@@ -436,6 +436,12 @@ export async function sendCardLink(db, tenant, appointmentId, { origin = shopFro
     console.error('card link not sent for', a.ref, to.channel, err.message);
     return { ...out, sent: false, reason: 'failed' };
   }
+  // Every link that went counts towards the ticket's ten-minute wait
+  // (appointment.js), the one sent at booking by the desk or Karen
+  // included: without it, Send card link straight after booking messaged
+  // the client twice. A failed send is not marked, so it can be tried again.
+  await db.query('UPDATE appointments SET card_link_sent_at = now() WHERE id = $1::uuid', [a.id])
+    .catch((err) => console.error('card link time not kept for', a.ref, err.message));
   return { ...out, sent: true };
 }
 
