@@ -127,6 +127,7 @@ test('a booking under the policy is held, sends no confirmation, and replies wit
     assert.equal(r.body.cardRequired, true);
     assert.match(r.body.cardUrl, MANAGE_CHOOSE);
     assert.ok(r.body.ref, 'the time is held under a reference');
+    assert.equal(r.body.stylistSlug, SLUG, 'who was booked, so the page can say their own fee');
 
     const a = await appt(db, 'zz-cof-held@example.com');
     assert.equal(a.status, 'booked', 'a hold is an ordinary booked row, so the constraint protects it');

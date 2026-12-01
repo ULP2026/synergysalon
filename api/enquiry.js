@@ -52,7 +52,7 @@ import { tenantForRequest } from './_lib/tenant.js';
  */
 async function bookingByRef(tenantId, ref) {
   const { rows } = await query(
-    `SELECT a.id, a.ref, a.starts_at, a.duration_min, a.contact_id, a.manage_token, s.name AS stylist_name,
+    `SELECT a.id, a.ref, a.starts_at, a.duration_min, a.contact_id, a.manage_token, s.name AS stylist_name, s.slug AS stylist_slug,
             -- 069: through to_jsonb, so this reads before the columns exist.
             to_jsonb(a) ->> 'hold_until' AS hold_until, to_jsonb(a) ->> 'card_pm_id' AS card_pm_id,
             to_jsonb(a) ->> 'booked_session_id' AS booked_session_id,
@@ -659,6 +659,10 @@ export default handler({
       saved: Boolean(result.contactId),
       ref: someoneElses ? null : (result.booked?.ref ?? result.already ?? null),
       stylist: appt?.stylist_name ?? null,
+      // Who was booked, as the website names stylists, so "first available"
+      // can show that stylist's own no-show words (consentBy). Public: the
+      // booking page lists every stylist.
+      stylistSlug: appt?.stylist_slug ?? null,
       startsAt: appt?.starts_at ?? null,
       // Add to my Calendar on the website's confirmation (2026-11-07): the
       // confirmation email's own link, so the two never disagree on the time.

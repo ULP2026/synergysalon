@@ -37,6 +37,7 @@ import ticketRoute from '../api/staff/_routes/appointment.js';
 import bookRoute from '../api/staff/_routes/book.js';
 import moneyRoute from '../api/staff/_routes/money.js';
 import profileRoute from '../api/staff/_routes/profile.js';
+import { listStandalone } from '../api/_lib/roster.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 takeTurnsWithCardFixtures();
@@ -787,12 +788,52 @@ test('a chair with no login is never covered: it books with no card and no fee, 
       await db.query("INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1, $2, '07:00', '21:00')", [s.id, d]);
     }
     await db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid', [f.t.id, JSON.stringify({ ...POLICY, stylists: null })]);
+    // A front-desk login that only shares the chair's first name is not that
+    // stylist's login: no coverage, and no say over its fees (review, 2026-12-02).
+    await db.query(
+      `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at)
+       VALUES ($1, 'zz-cof-dl-desk@example.com', 'x', 'Zzlogin Frontdesk', 'front_desk', now())`, [f.t.id]);
     const r = await desk(f, { name: 'ZZ Cof D Nologin', email: 'zz-cof-dnl@example.com', service: 'womens-cut', stylist: 'zz-cof-dl', start: at(f.t, 10).toISO() });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.ok(!r.body.cardRequired, 'no card asked');
     const a = await byRef(db, r.body.ref);
     assert.equal(a.hold_until, null, 'booked outright, not held for a card');
     assert.equal(a.policy, null, 'nothing agreed, so nothing can ever be charged');
+  } finally {
+    setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restore(db, f);
+    await cleanup(db);
+  }
+});
+
+// Review, 2026-12-02: a chair matched by first name to an owner's login (as
+// Dina's bookable chair is to her Owner login) is that stylist's: covered,
+// and the Team window offers its fee box.
+test("a chair matched to the owner's login by first name is covered and offers its fee box", { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const box = mailbox();
+  const f = await setup(db);
+  try {
+    noStripe();
+    const { rows: [s] } = await db.query(
+      `INSERT INTO stylists (tenant_id, slug, name, active, service_details)
+       VALUES ($1, 'zz-cof-dl', 'ZZ Ownerchair', true, '{"lunch": false}'::jsonb) RETURNING id`, [f.t.id]);
+    await db.query(`INSERT INTO stylist_services (stylist_id, service_id)
+                    SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [s.id, f.t.id]);
+    for (let d = 0; d <= 6; d += 1) {
+      await db.query("INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1, $2, '07:00', '21:00')", [s.id, d]);
+    }
+    await db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid', [f.t.id, JSON.stringify({ ...POLICY, stylists: null })]);
+    const listed = (await listStandalone(db, f.t.id)).find((x) => x.id === `st_${s.id}`);
+    assert.equal(listed.noLogin, true, 'no login linked');
+    assert.equal(listed.feeLogin, true, "but the owner's own chair, so it has a fee box");
+    const r = await desk(f, { name: 'ZZ Cof D Ownerclient', email: 'zz-cof-doc@example.com', service: 'womens-cut', stylist: 'zz-cof-dl', start: at(f.t, 10).toISO() });
+    assert.equal(r.status, 400, 'covered: a card is needed');
+    assert.equal(r.body.code, 'CARD_NEEDED');
   } finally {
     setStripeTransport(null);
     box.restore();

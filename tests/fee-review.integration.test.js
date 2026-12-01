@@ -283,6 +283,37 @@ test("the owner sees every fee but decides none: approve and waive are the styli
   });
 });
 
+// Review, 2026-12-02: a stylist who has left has no login, so nobody can
+// decide their clients' waiting fees. The owner or an admin may waive one
+// (it charges nothing), never approve it.
+test("a fee nobody can decide any more (the stylist left) can be waived by the owner, never approved", { skip }, async () => {
+  await withFixtures(async (db, f, state) => {
+    stripe(state, succeeded);
+    const fee = await feeOn(db, f, f.r2);
+    // As removing someone does: the login goes, the chair is switched off.
+    await db.query('UPDATE stylists SET staff_user_id = NULL, active = false, removed_at = now() WHERE id = $1', [f.r2]);
+    const row = (await list(f, 'owner')).body.fees.find((x) => x.id === fee.fee.id);
+    assert.equal(row.canDecide, false);
+    assert.equal(row.canWaive, true, 'nobody else can, so the owner may waive it');
+    const approve = await patch(f, 'owner', fee.fee.id, 'approve');
+    assert.equal(approve.status, 403, 'never approved by the owner');
+    assert.equal(piCalls(state).length, 0);
+    const waive = await patch(f, 'owner', fee.fee.id, 'waive');
+    assert.equal(waive.status, 200, JSON.stringify(waive.body));
+    assert.equal((await feeRow(db, fee.fee.id)).status, 'waived');
+  });
+});
+
+test("a fee its stylist can still decide is not the owner's to waive", { skip }, async () => {
+  await withFixtures(async (db, f, state) => {
+    stripe(state, succeeded);
+    const fee = await feeOn(db, f, f.r2);
+    const row = (await list(f, 'owner')).body.fees.find((x) => x.id === fee.fee.id);
+    assert.equal(row.canWaive, false);
+    assert.equal((await patch(f, 'owner', fee.fee.id, 'waive')).status, 403);
+  });
+});
+
 test('a manager reviews their own chair only; one with no chair sees none; the owner sees every fee', { skip }, async () => {
   await withFixtures(async (db, f, state) => {
     stripe(state, succeeded);

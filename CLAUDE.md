@@ -171,8 +171,11 @@ index.html` should be 0.
 
 **A former stylist is off the website** (asked for 2026-11-23), and since
 2026-12-01 she is not named anywhere in this repository (the salon's
-instruction, through Luis; `tests/former-stylist.test.js` checks every
-tracked file by the md5 of her first name, so not even the test names her). Her Team
+instruction, through Luis). `tests/former-stylist.test.js` checks every
+tracked file for the word it reads from `FORMER_STYLIST_WORD` or the
+git-ignored `.superpowers/sdd/former-stylist-word`, and skips without
+either; the word is never in the repository, not even as a hash (a hash of
+a short first name is reversed at once). Her Team
 card is gone (heading "Three Master-Level Stylists"), and the three cards
 sit centred at their old width: from 992px `repeat(3, calc((100% - 3rem)
 / 4))` with `justify-content:center`, and from 560 to 991px the third
@@ -183,16 +186,21 @@ Janette C.) in the JSON-LD, the static copy, the `reviews` array and the
 entry; and Riverview's "same stylist, for years" quote, now in the salon's
 own words. Her portrait `8f1a355d…webp` is deleted. An export brings all
 of it back: after one, `node --test tests/former-stylist.test.js` should pass.
-**And off the app** (same day, asked for): `REMOVE_FORMER_STYLIST_ONCE`
-(`api/_lib/former-stylists.js`, migration 065-former-stylist-removed, also
-in ensure-schema; her chair and login matched by the md5 of their slug and
-name) does
+**And off the app** (same day, asked for): a block in ensure-schema and
+migration 065 did
 what "Remove from team" does, once per database (the comment on
 `stylists.removed_at` is the marker, so a later re-add is not undone): her
 chair off and `removed_at`, its photo cleared, a login of hers (linked, or
 with her name, never an owner or admin) deleted with her own services
 switched off. Visits still to come stay on her removed chair, which Appt.
 Book shows as "Removed from team" with Move appointments for the owner.
+It has run on every database she was in (the live one, which previews
+share; the seed never creates her chair), so since 2026-12-02 the block is
+gone and `065-former-stylist-removed.sql` is a no-op: keeping it would have
+had a branch and the deployed code rewrite each other's marker on the
+shared database forever. Her removed chair row, older migration records,
+notes and Google copies in the live database still carry her name;
+clearing those is a deploy-time decision, not code.
 She is out of `GOOGLE_OPTIONAL_STYLISTS`, `stylist-photos.js`, the seed and
 Karen's guide; her two other portrait files are deleted. A client's
 stylist (`STYLIST_OF`, `contactDetail`) is now whoever they last booked

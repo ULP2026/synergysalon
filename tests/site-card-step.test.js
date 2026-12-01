@@ -66,7 +66,12 @@ test('the card step follows cardUrl, says to call on card_unavailable, and puts 
   assert.ok(block.includes(CARD_DOWN));
   assert.ok(block.includes('cardPolicy'), 'the policy comes from /api/services');
   // Each stylist's own fee (Luis, 2026-12-01): their words when they have their own.
-  assert.ok(block.includes('cardPolicy.consentBy[stylistSlug()]'), "the chosen stylist's own words");
+  // First available: once the server has booked someone, that stylist's own
+  // words (review, 2026-12-02), from any reply, keystroke saves included.
+  assert.ok(block.includes('cardPolicy.consentBy[stylistSlug() || bookedSlug]'), "the chosen or booked stylist's own words");
+  const sendFn = a.slice(a.indexOf('function send(complete, snap)'), a.indexOf('function later()'));
+  assert.ok(sendFn.indexOf('bookedSlug = res.d.stylistSlug') > 0
+    && sendFn.indexOf('bookedSlug = res.d.stylistSlug') < sendFn.indexOf('if (!complete) return;'), 'noted before the early return');
   assert.ok(block.includes('setInterval'), 'redrawn whenever the template drops it');
   // The hook runs before the popup is answered, so a held booking gets no
   // confetti: answering is what makes the popup say "booked".

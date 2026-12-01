@@ -341,7 +341,7 @@ test("the no-show fee sits beside the prices, is read with them, and is not offe
   assert.match(body('readServices'), /out\.noShowFee = \$\('memberNoShowFee'\)\.value\.trim\(\)/);
   assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.value = /);
   assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.placeholder = /);
-  assert.match(body('openMember'), /\$\('memberFeeWrap'\)\.hidden = Boolean\(noLogin\)/);
+  assert.match(body('openMember'), /\$\('memberFeeWrap'\)\.hidden = Boolean\(noLogin && !m\?\.feeLogin\)/);
   // The setup steps borrow it with the services, and give it back.
   assert.match(html, /\$\('obSvcSlot'\)\.after\(\$\('memberFeeWrap'\)\)/);
   assert.match(body('obSvcsHome'), /\$\('memberNotesWrap'\)\.after\(fee\)/);
@@ -381,6 +381,9 @@ test('Approve and Waive show only on a fee this person decides, and the card say
   const theirs = feeActs({ id: 'b', status: 'pending_review', canDecide: false, amountCents: 2500 });
   assert.doesNotMatch(theirs, /approve|waive/, "the owner sees it but it is not theirs");
   assert.doesNotMatch(feeActs({ id: 'c', status: 'failed', canDecide: false, amountCents: 2500 }), /retry/);
+  const orphan = feeActs({ id: 'e', status: 'pending_review', canDecide: false, canWaive: true, amountCents: 2500 });
+  assert.match(orphan, /data-fee-act="waive"/, "a departed stylist's fee: the owner may waive it");
+  assert.doesNotMatch(orphan, /approve/, 'but never approve it');
   assert.match(feeActs({ id: 'd', status: 'succeeded', canDecide: false, amountCents: 2500, refundedCents: 0 }), /data-fee-act="refund"/,
     'refunds are still the owner\'s');
   assert.ok(body('paintFeeCard').includes('The stylist decides each no-show fee for their own clients.'));

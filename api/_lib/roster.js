@@ -20,6 +20,7 @@
  */
 import { isAgency } from './auth.js';
 import { HttpError } from './http.js';
+import { stylistLoginSql } from './noshow-chairs.js';
 
 /** The switches in the team dialog are the service categories: Skin was
  *  added as a fifth on 2026-11-13 (Luis), for eyebrow and lip waxing. */
@@ -258,7 +259,10 @@ export async function listStandalone(client, tenantId) {
                  FROM stylist_services ss JOIN services v ON v.id = ss.service_id
                 WHERE ss.stylist_id = s.id), '[]'::jsonb) AS categories,
             -- Through to_jsonb so this still runs before migration 023.
-            to_jsonb(s) -> 'service_details' AS details
+            to_jsonb(s) -> 'service_details' AS details,
+            -- Whether it still has a login for fees: an owner's or admin's
+            -- matched by first name, as Dina's chair is (noshow-chairs.js).
+            EXISTS (SELECT 1 FROM staff_users u WHERE u.tenant_id = s.tenant_id AND ${stylistLoginSql('s', 'u')}) AS fee_login
        FROM stylists s
       WHERE s.tenant_id = $1 AND s.staff_user_id IS NULL
         -- A removed member's row has no login either, but it is history
@@ -271,6 +275,9 @@ export async function listStandalone(client, tenantId) {
   return rows.map((r) => ({
     id: `st_${r.id}`,
     noLogin: true,
+    // Its own no-show fee box shows in the Team window only then: no fee
+    // for a stylist until they have a login (Luis via Chief, 2026-12-01).
+    feeLogin: Boolean(r.fee_login),
     name: r.name,
     title: r.title || '',
     bookable: r.active,

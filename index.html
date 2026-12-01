@@ -279,6 +279,8 @@
   // shows then too. The template redraws the popup and drops anything added
   // to it, so, as with ss-bk-polish, the line is put back whenever it goes.
   var cardPolicy;   // undefined: not asked yet; null: no policy
+  // Who the server booked (enquiry.js stylistSlug): first available's stylist.
+  var bookedSlug = null;
   function askCardPolicy() {
     cardPolicy = null;
     fetch('/api/services').then(function (r) { return r.json(); }).then(function (d) {
@@ -306,7 +308,7 @@
     if (line.previousElementSibling !== foot) foot.insertAdjacentElement('afterend', line);
     // The chosen stylist's own fee when they have one (Luis, 2026-12-01);
     // the salon's words for first available, whose stylist is not known yet.
-    var words = (cardPolicy.consentBy && cardPolicy.consentBy[stylistSlug()]) || cardPolicy.consentText;
+    var words = (cardPolicy.consentBy && cardPolicy.consentBy[stylistSlug() || bookedSlug]) || cardPolicy.consentText;
     if (line.textContent !== words) line.textContent = words;
   }, 400);
   // ss-card-step:end
@@ -334,6 +336,7 @@
       return r.json().catch(function () { return {}; })
         .then(function (d) { return { ok: r.ok, d: d || {} }; });
     }).then(function (res) {
+      if (res.d && res.d.stylistSlug) bookedSlug = res.d.stylistSlug;
       if (!complete) return;
       var d = res.d;
       if (cardStep(res.ok, d)) return;

@@ -6,8 +6,8 @@
  * - `fee` is the stylist's own fee (Luis, 2026-12-01: each stylist sets it
  *   "just like they set a price"), copied onto their chair by roster.js;
  *   null means the salon's.
- * - `login` is chairLoginSql's: a chair linked to a login, or matched to one
- *   by first name as Dina's is. A chair with none is not covered at all (Luis
+ * - `login` is stylistLoginSql's: an active login linked to the chair, or an
+ *   owner or admin matched to it by first name, as Dina's is. A chair with none is not covered at all (Luis
  *   via Chief, 2026-12-01: no fee until that stylist has a login).
  *
  * Read through to_jsonb so a database before 069 answers with no fees.
@@ -15,9 +15,21 @@
  */
 import { chairLoginSql } from './google-busy.js';
 
+/**
+ * The chair's own login, for fees: the active login linked to it, or an
+ * owner or admin matched to it by first name (chairLoginSql), which is how
+ * Dina's bookable chair belongs to her Owner login (Owner logins get no
+ * chair of their own). Anyone else who only shares a first name is not
+ * that stylist (review, 2026-12-02): a front-desk "Kim" must not cover
+ * Kim's chair or decide its fees. Used for coverage here and for who
+ * decides a fee (fees.js).
+ */
+export const stylistLoginSql = (s = 's', u = 'u') => `(${u}.status = 'active' AND (${u}.id = ${s}.staff_user_id
+      OR (${u}.role IN ('owner', 'admin') AND ${chairLoginSql(s, u)})))`;
+
 export const NOSHOW_CHAIRS_SQL = `(
   SELECT coalesce(jsonb_object_agg(s.slug, jsonb_build_object(
            'fee', (to_jsonb(s) ->> 'noshow_fee_cents')::int,
-           'login', EXISTS (SELECT 1 FROM staff_users u WHERE ${chairLoginSql('s', 'u')}))), '{}'::jsonb)
+           'login', EXISTS (SELECT 1 FROM staff_users u WHERE u.tenant_id = s.tenant_id AND ${stylistLoginSql('s', 'u')}))), '{}'::jsonb)
     FROM stylists s
    WHERE s.tenant_id = tenants.id AND s.active AND (to_jsonb(s) ->> 'removed_at') IS NULL)`;

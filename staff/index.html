@@ -8606,6 +8606,9 @@ function feeActs(f) {
   if (f.canDecide) {
     if (f.status === 'pending_review') out.push(b('approve', 'Approve', true), b('waive', 'Waive'));
     if (f.status === 'failed' || f.status === 'requires_action') out.push(b('retry', 'Try again', true), b('waive', 'Waive'));
+  } else if (f.canWaive && ['pending_review', 'failed', 'requires_action'].includes(f.status)) {
+    // Nobody can decide it any more (the stylist left): the owner may only waive it.
+    out.push(b('waive', 'Waive'));
   }
   // Refund and Resend are the owner's and admins' (settlement.js), the same
   // people the server lets change the settings.
@@ -16569,7 +16572,9 @@ async function openMember(who) {
   }
   $('memberNotes').disabled = Boolean(viewOnly);
   $('memberNoShowFee').disabled = Boolean(viewOnly);
-  $('memberFeeWrap').hidden = Boolean(noLogin);
+  // A chair with no login has no fee; one matched to an owner's login (as
+  // Dina's is) does, so its box shows (`feeLogin`, roster.js).
+  $('memberFeeWrap').hidden = Boolean(noLogin && !m?.feeLogin);
   $('memberPic').disabled = Boolean(viewOnly || noLogin);
 
   $('memberCreate').classList.toggle('hidden', Boolean(m));
