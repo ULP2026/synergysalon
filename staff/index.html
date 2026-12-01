@@ -2963,6 +2963,14 @@
   .tkt-pay .chip { white-space: normal; text-align: right; }
   /* Appt. Book: a visit held for the client's card. */
   .dg-ev.held { border-left-style: dashed; }
+  /* "Is this a no-show?": the grace minutes past the start, nobody checked in. */
+  .dg-ev.late, .cal-ev.late { box-shadow: inset 0 0 0 2px var(--warn); }
+  .dg-ev .ln.ns { color: var(--warn); font-weight: 700; font-size: .72rem; text-transform: uppercase; letter-spacing: .02em; }
+  .ns-list { list-style: none; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px;
+    background: color-mix(in srgb, var(--warn) 9%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+  .ns-list .ns-h { display: block; color: var(--warn); font-weight: 700; margin-bottom: 4px; }
+  .ns-list button { all: unset; cursor: pointer; display: flex; gap: 8px; width: 100%; padding: 4px 0; font-size: var(--fs-sm); }
+  .ns-list button:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; border-radius: 6px; }
   .dg-ev .ln.aw { font-weight: 650; color: #8a5a00; }
   .cal-ev span.aw { font-weight: 650; color: #ffd97a; opacity: 1; }
   :root[data-theme="dark"] .dg-ev .ln.aw { color: #f3d08b; }
@@ -6132,6 +6140,9 @@ const I18N_ES = {
   'Pay settings saved.': 'Configuración de pagos guardada.', 'Saved.': 'Guardado.',
   'Fees to review': 'Tarifas por revisar',
   'No-show & late-cancel fee': 'Tarifa por no presentarse o cancelar tarde',
+  'No-show?': '¿No se presentó?',
+  'Is this a no-show?': '¿Es una ausencia?',
+  'Not checked in yet, past the grace minutes. Mark a no-show if they did not come.': 'Aún sin registrar, pasados los minutos de gracia. Márcalo como ausencia si no vino.',
   'Each stylist can set their own fee in their settings. This one is for anyone who has not.': 'Cada estilista puede poner su propia tarifa en su configuración. Esta es para quien no la haya puesto.',
   "Charged only after you confirm a no-show or a late cancel. Empty uses the salon's fee.": 'Solo se cobra después de que confirmes que no se presentó o canceló tarde. Vacía, se usa la tarifa del salón.',
   'No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.':
@@ -9624,6 +9635,16 @@ function lineHtml(c) {
 }
 
 function upcomingHtml(h) {
+  // "Is this a no-show?" (Luis, 2026-12-01): today's visits nobody checked
+  // in, the grace minutes after their start (home.js), above what is next.
+  const ns = (h.noShows || []).length ? `<div class="ns-list" role="group" aria-label="Is this a no-show?">
+      <span class="ns-h">Is this a no-show?</span>
+      ${h.noShows.map((a) => `<button type="button" data-date="${esc(a.date)}" data-ref="${esc(a.ref)}">
+        <b>${esc(a.time)}</b><span>${esc(a.guestName)} · ${esc(a.service)} · with ${esc(a.stylist)}</span></button>`).join('')}
+    </div>` : '';
+  return ns + upcomingBody(h);
+}
+function upcomingBody(h) {
   if (!h.upcoming.length) {
     return emptyState({
       icon: 'calendar', title: 'Nothing coming up yet',
@@ -9682,7 +9703,7 @@ $('hmGrid').addEventListener('click', (e) => {
     renderHome();
     return;
   }
-  const up = e.target.closest('.coming button[data-date]');
+  const up = e.target.closest('.coming button[data-date], .ns-list button[data-date]');
   if (up && !homeEditing) {
     // Opens the appointment itself on Appt. Book, on its day, not just the
     // day: the Day view, because the window is opened from the day's data.
@@ -9936,8 +9957,10 @@ function dayCard(a, top, height, len = a.durationMin) {
   const cls = [height < DG_SHORT ? 'short' : '', a.checkedInAt && a.status === 'booked' ? 'here' : '',
     a.status === 'completed' ? 'done' : '', a.status === 'no_show' ? 'noshow' : '', canMove(a) ? 'dg-mv' : '',
     a.awaitingCard ? 'held' : ''].join(' ');
-  return `<button type="button" class="dg-ev ${cls}" data-ref="${esc(a.ref)}" style="top:${top}px;height:${height}px"
-      title="${esc(`${a.time} to ${a.endTime} · ${a.guestName} · ${a.service}${a.awaitingCard ? ' · Awaiting card' : ''}${canMove(a) ? ' · Drag to move' : ''}`)}">
+  const late = mayBeNoShow(a, Date.now(), diaryNoShowAfter);
+  return `<button type="button" class="dg-ev ${cls}${late ? ' late' : ''}" data-ref="${esc(a.ref)}" style="top:${top}px;height:${height}px"
+      title="${esc(`${a.time} to ${a.endTime} · ${a.guestName} · ${a.service}${a.awaitingCard ? ' · Awaiting card' : ''}${late ? ' · Is this a no-show?' : ''}${canMove(a) ? ' · Drag to move' : ''}`)}">
+    ${late ? '<span class="ln ns">No-show?</span>' : ''}
     <span class="tm">${cardTime(salonMinutes(a.startsAt), len)}</span>
     <span class="svc">${esc(a.service)}${len < a.durationMin ? ' · Start' : ''}</span>
     <b>${esc(a.guestName)}</b>
@@ -9975,13 +9998,28 @@ function canMove(a) {
   return a.status === 'booked';
 }
 
+/**
+ * "Is this a no-show?" (Luis, 2026-12-01): a visit still booked, nobody
+ * checked in, the salon's grace minutes after its start (diary.js and
+ * home.js send them as noShowAfterMin, 20 unless the salon set its own).
+ * Only a question on the card: a person marks the no-show, and the
+ * stylist decides any fee.
+ */
+function mayBeNoShow(a, now, afterMin) {
+  if (a.status !== 'booked' || a.checkedInAt) return false;
+  return now >= Date.parse(a.startsAt) + afterMin * 60000;
+}
+let diaryNoShowAfter = 20;
+
 function renderDiary(d) {
   diaryData = d;
+  diaryNoShowAfter = Number.isInteger(d.noShowAfterMin) ? d.noShowAfterMin : 20;
+  const lateN = d.appointments.filter((a) => mayBeNoShow(a, Date.now(), diaryNoShowAfter)).length;
   // Two short lines on the right of the toolbar's row (2026-11-03), the
   // date over the count, in the space that used to sit empty.
   // On the left under Today and the arrows since 2026-11-05: the date
   // written out ("Thursday, 5 November 2026") over the count.
-  paintWhen(longDate(d.date) || d.heading, `${apptCount(d.booked)}${d.arriving ? ` · ${d.arriving} still to arrive` : ''}`);
+  paintWhen(longDate(d.date) || d.heading, `${apptCount(d.booked)}${d.arriving ? ` · ${d.arriving} still to arrive` : ''}${lateN ? ` · ${lateN} may be no-show${lateN === 1 ? '' : 's'}` : ''}`);
 
   const live = d.appointments.filter((a) => a.status !== 'cancelled');
   const cancelled = d.appointments.filter((a) => a.status === 'cancelled');
@@ -11183,7 +11221,10 @@ function paintTicket(a) {
     mini.push(b('move', 'Move Appt.'));
     if (a.checkedInAt) mini.push(b('undo_check_in', 'Undo check-in'));
   }
-  $('adMini').innerHTML = mini.join('') + main;
+  // "Is this a no-show?" (Luis, 2026-12-01), over the buttons that answer it.
+  const late = mayBeNoShow(a, Date.now(), diaryNoShowAfter)
+    ? '<p class="note bad" style="flex-basis:100%;margin:0 0 6px">Not checked in yet, past the grace minutes. Mark a no-show if they did not come.</p>' : '';
+  $('adMini').innerHTML = late + mini.join('') + main;
   $('adDiv').hidden = !mini.length && !main;
   // Last, bottom left, as words: the one action here that cannot be undone.
   $('adActs').innerHTML = me?.user?.canAdmin ? '<button type="button" class="ad-del" data-ad="delete">Delete Ticket</button>' : '';
@@ -11883,7 +11924,8 @@ function renderWeekGrid(d, days, byDate) {
     const h = Math.max(22, (len / 60) * WK_HOUR - 5);
     const title = `${exactClock(s0)} to ${exactClock(s0 + len)} · ${a.guestName} · ${a.service}${part ? ` (${PART_LABEL[part.kind]})` : ''}${a.stylist ? ` with ${a.stylist}` : ''}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
     const pos = `top:${px(s0) + 1}px;height:${h}px;left:calc(${(lane / lanes) * 100}% + 3px);width:calc(${100 / lanes}% - 6px)`;
-    return `<button class="cal-ev wk-ev wkt-ev${off ? ' off' : ''}${a.awaitingCard ? ' held' : ''}${h < 44 ? ' short' : ''}${part ? ` wk-part ${part.kind}` : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
+    const late = (!part || part.kind === 'start') && mayBeNoShow(a, Date.now(), Number.isInteger(d.noShowAfterMin) ? d.noShowAfterMin : 20);
+    return `<button class="cal-ev wk-ev wkt-ev${off ? ' off' : ''}${late ? ' late' : ''}${a.awaitingCard ? ' held' : ''}${h < 44 ? ' short' : ''}${part ? ` wk-part ${part.kind}` : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
       style="${pos}" title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i><b>${part?.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)}${part ? ` · ${PART_LABEL[part.kind]}` : ''}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span>${a.awaitingCard && h >= 44 ? '<span class="aw">Awaiting card</span>' : ''}</button>`;
   };
   const cols = days.map((iso) => {

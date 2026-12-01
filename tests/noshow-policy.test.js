@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  arrangementFrom, consentText, isLateCancel, noShowFlagOpen, paySettingsFrom, paySettingsPatch, policyFor, policyFrom,
+  arrangementFrom, consentText, isLateCancel, noShowAfterMin, noShowFlagOpen, paySettingsFrom, paySettingsPatch, policyFor, policyFrom,
   policyPatch, storedPolicyFrom,
 } from '../api/_lib/noshow-policy.js';
 
@@ -154,4 +154,14 @@ test('the fee is at least 50 cents, the smallest Stripe charges', () => {
   assert.equal(storedPolicyFrom({ on: true, feeCents: 50 }).policy.feeCents, 50);
   assert.equal(policyFrom({ on: true, feeCents: 49, windowHours: 24 }), null, 'a stored fee below it is no policy');
   assert.equal(policyFrom({ on: true, feeCents: 50, windowHours: 24 }).feeCents, 50);
+});
+
+// Luis, 2026-12-01: after the grace minutes with no check-in, "Hey, is this
+// a no-show?". The policy's grace when it has one, else 20.
+test('noShowAfterMin is the policy grace minutes, else 20', () => {
+  assert.equal(noShowAfterMin(null), 20);
+  assert.equal(noShowAfterMin({ on: false, graceMin: 30 }), 30, 'said whether or not fees are on');
+  assert.equal(noShowAfterMin({ graceMin: 0 }), 0);
+  assert.equal(noShowAfterMin({ graceMin: 'x' }), 20);
+  assert.equal(noShowAfterMin({ graceMin: 999 }), 20);
 });

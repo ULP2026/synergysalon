@@ -120,6 +120,17 @@ export function consentText(policy, salonName) {
   return `To book, save a card. It is not charged now. ${salonName} charges $${dollars(policy.feeCents)} if you miss your appointment or cancel less than ${policy.windowHours} hours before it.`;
 }
 
+/**
+ * How many minutes after a visit's start, with nobody checked in, Appt. Book
+ * and Home ask "Is this a no-show?" (Luis, 2026-12-01): the salon's grace
+ * period, whether or not fees are switched on, else 20. Only a question: a
+ * person marks the no-show, and the stylist decides any fee.
+ */
+export function noShowAfterMin(raw) {
+  const g = raw && typeof raw === 'object' ? intIn(raw.graceMin, 0, 240) : null;
+  return g ?? 20;
+}
+
 /** A cancellation inside the window (exactly the window is still in time). */
 export function isLateCancel(startsAt, now, policy) {
   return startsAt.getTime() - now.getTime() < policy.windowHours * 3600000;

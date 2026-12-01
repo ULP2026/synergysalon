@@ -380,3 +380,29 @@ test('Approve and Waive show only on a fee this person decides, and the card say
   assert.ok(body('paintFeeCard').includes('The stylist decides each no-show fee for their own clients.'));
   assert.ok(es('The stylist decides each no-show fee for their own clients.'));
 });
+
+// Luis, 2026-12-01: a red "Is this a no-show?" once the grace minutes pass
+// with nobody checked in, on Appt. Book and on Home.
+test('"No-show?" shows only on a booked visit not checked in, once the grace minutes pass', () => {
+  const { mayBeNoShow } = lift(['mayBeNoShow']);
+  const start = Date.parse('2026-12-02T15:00:00Z');
+  const a = { status: 'booked', checkedInAt: null, startsAt: new Date(start).toISOString() };
+  const at = (min) => start + min * 60000;
+  assert.equal(mayBeNoShow(a, at(20), 20), true);
+  assert.equal(mayBeNoShow(a, at(19), 20), false);
+  assert.equal(mayBeNoShow({ ...a, checkedInAt: '2026-12-02T15:05:00Z' }, at(40), 20), false);
+  for (const status of ['completed', 'cancelled', 'no_show']) assert.equal(mayBeNoShow({ ...a, status }, at(40), 20), false, status);
+  assert.match(body('dayCard'), /mayBeNoShow\(a, Date\.now\(\), diaryNoShowAfter\)/);
+  assert.match(body('dayCard'), /No-show\?/);
+  assert.ok(es('No-show?'));
+  assert.ok(es('Is this a no-show?'));
+  // Home: today's visits that may be no-shows, above Coming up, each opening its ticket.
+  assert.match(body('upcomingHtml'), /h\.noShows/);
+  assert.match(html, /closest\('\.coming button\[data-date\], \.ns-list button\[data-date\]'\)/);
+  // The ticket says it over the buttons that answer it.
+  assert.ok(html.includes('Not checked in yet, past the grace minutes. Mark a no-show if they did not come.'));
+  assert.ok(es('Not checked in yet, past the grace minutes. Mark a no-show if they did not come.'));
+  // The count line and the Week grid say it too.
+  assert.match(body('renderDiary'), /may be no-show/);
+  assert.match(body('renderWeekGrid'), /mayBeNoShow\(a, Date\.now\(\)/);
+});

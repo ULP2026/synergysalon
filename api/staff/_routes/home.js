@@ -49,6 +49,7 @@ import {
   HttpError, handler, json, readJson,
 } from '../../_lib/http.js';
 import { chairIds, chairOf, clientInChairSql } from '../../_lib/scope.js';
+import { noShowAfterMin } from '../../_lib/noshow-policy.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { visitNameSql } from '../../_lib/visit.js';
 
@@ -275,6 +276,24 @@ export default handler({
     const dayTo = now.endOf('day').toISO();
     const since = now.minus({ days: 30 }).toISO();
     const mine = chairIds(await chairOf(user));
+    const { rows: [np] } = await query("SELECT to_jsonb(tenants) -> 'noshow_policy' AS p FROM tenants WHERE id = $1::uuid", [tenant.id]);
+    const afterMin = noShowAfterMin(np?.p);
+    // Today's visits nobody has checked in, the grace minutes after their
+    // start: "Is this a no-show?" (Luis, 2026-12-01). Within the person's
+    // own chair, as the rest of Home. Only a question; nothing is marked.
+    const noShows = await query(
+      `SELECT a.ref, a.starts_at, COALESCE(NULLIF(btrim(ct.name), ''), a.guest_name) AS guest_name,
+              s.name AS stylist, ${visitNameSql()} AS service
+         FROM appointments a
+         JOIN stylists s ON s.id = a.stylist_id
+         JOIN services v ON v.id = a.service_id
+         LEFT JOIN contacts ct ON ct.id = a.contact_id
+        WHERE a.tenant_id = $1::uuid AND a.status = 'booked' AND a.checked_in_at IS NULL
+          AND a.starts_at >= $2::timestamptz AND a.starts_at <= now() - make_interval(mins => $3::int) ${OWN(4)}
+        ORDER BY a.starts_at
+        LIMIT 20`,
+      [tenant.id, dayFrom, afterMin, mine],
+    );
 
     const [clients, today, upcoming, past, dash, appts30, booked] = await Promise.all([
       // Served is a visit that happened. Contacts the website saved for a
@@ -341,6 +360,16 @@ export default handler({
       newClients30: clients.rows[0].fresh,
       appts30: appts30.rows[0].n,
       today: { count: t.n, value: Number(t.cents) / 100, unpriced: t.unpriced },
+      noShowAfterMin: afterMin,
+      noShows: noShows.rows.map((r) => ({
+        ref: r.ref,
+        startsAt: r.starts_at,
+        date: DateTime.fromJSDate(new Date(r.starts_at)).setZone(zone).toISODate(),
+        time: DateTime.fromJSDate(new Date(r.starts_at)).setZone(zone).toFormat('h:mm a'),
+        guestName: r.guest_name,
+        service: r.service,
+        stylist: r.stylist,
+      })),
       upcoming: upcoming.rows.map((r) => {
         const at = DateTime.fromJSDate(new Date(r.starts_at)).setZone(zone);
         return {

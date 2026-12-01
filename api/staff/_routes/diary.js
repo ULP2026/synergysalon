@@ -37,6 +37,7 @@ import {
   HttpError, handler, json, readJson, requireDate, requireString,
 } from '../../_lib/http.js';
 import { chairLoginJoin, chairLoginSql, GOOGLE_CONNECTED_SQL } from '../../_lib/google-busy.js';
+import { noShowAfterMin } from '../../_lib/noshow-policy.js';
 import { salonWeek } from '../../_lib/salon-hours.js';
 import { chairIds, chairOf } from '../../_lib/scope.js';
 import { tenantForUser } from '../../_lib/tenant.js';
@@ -179,6 +180,9 @@ export default handler({
     const tenant = await tenantForUser(user);
     // A hold that ran out is gone from the book as it is opened.
     await releaseExpiredHolds({ query }, tenant.id).catch((err) => console.error('hold release failed', err.message));
+    // When a visit nobody checked in reads "No-show?" (Luis, 2026-12-01).
+    const { rows: [np] } = await query("SELECT to_jsonb(tenants) -> 'noshow_policy' AS p FROM tenants WHERE id = $1::uuid", [tenant.id]);
+    const afterMin = noShowAfterMin(np?.p);
 
     const url = new URL(req.url, 'http://localhost');
     const date = url.searchParams.get('date')
@@ -483,6 +487,9 @@ export default handler({
 
     return json(res, 200, {
       date,
+      // Minutes after a visit's start, with nobody checked in, before its
+      // card asks "No-show?" (noShowAfterMin).
+      noShowAfterMin: afterMin,
       blocks,
       hours,
       // The salon's working day (salon-hours.js): from the earliest anyone
