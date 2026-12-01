@@ -2,14 +2,30 @@
 import { websiteHours } from './_lib/hours.js';
 import { query } from './_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional } from './_lib/google-busy.js';
-import { consentText, policyFrom } from './_lib/noshow-policy.js';
+import { consentText, policyFor, policyFrom } from './_lib/noshow-policy.js';
 import { stylistPhoto } from './_lib/stylist-photos.js';
 import { handler, json } from './_lib/http.js';
 import { tenantForRequest } from './_lib/tenant.js';
 
+/**
+ * What the website says under Book Me Now!: who the policy covers (only
+ * chairs with a login, Luis via Chief 2026-12-01, so always a list now), the
+ * salon's words for "first available", and each covered stylist's own words
+ * where their fee is their own (Luis, 2026-12-01). The manage page and
+ * Stripe's page show the booked stylist's exact fee before any card is saved.
+ */
 function cardPolicyOf(tenant) {
   const policy = policyFrom(tenant.noshow_policy);
-  return policy ? { consentText: consentText(policy, tenant.name), stylists: policy.stylists } : null;
+  if (!policy) return null;
+  const stylists = [];
+  const consentBy = {};
+  for (const slug of Object.keys(tenant.noshow_chairs || {})) {
+    const own = policyFor(tenant, slug);
+    if (!own) continue;
+    stylists.push(slug);
+    if (own.feeCents !== policy.feeCents) consentBy[slug] = consentText(own, tenant.name);
+  }
+  return { consentText: consentText(policy, tenant.name), stylists, consentBy };
 }
 
 export default handler({

@@ -65,6 +65,8 @@ test('the card step follows cardUrl, says to call on card_unavailable, and puts 
   assert.ok(block.includes("'card_unavailable'"));
   assert.ok(block.includes(CARD_DOWN));
   assert.ok(block.includes('cardPolicy'), 'the policy comes from /api/services');
+  // Each stylist's own fee (Luis, 2026-12-01): their words when they have their own.
+  assert.ok(block.includes('cardPolicy.consentBy[stylistSlug()]'), "the chosen stylist's own words");
   assert.ok(block.includes('setInterval'), 'redrawn whenever the template drops it');
   // The hook runs before the popup is answered, so a held booking gets no
   // confetti: answering is what makes the popup say "booked".

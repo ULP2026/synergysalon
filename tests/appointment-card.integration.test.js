@@ -193,6 +193,22 @@ test('/api/services says which stylists the policy covers and what a guest agree
     const on = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
     assert.deepEqual(on.body.salon.cardPolicy.stylists, [SLUG]);
     assert.match(on.body.salon.cardPolicy.consentText, /\$25 if you miss your appointment or cancel less than 24 hours/);
+    assert.deepEqual(on.body.salon.cardPolicy.consentBy, {}, "nobody's own fee yet");
+
+    // Luis, 2026-12-01: the stylist's own fee, said for that stylist.
+    await db.query('UPDATE stylists SET noshow_fee_cents = 4000 WHERE slug = $1', [SLUG]);
+    const own = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
+    assert.match(own.body.salon.cardPolicy.consentBy[SLUG], /\$40 if you miss your appointment/);
+    assert.match(own.body.salon.cardPolicy.consentText, /\$25 if you miss/, "the salon's, for first available");
+
+    // Everyone covered: still only chairs with a login are listed.
+    const { rows: [nologin] } = await db.query(
+      `INSERT INTO stylists (tenant_id, slug, name, active) VALUES ($1, 'zz-cof-m-nologin', 'Zzlogin Nobody', true) RETURNING id`, [tenant.id]);
+    await restorePolicy(db, tenant.id, { ...POLICY, stylists: null });
+    const all = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
+    assert.ok(all.body.salon.cardPolicy.stylists.includes(SLUG));
+    assert.ok(!all.body.salon.cardPolicy.stylists.includes('zz-cof-m-nologin'), 'no login, no fee');
+    await db.query('DELETE FROM stylists WHERE id = $1', [nologin.id]);
     await restorePolicy(db, tenant.id, null);
     const off = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
     assert.equal(off.body.salon.cardPolicy, null);

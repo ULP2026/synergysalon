@@ -304,7 +304,10 @@
       line.style.cssText = 'margin:.625rem 0 0;font-size:.8125rem;line-height:1.45;color:#5b5b6b;text-align:center';
     }
     if (line.previousElementSibling !== foot) foot.insertAdjacentElement('afterend', line);
-    if (line.textContent !== cardPolicy.consentText) line.textContent = cardPolicy.consentText;
+    // The chosen stylist's own fee when they have one (Luis, 2026-12-01);
+    // the salon's words for first available, whose stylist is not known yet.
+    var words = (cardPolicy.consentBy && cardPolicy.consentBy[stylistSlug()]) || cardPolicy.consentText;
+    if (line.textContent !== words) line.textContent = words;
   }, 400);
   // ss-card-step:end
 
