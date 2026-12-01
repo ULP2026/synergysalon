@@ -140,8 +140,12 @@ async function dispatch(db, event) {
       const tenant = await salonOf(obj);
       return tenant ? confirmSetupIntent(db, tenant, obj.id) : 'ignored';
     }
+    // A bank that wants the client to approve an off-session charge fails it
+    // with authentication_required: that is Needs the client's bank, as the
+    // approve's own reply reads it (fees.js), not a plain Failed carrying
+    // Stripe's developer wording.
     case 'payment_intent.payment_failed':
-      return markFee(db, obj, 'failed');
+      return markFee(db, obj, obj?.last_payment_error?.code === 'authentication_required' ? 'requires_action' : 'failed');
     case 'payment_intent.requires_action':
       return markFee(db, obj, 'requires_action');
     // Each says what it did (settled, ignored, already, ...), for the log

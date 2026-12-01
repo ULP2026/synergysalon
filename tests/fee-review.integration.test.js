@@ -501,6 +501,31 @@ for (const [type, status, extra] of [
   });
 }
 
+test("payment_failed for a bank that wants the client's approval keeps the fee as Needs the client's bank", { skip }, async () => {
+  // Stripe sends payment_intent.payment_failed after an off-session charge
+  // the bank wants authenticated (test card 4000 0027 6000 3184), carrying
+  // last_payment_error.code authentication_required. The approve's own reply
+  // already reads that as requires_action (fees.js); the event must not then
+  // turn it into a plain Failed with Stripe's developer wording.
+  await withFixtures(async (db, f, state, box) => {
+    stripe(state, () => { throw new Error('socket hang up'); });
+    const { fee } = await feeOn(db, f, f.r1);
+    await patch(f, 'owner', fee.id, 'approve');
+    const w = await lostReplyEvent('evt_zz_cof_r_auth', 'payment_intent.payment_failed', 'pi_zz_cof_r_auth', metaOf(f, fee, 1), {
+      status: 'requires_payment_method',
+      last_payment_error: {
+        code: 'authentication_required',
+        message: 'This payment requires authentication. If the customer is off session, ask them to return to your application and complete the payment.',
+      },
+    });
+    assert.equal(w.status, 200, JSON.stringify(w.body));
+    assert.equal(w.body.result, 'requires_action');
+    const row = await feeRow(db, fee.id);
+    assert.equal(row.status, 'requires_action', "shown as Needs the client's bank, with Try again and Waive");
+    assert.equal(box.mails.length, 1, 'alerted once, as any failure');
+  });
+});
+
 test('an event for an earlier attempt, or another salon, never touches the fee being charged', { skip }, async () => {
   await withFixtures(async (db, f, state, box) => {
     stripe(state, () => { throw new Error('socket hang up'); });
