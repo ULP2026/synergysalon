@@ -107,9 +107,9 @@ ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_saved_at timestamptz;
 -- How an appointment got its card, and who at the desk attached a saved one.
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_source text CHECK (card_source IN ('new','saved_code','saved_link','saved_desk'));
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_confirmed_by uuid;
--- The booking session that made a hold: only it is handed the way to finish
--- the booking, so typing somebody else's email gets nothing of theirs.
-ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_session_id text;
+-- Whose hold it is comes from main's booked_session_id (066): only the
+-- session that booked it is handed the way to finish the booking, so typing
+-- somebody else's email gets nothing of theirs.
 -- One-time codes that let a returning client reuse their saved card.
 CREATE TABLE IF NOT EXISTS card_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

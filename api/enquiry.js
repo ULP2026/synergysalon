@@ -53,9 +53,9 @@ import { tenantForRequest } from './_lib/tenant.js';
 async function bookingByRef(tenantId, ref) {
   const { rows } = await query(
     `SELECT a.id, a.ref, a.starts_at, a.duration_min, a.contact_id, a.manage_token, s.name AS stylist_name,
-            -- 065: through to_jsonb, so this reads before the columns exist.
+            -- 069: through to_jsonb, so this reads before the columns exist.
             to_jsonb(a) ->> 'hold_until' AS hold_until, to_jsonb(a) ->> 'card_pm_id' AS card_pm_id,
-            to_jsonb(a) ->> 'hold_session_id' AS hold_session_id,
+            to_jsonb(a) ->> 'booked_session_id' AS booked_session_id,
             COALESCE((SELECT string_agg(x ->> 'name', ' + ')
                         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(to_jsonb(a) -> 'services') = 'array'
                                                        THEN to_jsonb(a) -> 'services' ELSE '[]'::jsonb END) x),
@@ -586,16 +586,14 @@ export default handler({
           contactId,
         });
         // Which session made it, so later saves from this session find it
-        // and no other session's do; and, for a booking held for a card,
-        // whose hold it is: only this session is later handed the card step.
+        // and no other session's do. For a booking held for a card it is
+        // also whose hold it is: only this session is later handed the card
+        // step (card-hold.js reads the same column).
         if (sessionId) {
           await client.query(
             'UPDATE appointments SET booked_session_id = $2::text WHERE id = $1::uuid',
             [appt.id, sessionId],
           );
-          if (appt.hold_until) {
-            await client.query('UPDATE appointments SET hold_session_id = $2::text WHERE id = $1::uuid', [appt.id, sessionId]);
-          }
         }
         return { contactId, booked: appt };
       } catch (err) {
@@ -636,7 +634,7 @@ export default handler({
     if (appt?.hold_until && !appt.card_pm_id) {
       cardRequired = true;
       const mine = Boolean(result.booked)
-        || Boolean(sessionId && appt.hold_session_id && appt.hold_session_id === sessionId);
+        || Boolean(sessionId && appt.booked_session_id && appt.booked_session_id === sessionId);
       if (!mine) {
         appt = null;
         someoneElses = true;

@@ -489,7 +489,7 @@ END $$`,
   `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS stripe_livemode boolean`,
   `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS stripe_connected_at timestamptz`,
   `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS stripe_connected_by uuid`,
-  // 065: card on file, no-show fees, splits and booth rent (2026-11-24). Policy
+  // 069: card on file, no-show fees, splits and booth rent (2026-11-24). Policy
   // off and no amounts until the salon sets them; money in integer cents.
   `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS noshow_policy jsonb`,
   `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS pay_settings jsonb NOT NULL DEFAULT '{}'`,
@@ -554,18 +554,18 @@ END $$`,
   CONSTRAINT holdback_ledger_accrual_period_check CHECK (kind <> 'accrual' OR (period_start IS NOT NULL AND period_end IS NOT NULL)),
   CONSTRAINT holdback_ledger_sign_check CHECK ((kind <> 'payment' OR (amount_cents < 0 AND owed_to = 'salon')) AND (kind <> 'dispute_fee' OR amount_cents > 0))
 )`,
-  // 065: an accrual's exclusive end, so a changed schedule never charges a day twice.
+  // 069: an accrual's exclusive end, so a changed schedule never charges a day twice.
   `ALTER TABLE holdback_ledger ADD COLUMN IF NOT EXISTS period_end date`,
   `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_accrual_once ON holdback_ledger (stylist_id, period_start) WHERE kind = 'accrual'`,
   `CREATE INDEX IF NOT EXISTS holdback_ledger_stylist_period_idx ON holdback_ledger (stylist_id, period_start)`,
-  // 065: rent accrues only from the day its arrangement was saved, so a past
+  // 069: rent accrues only from the day its arrangement was saved, so a past
   // start date never creates back rent (rent_starts_on fixes the weekday).
   `ALTER TABLE stylists ADD COLUMN IF NOT EXISTS rent_accrues_from date`,
-  // 065: how many times a fee has been tried, so a retry can be capped.
+  // 069: how many times a fee has been tried, so a retry can be capped.
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0`,
-  // 065: a share is decided before it is sent; the destination comes when it goes.
+  // 069: a share is decided before it is sent; the destination comes when it goes.
   `ALTER TABLE fee_transfers ALTER COLUMN destination DROP NOT NULL`,
-  // 065: more ledger kinds (rent paid outside the app, a signed correction, a
+  // 069: more ledger kinds (rent paid outside the app, a signed correction, a
   // dispute fee) and the rules they keep. Guarded here, unlike in the .sql,
   // so a cold start does not drop and re-check them every time; each block is
   // atomic, so the table is never left without its kind check.
@@ -589,7 +589,7 @@ END $$`,
        ALTER TABLE holdback_ledger ADD CONSTRAINT holdback_ledger_sign_check CHECK ((kind <> 'payment' OR (amount_cents < 0 AND owed_to = 'salon')) AND (kind <> 'dispute_fee' OR amount_cents > 0));
      END IF;
    END $$`,
-  // 065: one holdback per fee (a retried webhook must not withhold twice), and
+  // 069: one holdback per fee (a retried webhook must not withhold twice), and
   // one fee per Stripe payment (so a webhook finds exactly one row).
   `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_holdback_once ON holdback_ledger (fee_charge_id) WHERE kind = 'holdback'`,
   `CREATE UNIQUE INDEX IF NOT EXISTS fee_charges_payment_intent_once ON fee_charges (payment_intent_id) WHERE payment_intent_id IS NOT NULL`,
@@ -598,7 +598,7 @@ END $$`,
   type text,
   received_at timestamptz DEFAULT now()
 )`,
-  // 065: the client's saved card, how an appointment got its card, and the
+  // 069: the client's saved card, how an appointment got its card, and the
   // one-time codes for reusing a saved card; plus the index that finds holds.
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_pm_id text`,
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_brand text`,
@@ -608,8 +608,6 @@ END $$`,
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_saved_at timestamptz`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_source text CHECK (card_source IN ('new','saved_code','saved_link','saved_desk'))`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_confirmed_by uuid`,
-  // 065: the booking session that made a hold (only it is given the card step).
-  `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_session_id text`,
   `CREATE TABLE IF NOT EXISTS card_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL,
@@ -624,53 +622,53 @@ END $$`,
 )`,
   `CREATE INDEX IF NOT EXISTS card_codes_appointment_idx ON card_codes (appointment_id)`,
   `CREATE INDEX IF NOT EXISTS appointments_hold_until_idx ON appointments (hold_until) WHERE hold_until IS NOT NULL`,
-  // 065: the manage page's card step extends a hold once (marked here, so a
+  // 069: the manage page's card step extends a hold once (marked here, so a
   // reload cannot hold a time for ever), and a code that matched is the
   // server's own proof for card-use until it is spent.
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hold_extended_at timestamptz`,
   `ALTER TABLE card_codes ADD COLUMN IF NOT EXISTS verified_at timestamptz`,
-  // 065: where a saved card's code or link may go (kept with the card, not
+  // 069: where a saved card's code or link may go (kept with the card, not
   // the contact's current email or phone), and the open Checkout of a hold,
   // so asking again returns it instead of making another.
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_email text`,
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_phone text`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_url text`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_expires_at timestamptz`,
-  // 065: the attempt of a fee whose failure the salon was told about, so the
+  // 069: the attempt of a fee whose failure the salon was told about, so the
   // approve's reply and Stripe's webhook send one alert between them.
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS alerted_attempt integer`,
-  // 065: when a fee's charge was made, so a split's, a refund's and a
+  // 069: when a fee's charge was made, so a split's, a refund's and a
   // dispute's ledger rows are all tagged with the rent period that held it;
   // a lost dispute's fee and who carried it; and one platform payoff per fee.
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS charged_at timestamptz`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_cents integer CHECK (dispute_fee_cents >= 0)`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS dispute_fee_payer text CHECK (dispute_fee_payer IN ('salon','stylist','platform'))`,
   `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_payoff_once ON holdback_ledger (fee_charge_id) WHERE kind = 'refund_fee' AND amount_cents < 0`,
-  // 065: a share Stripe refused for good (no longer read as on its way), the
+  // 069: a share Stripe refused for good (no longer read as on its way), the
   // refunded total a console refund asked for when its answer was lost (so a
   // retry never refunds twice), and the PaymentIntent the salon was alerted
   // about when a guest was charged and nothing could be paid out.
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_error text`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS refund_target_cents integer`,
   `ALTER TABLE fee_charges ADD COLUMN IF NOT EXISTS paid_alert_pi text`,
-  // 065: a share whose send got no clear answer (Resend never sends it), and
+  // 069: a share whose send got no clear answer (Resend never sends it), and
   // the fresh key, counted, that Resend gives a refused or unplaced share.
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_unknown text`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_key text`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS resend_n integer NOT NULL DEFAULT 0`,
-  // 065: when a share's send began (committed first, so a killed process
+  // 069: when a share's send began (committed first, so a killed process
   // leaves it unknown), Stripe showing it with other figures, and when the
   // salon was told about that.
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_started_at timestamptz`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_mismatch text`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS mismatch_alerted_at timestamptz`,
-  // 065: when the app last asked Stripe for a share whose outcome is
+  // 069: when the app last asked Stripe for a share whose outcome is
   // unknown, so its transfer group is read only once nothing can be running.
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS send_tried_at timestamptz`,
-  // 065: the Stripe customer the appointment's card was saved under, which a
+  // 069: the Stripe customer the appointment's card was saved under, which a
   // fee is charged with: the contact's own can change after (a relink, a merge).
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_customer_id text`,
-  // 065: taking a share back, settled with Stripe one share at a time after
+  // 069: taking a share back, settled with Stripe one share at a time after
   // the refund or dispute is booked: how much of reversed_cents Stripe has
   // been asked about, what it refused (owed by that party instead), why,
   // and when the salon was told.
@@ -678,13 +676,13 @@ END $$`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_refused_cents integer NOT NULL DEFAULT 0`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_error text`,
   `ALTER TABLE fee_transfers ADD COLUMN IF NOT EXISTS reverse_alerted_at timestamptz`,
-  // 065: an event is handled only once processed_at is set; a row without it
+  // 069: an event is handled only once processed_at is set; a row without it
   // after five minutes is a run that was killed, and Stripe's resend redoes it.
   `ALTER TABLE stripe_events ADD COLUMN IF NOT EXISTS processed_at timestamptz`,
-  // 065: when the ticket last sent a card link, so it is resent at most once
+  // 069: when the ticket last sent a card link, so it is resent at most once
   // every ten minutes.
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS card_link_sent_at timestamptz`,
-  // 065: one "your time was released" notice per visit, held by the database.
+  // 069: one "your time was released" notice per visit, held by the database.
   `CREATE UNIQUE INDEX IF NOT EXISTS message_sends_hold_released_once ON message_sends (appointment_id) WHERE kind = 'hold_released'`,
   // 066: which website survey session booked an appointment, so only that
   // session may move it or be told its details (enquiry.js).

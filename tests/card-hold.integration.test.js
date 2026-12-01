@@ -6,6 +6,7 @@
  * removed before and after; the policy the salon had is put back.
  */
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 import { takeTurnsWithCardFixtures } from './card-fixtures-lock.js';
@@ -108,7 +109,7 @@ function mailbox() {
 }
 
 const appt = async (db, email) => (await db.query(
-  `SELECT id, ref, status, hold_until, hold_session_id, card_pm_id, card_source, checkout_session_id, consent_at, policy, notes, starts_at
+  `SELECT id, ref, status, hold_until, booked_session_id, card_pm_id, card_source, checkout_session_id, consent_at, policy, notes, starts_at
      FROM appointments WHERE guest_email = $1 ORDER BY created_at DESC LIMIT 1`, [email])).rows[0];
 
 test('a booking under the policy is held, sends no confirmation, and replies with the manage-page card step', { skip }, async () => {
@@ -132,7 +133,7 @@ test('a booking under the policy is held, sends no confirmation, and replies wit
     const mins = (new Date(a.hold_until) - Date.now()) / 60000;
     assert.ok(mins > 33 && mins < 40, `held for about 35 minutes, was ${mins}`);
     assert.equal(a.card_pm_id, null);
-    assert.equal(a.hold_session_id, 'zzcofsession01', 'the hold remembers whose it is');
+    assert.equal(a.booked_session_id, 'zzcofsession01', 'the hold remembers whose it is (the session that booked it)');
     assert.equal(box.mails.filter((m) => JSON.stringify(m).includes('zz-cof-held')).length, 0, 'no confirmation yet');
     assert.equal(calls.length, 0, 'the booking page does not call Stripe; the manage page does');
     assert.ok(r.body.cardUrl.includes(`ref=${a.ref}`));
@@ -255,7 +256,7 @@ test("typing somebody else's email gets none of their booking: no token, no link
       assert.equal(Boolean(r.body.cardRequired), Boolean(plain.body.cardRequired));
     }
     const after = await appt(db, 'zz-cof-victim@example.com');
-    for (const k of ['status', 'hold_until', 'card_pm_id', 'card_source', 'checkout_session_id', 'consent_at', 'hold_session_id']) {
+    for (const k of ['status', 'hold_until', 'card_pm_id', 'card_source', 'checkout_session_id', 'consent_at', 'booked_session_id']) {
       assert.deepEqual(after[k], before[k], `${k} is unchanged`);
     }
     assert.equal(calls.length, 0);
@@ -573,4 +574,18 @@ test('the reminder run skips a booking still waiting for its card', { skip }, as
     box.restore();
     await cleanup(db);
   }
+});
+
+// One session column (BossAI's merge condition B): whose hold it is is the
+// session that booked it, main's booked_session_id (066). The branch's own
+// hold_session_id would be a second answer to the same question, set by the
+// same request, that could one day disagree.
+test('the card step knows whose hold it is from booked_session_id alone; nothing adds or reads hold_session_id', () => {
+  const root = new URL('../', import.meta.url);
+  const files = [
+    ...readdirSync(new URL('api/', root), { recursive: true }).filter((f) => String(f).endsWith('.js')).map((f) => `api/${String(f).split('\\').join('/')}`),
+    ...readdirSync(new URL('db/migrations/', root)).filter((f) => f.endsWith('.sql')).map((f) => `db/migrations/${f}`),
+  ];
+  const using = files.filter((f) => readFileSync(new URL(f, root), 'utf8').includes('hold_session_id'));
+  assert.deepEqual(using, []);
 });

@@ -135,7 +135,7 @@ export async function holdCooling(db, tenantId, sessionId) {
   if (!sessionId) return false;
   const { rows } = await db.query(
     `SELECT 1 FROM appointments a
-      WHERE a.tenant_id = $1::uuid AND to_jsonb(a) ->> 'hold_session_id' = $2::text
+      WHERE a.tenant_id = $1::uuid AND to_jsonb(a) ->> 'booked_session_id' = $2::text
         AND a.status = 'cancelled' AND a.notes LIKE '%Released: card unavailable%'
         AND a.updated_at > now() - make_interval(mins => $3::int)
       LIMIT 1`,
@@ -178,7 +178,7 @@ export async function ownsContact(db, appointmentId) {
   const { rows: [r] } = await db.query(
     `SELECT a.contact_id,
             (a.channel::text = 'staff' OR to_jsonb(a) ->> 'booked_via' = 'karen'
-             OR COALESCE(c.session_id IS NOT NULL AND c.session_id = to_jsonb(a) ->> 'hold_session_id'
+             OR COALESCE(c.session_id IS NOT NULL AND c.session_id = to_jsonb(a) ->> 'booked_session_id'
                          AND (to_jsonb(c) ->> 'session_at')::timestamptz > now() - interval '24 hours', false)) AS own
        FROM appointments a LEFT JOIN contacts c ON c.id = a.contact_id
       WHERE a.id = $1::uuid`,
