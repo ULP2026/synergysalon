@@ -215,7 +215,8 @@ const PHRASES = [
   'Refunded after a dispute', 'Approve', 'Waive', 'Try again', 'Refund', 'Resend payout', 'Amount to refund',
   'Some of it was not sent:', 'That refund already went through.',
   'Approved. The card is being charged.', 'Tried again. The card is being charged.', 'Waived. Nothing is charged.', 'Refunded.',
-  'Payout sent again.',
+  'Payout sent again.', 'Approved. The card was charged.',
+  'The client’s bank wants the client to approve this charge, so nothing was taken. Ask them to call their bank, then press Try again, or waive it.',
   'The client was charged after this fee was waived. Check the payment in Stripe and refund it there if it should not stand.',
   'An earlier try went through after the fee was tried again. Check the payment in Stripe before doing anything else.',
   'What Stripe charged does not match this fee, so nothing was paid out. Check the payment in Stripe.',
@@ -283,6 +284,39 @@ test('every new English phrase is in the Spanish layer', () => {
   }
   // A reason the console wrote is translated inside "Fee failed:"; Stripe's own words stay as they came.
   assert.ok(es('Fee failed: Paid, but Stripe refused a payout. Fix the account in Stripe, then press Resend payout.').includes('Stripe rechazó'));
+});
+
+// Found in the Stripe sandbox run of 2026-11-27.
+test('after Approve, "being charged" is said only while the fee is charging', () => {
+  const fees = html.slice(html.indexOf('const FEE_DONE = {'), html.indexOf('};', html.indexOf('const FEE_DONE = {')) + 2);
+  const { feeDoneNote } = lift(['feeDoneNote'], fees);
+  assert.equal(feeDoneNote('approve', { status: 'charging' }), 'Approved. The card is being charged.');
+  assert.equal(feeDoneNote('retry', { status: 'charging' }), 'Tried again. The card is being charged.');
+  assert.equal(feeDoneNote('approve', { status: 'succeeded' }), 'Approved. The card was charged.');
+  for (const status of ['failed', 'requires_action']) {
+    assert.equal(feeDoneNote('approve', { status }), null, `no "being charged" under ${status}`);
+    assert.equal(feeDoneNote('retry', { status }), null);
+  }
+  assert.equal(feeDoneNote('waive', { status: 'waived' }), 'Waived. Nothing is charged.');
+  assert.match(body('feeAct'), /feeDoneNote\(action, r\.fee\)/);
+});
+
+test('a bank that wants the client says so in plain words, never Stripe\'s developer text', () => {
+  assert.match(body('feeRow'), /const why = feeWhyFor\(f\)/);
+  const at = html.indexOf('const FEE_BANK = ');
+  const { feeWhyFor } = new Function(`${html.slice(html.indexOf('const FEE_WHY = {'), html.indexOf('const RESENDABLE'))}\nreturn { feeWhyFor };`)();
+  assert.ok(at > 0);
+  const dev = 'If the customer is off session, ask them to return to your application to complete the payment.';
+  const shown = feeWhyFor({ status: 'requires_action', error: dev });
+  assert.ok(!shown.includes('off session') && shown.startsWith('The client’s bank wants'), shown);
+  assert.equal(feeWhyFor({ status: 'failed', error: 'Your card was declined.' }), 'Your card was declined.', 'a card\'s own refusal stays as it came');
+});
+
+test('a charging fee is read again until it is decided, without a reload', () => {
+  assert.match(body('watchCharging'), /refreshFee\(id\)/);
+  assert.match(body('watchCharging'), /if \(!feeRefund\) paintFeeCard\(\)/, 'never redrawn under a refund being typed');
+  assert.match(body('loadFees'), /watchCharging\(true\)/);
+  assert.match(body('feeAct'), /watchCharging\(true\)/);
 });
 
 test("Karen's guide knows the screens", () => {

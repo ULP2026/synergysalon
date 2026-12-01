@@ -37,15 +37,16 @@
  * In Stripe: Developers, Webhooks, add this address with the events
  * checkout.session.completed, setup_intent.succeeded,
  * payment_intent.payment_failed, payment_intent.requires_action,
- * payment_intent.succeeded, charge.refunded, charge.dispute.created,
- * charge.dispute.closed, account.updated, transfer.created and
- * transfer.reversed.
+ * payment_intent.succeeded, charge.updated, charge.refunded,
+ * charge.dispute.created, charge.dispute.closed, account.updated,
+ * transfer.created and transfer.reversed. charge.updated is what settles a
+ * fee whose charge Stripe had not yet priced when it said it succeeded.
  */
 import { confirmCheckoutSession, confirmSetupIntent } from '../../_lib/card-hold.js';
 import { pool } from '../../_lib/db.js';
 import { alertFeeFailed, feeForIntent } from '../../_lib/fees.js';
 import { json } from '../../_lib/http.js';
-import { onDispute, onRefund, settleFee } from '../../_lib/settlement.js';
+import { onDispute, onRefund, settleFee, settleFromCharge } from '../../_lib/settlement.js';
 import { StripeError, cardFeesOn, getEvent, verifyWebhook } from '../../_lib/stripe.js';
 import { tenantById } from '../../_lib/tenant.js';
 
@@ -147,6 +148,8 @@ async function dispatch(db, event) {
     // and the tests; a throw is a 500 and Stripe's retry.
     case 'payment_intent.succeeded':
       return settleFee(db, obj);
+    case 'charge.updated':
+      return settleFromCharge(db, obj);
     case 'charge.refunded':
       return onRefund(db, obj);
     case 'charge.dispute.created':

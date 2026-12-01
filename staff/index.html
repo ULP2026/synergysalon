@@ -6139,6 +6139,9 @@ const I18N_ES = {
   'That refund already went through.': 'Ese reembolso ya se hizo.',
   'Approved. The card is being charged.': 'Aprobada. Se está cobrando la tarjeta.',
   'Tried again. The card is being charged.': 'Intentada de nuevo. Se está cobrando la tarjeta.',
+  'Approved. The card was charged.': 'Aprobada. Se cobró la tarjeta.',
+  'The client’s bank wants the client to approve this charge, so nothing was taken. Ask them to call their bank, then press Try again, or waive it.':
+    'El banco del cliente quiere que el cliente apruebe este cobro, así que no se cobró nada. Pídale que llame a su banco y luego pulse Intentar de nuevo, o perdónela.',
   'Waived. Nothing is charged.': 'Perdonada. No se cobra nada.', 'Refunded.': 'Reembolsada.', 'Payout sent again.': 'Pago reenviado.',
   'The client was charged after this fee was waived. Check the payment in Stripe and refund it there if it should not stand.':
     'Se le cobró al cliente después de perdonar esta tarifa. Revisa el pago en Stripe y reembólsalo allí si no debe quedar.',
@@ -8537,6 +8540,11 @@ const FEE_WHY = {
   no_arrangement: 'Paid, but the stylist had no pay set up, so nothing was split. The money waits for the salon to decide.',
 };
 const feeWhy = (code) => (code ? FEE_WHY[code] || code : '');
+// A bank that wants the client to approve the charge: Stripe's own words
+// for it are written for developers ("If the customer is off session, ask
+// them to return to your application..."), so the console says it plainly.
+const FEE_BANK = 'The client’s bank wants the client to approve this charge, so nothing was taken. Ask them to call their bank, then press Try again, or waive it.';
+const feeWhyFor = (f) => (f.status === 'requires_action' ? FEE_BANK : feeWhy(f.error));
 const RESENDABLE = ['payout_pending', 'payout_failed', 'payout_unknown', 'send_error', 'not_created'];
 
 async function loadFees() {
@@ -8552,6 +8560,7 @@ async function loadFees() {
     return;
   }
   paintFeeCard();
+  watchCharging(true);
 }
 
 function feeActs(f) {
@@ -8594,7 +8603,7 @@ function feeRefundPanel(f) {
 function feeRow(f) {
   const [cls, label] = FEE_STATUS[f.status] || ['', f.status];
   const said = feeNotes.get(f.id);
-  const why = feeWhy(f.error);
+  const why = feeWhyFor(f);
   return `<div class="fee-row" data-fee="${esc(f.id)}">
     <div class="fee-top">
       <span class="fee-who"><b>${esc(f.client || 'Client')}</b>
@@ -8653,6 +8662,48 @@ const FEE_DONE = {
   approve: 'Approved. The card is being charged.', retry: 'Tried again. The card is being charged.',
   waive: 'Waived. Nothing is charged.', refund: 'Refunded.', resend: 'Payout sent again.',
 };
+/**
+ * The note under a fee after a press, or none. "Being charged" is true only
+ * while the fee is still charging: a card refused at once comes back Failed
+ * or Needs the client's bank, and the row already says why, so a note that
+ * it is being charged would contradict it (sandbox run, 2026-11-27).
+ */
+function feeDoneNote(action, fee) {
+  if (action === 'approve' || action === 'retry') {
+    if (fee?.status === 'succeeded') return 'Approved. The card was charged.';
+    if (fee && fee.status !== 'charging') return null;
+  }
+  return FEE_DONE[action];
+}
+
+// While a fee is charging, Stripe's answer arrives by webhook, not in the
+// press's reply: the card reads each charging fee again every few seconds
+// for two minutes, so it turns Paid or Failed without a page reload.
+let feeWatch = null;
+let feeWatchUntil = 0;
+const chargingFees = () => [...(feeData.pending || []), ...(feeData.recent || [])].filter((f) => f.status === 'charging');
+function watchCharging(fresh = false) {
+  if (fresh) feeWatchUntil = Date.now() + 120000;
+  if (feeWatch || !chargingFees().length) return;
+  feeWatch = setTimeout(async () => {
+    feeWatch = null;
+    if (Date.now() > feeWatchUntil || $('feeCard').classList.contains('hidden')) return;
+    if (!document.hidden) {
+      const ids = chargingFees().map((f) => f.id).filter((id) => !feeBusy.has(id));
+      try {
+        for (const id of ids) await refreshFee(id);
+      } catch { return; }
+      for (const id of ids) {
+        const now = findFee(id);
+        // "Being charged" is said only while it is.
+        if (now && now.status !== 'charging' && feeNotes.get(id)?.kind === 'ok') feeNotes.delete(id);
+      }
+      // Never redrawn under a refund being typed: that would drop the amount.
+      if (!feeRefund) paintFeeCard();
+    }
+    watchCharging();
+  }, 4000);
+}
 const SHARE_NAME = { stylist: 'Stylist’s share', salon: 'Salon’s share', booth_rent: 'Booth rent' };
 
 /**
@@ -8669,9 +8720,9 @@ async function feeAct(id, action, extra = {}) {
     const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ fee: id, action, ...extra }) });
     replaceFee(r.fee);
     const list = (r.notSent || []).map((x) => `${SHARE_NAME[x.share] || x.share}: ${x.reason}`);
-    feeNotes.set(id, list.length
-      ? { text: 'Some of it was not sent:', kind: 'bad', list }
-      : { text: FEE_DONE[action], kind: 'ok' });
+    const done = feeDoneNote(action, r.fee);
+    if (list.length) feeNotes.set(id, { text: 'Some of it was not sent:', kind: 'bad', list });
+    else if (done) feeNotes.set(id, { text: done, kind: 'ok' });
     if (action === 'refund') feeRefund = null;
   } catch (err) {
     if (err.message === 'signed out') return;
@@ -8693,6 +8744,7 @@ async function feeAct(id, action, extra = {}) {
   } finally {
     feeBusy.delete(id);
     paintFeeCard();
+    watchCharging(true);
   }
 }
 

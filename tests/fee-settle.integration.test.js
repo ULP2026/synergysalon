@@ -28,7 +28,7 @@ import { setGooglePushForTests } from '../api/_lib/google-mirror.js';
 import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
 import { accrueRent, ledgerDue, periodStartFor, rentStatement } from '../api/_lib/rent.js';
 import { StripeError, createTransfer, setStripeTransport } from '../api/_lib/stripe.js';
-import { setAfterMarkForTests, setAfterSendForTests } from '../api/_lib/settlement.js';
+import { setAfterMarkForTests, setAfterSendForTests, setFeeReadWaitsForTests } from '../api/_lib/settlement.js';
 import router from '../api/staff/[action].js';
 import ticketRoute from '../api/staff/_routes/appointment.js';
 import moneyRoute from '../api/staff/_routes/money.js';
@@ -1106,6 +1106,95 @@ test('with STRIPE_PAYOUTS on the same fee is split', { skip }, async () => {
     const s = await shares(db, c.fee.id);
     assert.deepEqual([s.stylist.amount, s.salon.amount], [5680, 4000]);
     assert.equal(posts(state, '/transfers').length, 2);
+  });
+});
+
+// ── Stripe pricing the charge a moment late (sandbox run, 2026-11-27) ─────
+
+/** Makes the charge answer with no balance transaction for its first `misses` reads. */
+function pricedLate(state, charge, misses) {
+  const ch = state.charges[charge];
+  const bt = ch.balance_transaction;
+  let reads = 0;
+  Object.defineProperty(ch, 'balance_transaction', {
+    get: () => { reads += 1; return reads <= misses ? null : bt; }, enumerable: true, configurable: true,
+  });
+}
+const chargeReads = (state, charge) => state.calls.filter((x) => x.method === 'GET' && x.path === `/charges/${charge}`).length;
+
+/** The signed event Stripe sends once it has priced the charge. */
+const chargeUpdated = (c) => ({
+  id: eventId(), type: 'charge.updated',
+  data: { object: { id: c.charge, object: 'charge', status: 'succeeded', payment_intent: c.pi, balance_transaction: `txn_${c.charge}` } },
+});
+
+test('a charge Stripe has not priced yet is read again a moment later, and the fee settles on the first event', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    setFeeReadWaitsForTests([1, 1, 1]);
+    try {
+      await arrange(db, f, commission);
+      const c = await chargingFee(db, f);
+      charged(state, c);
+      pricedLate(state, c.charge, 2);
+      const r = await hook(succeeded(f, c));
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.result, 'settled');
+      assert.equal(chargeReads(state, c.charge), 3, 'read until Stripe said what it cost');
+      assert.equal((await feeRow(db, c.fee.id)).stripe_fee_cents, STRIPE_FEE);
+    } finally { setFeeReadWaitsForTests(null); }
+  });
+});
+
+test('still unpriced after the waits: the event is refused for a retry, and charge.updated settles it once', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    setFeeReadWaitsForTests([1, 1]);
+    try {
+      await arrange(db, f, commission);
+      const c = await chargingFee(db, f);
+      charged(state, c);
+      pricedLate(state, c.charge, 3);
+      const first = await hook(succeeded(f, c));
+      assert.equal(first.status, 500, 'Stripe is asked to send it again');
+      const waiting = await feeRow(db, c.fee.id);
+      assert.deepEqual([waiting.status, waiting.stripe_fee_cents], ['charging', null], 'nothing guessed, nothing sent');
+      assert.equal(posts(state, '/transfers').length, 0);
+
+      state.intents[c.pi] = { id: c.pi, object: 'payment_intent', status: 'succeeded', amount: FEE, currency: 'usd',
+        latest_charge: c.charge, metadata: succeeded(f, c).data.object.metadata };
+      const r = await hook(chargeUpdated(c));
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.result, 'settled');
+      assert.equal((await feeRow(db, c.fee.id)).stripe_fee_cents, STRIPE_FEE);
+      assert.equal(posts(state, '/transfers').length, 2);
+
+      assert.equal((await hook(chargeUpdated(c))).body.result, 'ignored', 'a later charge.updated does nothing');
+      assert.equal(posts(state, '/transfers').length, 2);
+    } finally { setFeeReadWaitsForTests(null); }
+  });
+});
+
+test('charge.updated for a charge that is not one of this app\'s fees is ignored, and Stripe is not asked', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    const r = await hook(chargeUpdated({ charge: 'ch_zz_cof_not_ours', pi: 'pi_zz_cof_not_ours' }));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.result, 'ignored');
+    assert.equal(state.calls.length, 0);
+  });
+});
+
+test('Luis\'s rule with payouts off: a full refund still puts Stripe\'s kept fee on the stylist, and nothing is reversed', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    delete process.env.STRIPE_PAYOUTS;
+    try {
+      assert.equal((await settle(f, state, c)).body.result, 'payouts_off');
+      const r = await refund(f, 'owner', c.fee.id, FEE);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(reversalCalls(state).length, 0, 'nothing was sent, so nothing is taken back');
+      assert.deepEqual((await ledger(db, f, "kind = 'refund_fee'")).map((x) => [x.owed_to, x.amount_cents]),
+        [['platform', STRIPE_FEE]], 'the stylist carries the kept fee (Luis, 2026-11-28)');
+    } finally { process.env.STRIPE_PAYOUTS = 'on'; }
   });
 });
 

@@ -49,7 +49,8 @@ import { accrueRent, ledgerDue, salonToday } from './rent.js';
 import { seesAll } from './scope.js';
 import { reversalsFor, splitCharge } from './split.js';
 import {
-  StripeError, createTransfer, splitsOn, getCharge, getDispute, getTransfer, listTransfers, refundCharge, reverseTransfer,
+  StripeError, createTransfer, splitsOn, getCharge, getDispute, getPaymentIntent, getTransfer, listTransfers, refundCharge,
+  reverseTransfer,
 } from './stripe.js';
 import { tenantById } from './tenant.js';
 
@@ -206,6 +207,51 @@ const paidWhy = (fee) => (['waived', 'pending_review'].includes(fee.status) ? 'p
 
 // ── Settling a fee that succeeded ────────────────────────────────────────
 
+// Stripe works out what a charge cost a moment after it succeeds: in the
+// sandbox run of 2026-11-27 (API 2026-11-18), payment_intent.succeeded came
+// before the charge had its balance transaction on both charges made, so the
+// fee sat on "Charging" until Stripe retried the event. The charge is read
+// again a few times, a few seconds in all, before giving up; charge.updated
+// (settleFromCharge) settles it when the figure arrives later still.
+let feeReadWaits = [500, 1000, 2000];
+export function setFeeReadWaitsForTests(waits) { feeReadWaits = waits || [500, 1000, 2000]; }
+
+const hasFee = (charge) => Number.isInteger(charge?.balance_transaction?.fee);
+
+/** The charge, read until Stripe says what it cost or the waits run out (then as last read). */
+async function chargeWithItsFee(chargeId) {
+  let charge = await getCharge(chargeId);
+  for (const ms of feeReadWaits) {
+    if (hasFee(charge)) break;
+    await new Promise((r) => setTimeout(r, ms));
+    charge = await getCharge(chargeId);
+  }
+  return charge;
+}
+
+/**
+ * charge.updated: Stripe has added the balance transaction to a charge. If
+ * the charge belongs to a fee still waiting on that figure, settle it now,
+ * through the PaymentIntent as Stripe has it (never the event's copy).
+ * Settling twice is safe: a fee already settled answers 'settled'.
+ */
+export async function settleFromCharge(db, charge) {
+  if (charge?.object !== 'charge' || typeof charge.id !== 'string') return 'ignored';
+  if (charge.status !== 'succeeded' || !charge.balance_transaction) return 'ignored';
+  const piId = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
+  if (!piId) return 'ignored';
+  const { rows: [waiting] } = await query(
+    `SELECT id FROM fee_charges
+      WHERE (payment_intent_id = $1::text OR charge_id = $2::text) AND stripe_fee_cents IS NULL
+      LIMIT 1`,
+    [piId, charge.id],
+  );
+  if (!waiting) return 'ignored';
+  const pi = await getPaymentIntent(piId);
+  if (pi?.status !== 'succeeded') return 'ignored';
+  return settleFee(db, pi);
+}
+
 /**
  * payment_intent.succeeded for a no-show or late-cancel fee: split it and
  * pay it out. Returns what happened, for the webhook's reply.
@@ -226,7 +272,7 @@ export async function settleFee(_db, pi) {
     const chargeId = typeof pi.latest_charge === 'string' ? pi.latest_charge : pi.latest_charge?.id;
     if (!chargeId) throw new Error('The payment has no charge yet.');
     // Stripe's own figure for what it took, never an estimate.
-    const charge = await getCharge(chargeId);
+    const charge = await chargeWithItsFee(chargeId);
     const stripeFee = charge?.balance_transaction?.fee;
     if (!Number.isInteger(stripeFee) || stripeFee < 0) throw new Error('Stripe has not said what this charge cost yet.');
     const chargePi = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
