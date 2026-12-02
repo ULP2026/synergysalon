@@ -2464,6 +2464,35 @@ made that way are real: name them ZZ and remove them.
     have no id and stay as they were.
     `tests/email-bounce.integration.test.js`.
 
+- **Starting prices for clients** (Luis, 2026-11-19, 20 and 12-01, ClickUp
+  1k58pwrdan3: "every service offered, with the lowest available price and
+  'starting at...' wording"). `/api/services` gives each service
+  `startingAt` (dollars or null) and `priceUnit` (`visit` or `hour`):
+  the lowest price among the stylists a client can book online, by the rule
+  a booking is priced by (`ownPrice`, then the menu's;
+  `api/_lib/starting-price.js`). Nothing is stored or typed in a page, an
+  unpriced service shows none, and a 0 counts as none. Off per salon until
+  the owner turns on **Show starting prices to clients** in Settings, Salon,
+  Prices clients see (`tenants.show_prices`, migration 070, also in
+  ensure-schema); while off the prices are not in the answer at all. The same
+  card lists every service with the price clients see and Per visit / Per
+  hour (`services.price_unit`, Corrective Color at Synergy set to hour once,
+  with the column). A per-hour service is booked at its rate as one price, as
+  before: the ticket says "Priced per hour" and to type the final amount with
+  the pencil. Emails and the manage page stay price-free (`CLIENT_PRICES`).
+  On the nine pages: `<script id="ss-prices">` in the static head fills every
+  `[data-ss-price="slug slug"]` (the lower of two), the survey's details step
+  reads `window.__ssPriceOf(__ssServiceSlug(label))`, and the note under it
+  says the price can change with add-ons and hair length. **/pricing**
+  (`pricing.html`, a standalone page like the Privacy Policy) lists what can
+  be booked online now, all from the feed; it is in the menu, the phone menu
+  and the footer of the nine pages. The survey gained what it was missing:
+  Gloss or Toner, Corrective Color and the Skin kind (Eyebrow Wax, Lip Wax).
+  The hosted booking page (`shop/`) shows the same prices. **A new design
+  export drops the menu links, the cards' price lines, the survey's prices
+  and its new services**: `tests/starting-price-ui.test.js` lists each one
+  and fails until they are back.
+
 ## Small screens
 
 Checked on 2026-10-22 at 375, 390, 768 and 1440px against the real console

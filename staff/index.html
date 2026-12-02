@@ -1698,6 +1698,17 @@
   .tkt-lines .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tkt-lines tfoot th, .tkt-lines tfoot td { border-bottom: 0; font-weight: 650; color: var(--ink); }
   .tkt-pay { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--fs-sm); }
+  /* Prices clients see (Settings, Salon) */
+  .cp-miss { margin: 10px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+  .cp-k { margin: 18px 0 4px; font-size: var(--fs-sm); font-weight: 600; }
+  .cp-list { list-style: none; margin: 0; padding: 0; }
+  .cp-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto 112px; gap: 12px; align-items: center;
+    padding: 6px 0; border-top: 1px solid var(--hair); font-size: var(--fs-sm); }
+  .cp-nm small { display: block; font-size: var(--fs-xs); color: var(--muted); }
+  .cp-pr { font-variant-numeric: tabular-nums; text-align: right; }
+  .cp-pr.none { color: var(--muted); }
+  .cp-list select { width: 100%; height: 36px; padding: 0 8px; font-size: var(--fs-sm); }
+  .tkt-hr { display: block; font-size: var(--fs-xs); }
   .tkt-hint { margin: 8px 0 0; font-size: var(--fs-xs); color: var(--muted); }
   /* The price typed on the ticket (2026-11-14). */
   .tkt-hrow { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
@@ -4702,6 +4713,11 @@
             <div id="business"></div>
           </section>
 
+          <!-- Prices clients see (070): the owner's switch, and what each
+               service shows. Filled by loadClientPrices for the owner and
+               admins; nobody else gets the card. -->
+          <section class="acard hidden" id="cpCard" aria-labelledby="cpTitle"></section>
+
       </div>
       </div>
 
@@ -5892,6 +5908,11 @@ const I18N_ES = {
   'Choose a new password': 'Elige una contraseña nueva', 'New password': 'Contraseña nueva',
   'Confirm new password': 'Confirma la contraseña nueva', 'Save new password': 'Guardar contraseña nueva',
   'Hours of Operation:': 'Horario:',
+  'Prices clients see': 'Precios que ven los clientes', 'Show starting prices to clients': 'Mostrar precios iniciales a los clientes',
+  'On the website, its Pricing page and online booking. Emails stay price-free.': 'En el sitio web, su página de precios y la reserva en línea. Los correos siguen sin precios.',
+  'Per visit': 'Por visita', 'Per hour': 'Por hora', 'No price yet': 'Sin precio todavía', 'Not bookable online now': 'Ahora no se puede reservar en línea',
+  'Priced per hour': 'Precio por hora', 'Price per hour': 'Precio por hora', 'per hour': 'por hora',
+  'Clients now see starting prices.': 'Los clientes ya ven los precios iniciales.', 'Prices are hidden from clients.': 'Los precios están ocultos para los clientes.',
   'Filters': 'Filtros', 'Filter clients': 'Filtrar clientes', 'Sort clients': 'Ordenar clientes', 'Any status': 'Cualquier estado',
   'Next visit': 'Próxima visita', 'Any': 'Cualquiera', 'Has a visit booked': 'Con visita reservada', 'No visit booked': 'Sin visita reservada',
   'Tag': 'Etiqueta', 'Any tag': 'Cualquier etiqueta', 'Card on file only': 'Solo con tarjeta registrada', 'Clear filters': 'Quitar filtros',
@@ -10059,13 +10080,17 @@ function ticketLines(a) {
       value="${cents == null ? '' : esc((cents / 100).toFixed(2))}" aria-label="${esc(label)}" placeholder="0.00"></span>`;
   const lineCents = (l) => (l.priceCents != null && (a.itemized || single) ? l.priceCents
     : single && a.price != null ? Math.round(a.price * 100) : null);
+  // A service the salon charges by the hour (070): the figure is its rate
+  // until the desk types the final amount, so the ticket says so.
+  const hourly = (l) => me.services.some((s) => s.name === l.name && s.priceUnit === 'hour');
   const totalCell = ed && !perLine ? box('total', a.price == null ? null : Math.round(a.price * 100), 'Total price')
     : `<span id="tpTotal">${a.price == null ? '<span class="muted">Not priced</span>' : esc(money(a.price))}</span>`;
   return `<div class="tkt-scroll"><table class="tkt-lines">
       <thead><tr><th scope="col">Service</th><th scope="col" class="num">Qty</th><th scope="col">Time</th><th scope="col" class="num">Price</th></tr></thead>
-      <tbody>${lines.map((l, i) => `<tr><td>${esc(l.name)}</td><td class="num muted">1</td><td class="muted">${l.durationMin ? esc(`${l.durationMin} min`) : ''}</td><td class="num">${perLine ? box(i, lineCents(l), `Price of ${l.name}`) : price(l)}</td></tr>`).join('')}</tbody>
+      <tbody>${lines.map((l, i) => `<tr><td>${esc(l.name)}${hourly(l) ? '<small class="muted tkt-hr">Priced per hour</small>' : ''}</td><td class="num muted">1</td><td class="muted">${l.durationMin ? esc(`${l.durationMin} min`) : ''}</td><td class="num">${perLine ? box(i, lineCents(l), `Price of ${l.name}`) : price(l)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><th scope="row" colspan="3">Total${single ? '' : ` · ${lines.length} services`}</th><td class="num">${totalCell}</td></tr></tfoot>
     </table></div>
+    ${lines.some(hourly) && !ed ? '<p class="tkt-hint">Priced per hour: change the price to the final amount with the pencil.</p>' : ''}
     ${!a.itemized && !single ? '<p class="tkt-hint">Booked before visits were itemized, so only the total is known.</p>' : ''}
     ${ed ? `<div class="tkt-pacts"><span class="tkt-perr" id="tpErr" role="alert"></span>
       <button type="button" class="btn quiet sm" data-tp="cancel">Cancel</button>
@@ -14647,7 +14672,7 @@ function paintServices(services = {}, own = []) {
     // 2026-11-13), with its tick and price, under the three rows above;
     // empty, it is timed by them as before (timing.js).
     const colorRows = key === 'color' ? list.filter((x) => !Object.values(FIELD_SVCS).includes(x.slug))
-      .map((x) => timeRow(`svc:${x.slug}`, x.name, items[x.slug] || {}, v.on, { svc: x, item: items[x.slug] || {}, kindPrice: v.price, ph: '' }))
+      .map((x) => timeRow(`svc:${x.slug}`, x.name, items[x.slug] || {}, v.on, { sub: x.priceUnit === 'hour' ? 'Price per hour' : '', svc: x, item: items[x.slug] || {}, kindPrice: v.price, ph: '' }))
       .join('') : '';
     const timing = key === 'color' ? `<div class="svc-time">
           <div class="tr-h" aria-hidden="true"><span></span><span>Start</span><span>Break</span><span>Finish</span><span>Total</span><span>Price</span></div>
@@ -14671,7 +14696,7 @@ function paintServices(services = {}, own = []) {
       const mins = it.duration ?? (key === 'color' ? null : v.duration);
       return `<div class="svc-it${ticked ? '' : ' unticked'}" data-item="${esc(x.slug)}">
           <label class="svc-tick"><input type="checkbox" ${ticked ? 'checked' : ''} ${v.on ? '' : 'disabled'}
-            aria-label="${esc(x.name)} offered"><span>${esc(x.name)}</span></label>
+            aria-label="${esc(x.name)} offered"><span>${esc(x.name)}${x.priceUnit === 'hour' ? ' <small class="muted">per hour</small>' : ''}</span></label>
           <label class="svc-f price svc-it-price"><input type="number" min="0" max="10000" step="0.01" inputmode="decimal"
             placeholder="${key === 'color' ? (priceVal(v.price) || '0.00') : '0.00'}"${key === 'color' ? ' data-inherit' : ''}
             data-it="price" aria-label="${esc(x.name)} price" value="${priceVal(price)}" ${v.on && ticked ? '' : 'disabled'}></label>
@@ -16426,7 +16451,7 @@ function showSetting(name) {
   segEdges(seg);
   for (const k of SET_TABS) $('set-' + k).classList.toggle('hidden', k !== name);
   if (name === 'me') { paintDarkSwitch(); setMyWorkOpen(false); loadMyWork(); }
-  if (name === 'salon') loadBusiness();
+  if (name === 'salon') { loadBusiness(); loadClientPrices(); }
   if (name === 'team') loadAccount();
   if (name === 'karen') { loadKarenSettings(); renderMailHistory(); loadReplyTo(); }
   if (name === 'payment') renderFinance();
@@ -17149,6 +17174,71 @@ async function saveBusiness(patch, { done = false } = {}) {
   if (done) bizEditing = false;
   if (bizEditing) return;
   await loadBusiness();
+}
+
+/**
+ * Prices clients see (Luis, 2026-11-19; ClickUp 1k58pwrdan3): whether the
+ * website and online booking show starting prices, and for each service the
+ * one they show (the lowest a bookable stylist typed, worked out by the
+ * server) and whether it is for the visit or by the hour. The prices
+ * themselves are changed where they always were, in each person's
+ * Services & pricing.
+ */
+const cpMoney = (n) => `$${n % 1 ? Number(n).toFixed(2) : n}`;
+function renderClientPrices(d) {
+  const known = SERVICE_KINDS.map(([k]) => k);
+  const kinds = [...SERVICE_KINDS.map(([k, label]) => [label, d.services.filter((s) => s.category === k)]),
+    ['Other', d.services.filter((s) => !known.includes(s.category))]].filter(([, l]) => l.length);
+  const missing = d.services.filter((s) => s.online && s.startingAt == null).length;
+  $('cpCard').innerHTML = `
+    <h2 class="ahead" id="cpTitle"><svg class="ic"><use href="#i-store"/></svg>Prices clients see</h2>
+    <p class="asub">The lowest price on your team for each service, shown as &ldquo;Starting at&rdquo;. Change a price in Services &amp; pricing.</p>
+    <div class="px-pref">
+      <span><b id="cpShowLbl">Show starting prices to clients</b><small>On the website, its Pricing page and online booking. Emails stay price-free.</small></span>
+      <button type="button" class="switch" role="switch" id="cpShow" aria-labelledby="cpShowLbl" aria-checked="${d.showPrices}"><span></span></button></div>
+    ${missing ? `<p class="cp-miss">${missing === 1 ? '1 service has no price yet, so clients see none for it.' : `${missing} services have no price yet, so clients see none for them.`}</p>` : ''}
+    ${kinds.map(([label, list]) => `<h3 class="cp-k">${esc(label)}</h3><ul class="cp-list">${list.map((s) => `<li>
+        <span class="cp-nm">${esc(s.name)}${s.online ? '' : '<small>Not bookable online now</small>'}</span>
+        <span class="cp-pr${s.startingAt == null ? ' none' : ''}">${s.startingAt == null ? 'No price yet' : esc(cpMoney(s.startingAt))}</span>
+        <select data-cp="${esc(s.slug)}" aria-label="${esc(s.name)}: what the price is for">
+          <option value="visit"${s.priceUnit === 'visit' ? ' selected' : ''}>Per visit</option>
+          <option value="hour"${s.priceUnit === 'hour' ? ' selected' : ''}>Per hour</option></select></li>`).join('')}</ul>`).join('')}`;
+  $('cpShow').onclick = async () => {
+    const on = $('cpShow').getAttribute('aria-checked') !== 'true';
+    $('cpShow').disabled = true;
+    try {
+      await api('/api/staff/business', { method: 'PATCH', body: JSON.stringify({ showPrices: on }) });
+      toast(on ? 'Clients now see starting prices.' : 'Prices are hidden from clients.');
+      d.showPrices = on;
+    } catch (err) { fail(err); }
+    renderClientPrices(d);
+    $('cpShow').focus();
+  };
+  for (const sel of $('cpCard').querySelectorAll('select[data-cp]')) {
+    sel.onchange = async () => {
+      const svc = d.services.find((x) => x.slug === sel.dataset.cp);
+      sel.disabled = true;
+      try {
+        await api('/api/staff/business', { method: 'PATCH', body: JSON.stringify({ priceUnit: { slug: svc.slug, unit: sel.value } }) });
+        svc.priceUnit = sel.value;
+        const mine = me.services.find((x) => x.slug === svc.slug);
+        if (mine) mine.priceUnit = sel.value;
+        toast('Saved.');
+      } catch (err) { sel.value = svc.priceUnit; fail(err); }
+      sel.disabled = false;
+    };
+  }
+}
+async function loadClientPrices() {
+  const admin = Boolean(me?.user?.canManageTeam);
+  $('cpCard').classList.toggle('hidden', !admin);
+  if (!admin) return;
+  if (!$('cpCard').innerHTML) $('cpCard').innerHTML = skeleton(3);
+  try { renderClientPrices(await api('/api/staff/business?prices=1')); } catch (err) {
+    if (err.message !== 'signed out') {
+      $('cpCard').innerHTML = emptyState({ icon: 'info', title: 'Couldn’t load the prices', text: err.message });
+    }
+  }
 }
 
 async function loadBusiness() {

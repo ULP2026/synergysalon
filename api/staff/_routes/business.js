@@ -14,6 +14,7 @@ import { DateTime } from 'luxon';
 import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { assertClientInChair, chairOf, clientInChairSql, seesAll } from '../../_lib/scope.js';
 import { query } from '../../_lib/db.js';
+import { GOOGLE_CONNECTED_SQL, googleOptional } from '../../_lib/google-busy.js';
 import {
   INVITE_KIND, INVITE_REMINDER_KIND, MESSAGE_KINDS, automationOn, previewInvite, previewMessage, previewStaffEmail,
 } from '../../_lib/email.js';
@@ -32,6 +33,7 @@ import { prettyPhone, smsText } from '../../_lib/karen-sms.js';
 import {
   HttpError, handler, json, readJson, requireEmail, requireString,
 } from '../../_lib/http.js';
+import { priceUnit, salonStartingPrices } from '../../_lib/starting-price.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { visitLinesSql, visitNameSql } from '../../_lib/visit.js';
 
@@ -572,6 +574,34 @@ async function requestCashout(req, tenant, user, body) {
   return { id: rows[0].id };
 }
 
+/**
+ * GET ?prices=1: "Prices clients see" in Settings, Salon (070): the switch,
+ * and every service with the starting price clients get and what it is for.
+ * Read whether or not the switch is on, so the owner sees what turning it on
+ * would show. `online` is whether a client can book it now; one they cannot
+ * is not shown to them, priced or not.
+ */
+async function clientPrices(tenant) {
+  const [starting, { rows }] = await Promise.all([
+    salonStartingPrices(tenant),
+    query(
+      `SELECT v.slug, v.name, v.category, to_jsonb(v) ->> 'price_unit' AS price_unit,
+              EXISTS (SELECT 1 FROM stylist_services ss JOIN stylists s ON s.id = ss.stylist_id AND s.active
+                        LEFT JOIN staff_users u ON u.id = s.staff_user_id
+                       WHERE ss.service_id = v.id AND (${GOOGLE_CONNECTED_SQL} OR s.slug = ANY($2::text[]))) AS online
+         FROM services v WHERE v.tenant_id = $1 AND v.active ORDER BY v.sort_order`,
+      [tenant.id, googleOptional(tenant)],
+    ),
+  ]);
+  return {
+    showPrices: Boolean(tenant.show_prices),
+    services: rows.map((r) => ({
+      slug: r.slug, name: r.name, category: r.category, online: r.online,
+      startingAt: starting.get(r.slug) ?? null, priceUnit: priceUnit(r.price_unit),
+    })),
+  };
+}
+
 export default handler({
   async GET(req, res) {
     const user = await requireStaff(req);
@@ -620,6 +650,10 @@ export default handler({
       const salon = CAN_EDIT.includes(user.role) || seesAll(user);
       const ids = salon ? null : (chair ? chair.ids : []);
       return json(res, 200, { ...(await finance(tenant, q.get('from'), q.get('to'), new Date(), ids)), own: !salon });
+    }
+    if (q.has('prices')) {
+      if (!seesAll(user)) throw new HttpError(403, 'Only the salon owner can see that.');
+      return json(res, 200, await clientPrices(tenant));
     }
     const who = q.get('recipients');
     if (who) return json(res, 200, await recipients(who, tenant));
@@ -722,6 +756,20 @@ export default handler({
       return json(res, 200, { automation: kind, on });
     }
 
+    // One service's price, for the visit or by the hour (070). Its own
+    // branch, like an automation's switch: it is a row of services, not the
+    // salon's.
+    if (body.priceUnit !== undefined) {
+      const { slug, unit } = body.priceUnit || {};
+      if (unit !== 'visit' && unit !== 'hour') throw new HttpError(400, 'A price is per visit or per hour.');
+      const { rowCount } = await query(
+        'UPDATE services SET price_unit = $3::text WHERE tenant_id = $1 AND slug = $2::text AND active',
+        [tenant.id, String(slug || ''), unit],
+      );
+      if (!rowCount) throw new HttpError(404, 'No such service.');
+      return json(res, 200, { slug, priceUnit: unit });
+    }
+
     const sets = [];
     const params = [tenant.id];
     const add = (col, value) => { params.push(value); sets.push(`${col} = $${params.length}`); };
@@ -756,6 +804,9 @@ export default handler({
 
     // Hours of Operation (2026-11-06): all seven days at once, each closed or open-close.
     if (body.hours !== undefined) add('hours', JSON.stringify(hoursFrom(body.hours)));
+
+    // Whether clients are shown starting prices, on the website and as they book (070).
+    if (body.showPrices !== undefined) add('show_prices', body.showPrices === true);
 
     const logo = logoFrom(body.logo);
     if (logo !== undefined) add('logo', logo);

@@ -4,16 +4,19 @@ import { query } from './_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional } from './_lib/google-busy.js';
 import { stylistPhoto } from './_lib/stylist-photos.js';
 import { handler, json } from './_lib/http.js';
+import { priceUnit, salonStartingPrices } from './_lib/starting-price.js';
 import { tenantForRequest } from './_lib/tenant.js';
 
 export default handler({
   async GET(req, res) {
     const tenant = await tenantForRequest(req);
 
-    const [services, stylists, offers] = await Promise.all([
+    const [services, stylists, offers, starting] = await Promise.all([
       query(
-        `SELECT slug, name, category, blurb, duration_min, price_cents, consult_first
-           FROM services WHERE tenant_id = $1 AND active ORDER BY sort_order`,
+        // price_unit through to_jsonb, so this still runs before migration 070.
+        `SELECT slug, name, category, blurb, duration_min, price_cents, consult_first,
+                to_jsonb(v) ->> 'price_unit' AS price_unit
+           FROM services v WHERE tenant_id = $1 AND active ORDER BY sort_order`,
         [tenant.id],
       ),
       query(
@@ -52,6 +55,9 @@ export default handler({
           WHERE s.tenant_id = $1`,
         [tenant.id, googleOptional(tenant)],
       ),
+      // Starting prices, only where the salon's owner shows them (Settings,
+      // Salon): with the switch off they are not in this answer at all.
+      tenant.show_prices ? salonStartingPrices(tenant) : new Map(),
     ]);
 
     // Per service, only the stylists a guest can actually be given a time
@@ -71,7 +77,10 @@ export default handler({
 
     return json(res, 200, {
       // The hours for the website's "Open today" (2026-11-06), written as it writes them.
-      salon: { name: tenant.name, timezone: tenant.timezone, hours: websiteHours(tenant.hours) },
+      salon: {
+        name: tenant.name, timezone: tenant.timezone, hours: websiteHours(tenant.hours),
+        showPrices: Boolean(tenant.show_prices),
+      },
       services: services.rows.map((s) => ({
         slug: s.slug,
         name: s.name,
@@ -81,6 +90,11 @@ export default handler({
         // Null price is meaningful: the salon's menu is being rebuilt, so the
         // front end says "priced at consultation" rather than inventing one.
         price: s.price_cents == null ? null : s.price_cents / 100,
+        // The lowest a client can book it for, in dollars, or null: the
+        // salon shows no prices, or nobody has priced this one. priceUnit
+        // says what it is for, 'visit' or 'hour' (starting-price.js).
+        startingAt: starting.get(s.slug) ?? null,
+        priceUnit: priceUnit(s.price_unit),
         consultFirst: s.consult_first,
         stylists: by.get(s.slug) ?? [],
       })),

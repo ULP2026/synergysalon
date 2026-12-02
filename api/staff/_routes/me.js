@@ -34,7 +34,8 @@ export default handler({
         // person's window lists theirs and nobody else's. The owner gets
         // everyone's; anyone else the salon's list and their own.
         `SELECT slug, name, category, duration_min, price_cents, consult_first,
-                to_jsonb(v) ->> 'owner_staff_id' AS owner
+                to_jsonb(v) ->> 'owner_staff_id' AS owner,
+                COALESCE(to_jsonb(v) ->> 'price_unit', 'visit') AS price_unit
            FROM services v WHERE tenant_id = $1 AND active
             AND ($2::boolean OR (to_jsonb(v) ->> 'owner_staff_id') IS NULL
                  OR (to_jsonb(v) ->> 'owner_staff_id') = $3::text)
@@ -115,6 +116,7 @@ export default handler({
         durationMin: s.duration_min,
         price: s.price_cents == null ? null : s.price_cents / 100,
         consultFirst: s.consult_first,
+        priceUnit: s.price_unit,   // 'visit' or 'hour' (070)
         ...(s.owner ? { owner: s.owner } : {}),
       })),
       // A real picture first: an uploaded photo, then the salon's portrait of

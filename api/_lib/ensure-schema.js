@@ -495,6 +495,19 @@ END $$`,
   // And when a session last wrote to the contact it owns: a session id
   // with no such time, or one over a day old, proves nothing.
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS session_at timestamptz`,
+  // 070: starting prices for clients: the salon's switch (off), and what a
+  // service's price is for. Corrective Color by the hour is set with the
+  // column, once, so the owner's later choice is kept.
+  'ALTER TABLE tenants ADD COLUMN IF NOT EXISTS show_prices boolean NOT NULL DEFAULT false',
+  `DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute
+                  WHERE attrelid = 'services'::regclass AND attname = 'price_unit' AND NOT attisdropped) THEN
+    ALTER TABLE services ADD COLUMN price_unit text NOT NULL DEFAULT 'visit' CHECK (price_unit IN ('visit', 'hour'));
+    UPDATE services SET price_unit = 'hour'
+     WHERE slug = 'corrective-color' AND tenant_id = (SELECT id FROM tenants WHERE slug = 'synergy');
+  END IF;
+END $$`,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.
