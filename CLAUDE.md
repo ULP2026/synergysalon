@@ -654,10 +654,19 @@ Where it lives in the console (Task 12):
   (`renderMoneyCards`). Who may change what is the server's answer
   (`canEdit`: owner and admins; `canReview`: those plus a manager on their
   own chair), never a role check in the console. **No-show policy**
-  (`#nsCard`, everyone reads it): on/off, fee typed in dollars and sent as
-  cents, cancel window, grace minutes, which stylists, and the words guests
-  agree to (`consentPreview`, kept word for word with `consentText` by
-  `tests/card-on-file-ui.test.js`). Save sends only the fields that changed
+  (`#nsCard`, everyone reads it): on/off, cancel window, grace minutes and
+  which stylists. **There is no salon fee** (Luis via Chief, 2026-12-02):
+  each stylist types their own No-show & late-cancel fee beside their
+  prices (`services.noShowFee`, copied to `stylists.noshow_fee_cents`), and
+  $0 or empty is no fee, so no card is asked for with them. A stylist is
+  covered only with a login and a fee of $0.50 or more (`policyFor`); a
+  booking keeps the fee it agreed to (`agreedFrom`). The website's first
+  available names no amount (`firstAvailableText`) and the desk and Karen
+  ask for the stylist before using a card on file. **No service prices
+  without a login either**: a chair with none is booked at the menu's own
+  price, never one typed for it (`withoutOwnPrices`, `chairHasLoginSql`),
+  its prices are not kept when saved, Team hides its price boxes, and
+  Karen will not set one. Save sends only the fields that changed
   (`policyChanges`), so a switched-off stylist left in the stored list
   never blocks a save. **Fees to review** (`#feeCard`): Waiting and Decided;
   Approve, Waive, Try again, and for the owner and admins Refund (amount,

@@ -176,6 +176,25 @@ export function ownPrice(details, service) {
   return cents(details?.[service.category]?.price);
 }
 
+/**
+ * A stylist's settings with every price they typed taken out, and their
+ * no-show fee: nothing is set up for a stylist, service prices included,
+ * until they have a login (Luis via Chief, 2026-12-02). Their minutes, on
+ * and off, notes and lunch stay, so the visit is still timed their way; the
+ * menu's own price (services.price_cents) still applies. A copy.
+ */
+export function withoutOwnPrices(details) {
+  const strip = (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) if (k !== 'price') out[k] = strip(x);
+    return out;
+  };
+  const out = strip(details && typeof details === 'object' ? details : {});
+  delete out.noShowFee;
+  return out;
+}
+
 /** One service as this stylist does it: its length, its breaks and its price. */
 export function timedService(service, details) {
   const own = ownTiming(details, service);

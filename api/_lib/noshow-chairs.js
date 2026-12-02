@@ -28,6 +28,14 @@ import { chairLoginSql } from './google-busy.js';
 export const stylistLoginSql = (s = 's', u = 'u') => `(${u}.status = 'active' AND (${u}.id = ${s}.staff_user_id
       OR (${u}.role IN ('owner', 'admin') AND ${chairLoginSql(s, u)})))`;
 
+/**
+ * Whether the chair `s` has its stylist's login (stylistLoginSql), as a
+ * boolean SQL expression. Nothing is set up for a stylist until it does, no
+ * fee and no service prices (Luis via Chief, 2026-12-01 and 2026-12-02).
+ */
+export const chairHasLoginSql = (s = 's') => `EXISTS (SELECT 1 FROM staff_users lu
+      WHERE lu.tenant_id = ${s}.tenant_id AND ${stylistLoginSql(s, 'lu')})`;
+
 export const NOSHOW_CHAIRS_SQL = `(
   SELECT coalesce(jsonb_object_agg(s.slug, jsonb_build_object(
            'fee', (to_jsonb(s) ->> 'noshow_fee_cents')::int,

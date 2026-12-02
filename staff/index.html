@@ -3572,6 +3572,9 @@
   .svc .svc-list { display: grid; gap: 4px; }
   .svc .svc-it-h, .svc .svc-it { display: grid; grid-template-columns: minmax(0, 1fr) 104px 96px; gap: 10px; align-items: center; }
   .svc .svc-it-price input { height: 34px; }
+  /* No service prices for a stylist until they have a login (Luis via Chief,
+     2026-12-02): the Team window hides a login-less chair's price boxes. */
+  #memberSvcs.no-prices .svc-f.price { display: none; }
   .svc .svc-it-h { font-size: .68rem; font-weight: 600; color: var(--muted); padding: 0 2px; }
   .svc .svc-it-h span:last-child { padding-left: 2px; }
   .svc .svc-it { padding: 4px 6px; border-radius: 8px; }
@@ -5201,6 +5204,7 @@
         <div class="md-sec">Services &amp; pricing</div>
         <p class="small muted mw-long" style="margin:-6px 0 10px">Turn on each kind of work offered. It opens to its services: choose exactly which are offered, with each one's own price and how many minutes it takes. Guests are booked for exactly these times. For color, the Break is processing time, when you are free to take somebody else.</p>
         <div class="svcs" id="memberSvcs"></div>
+        <p class="cof-hint" id="memberNoPrices" hidden>No prices or no-show fee until this stylist has a login. Their services and minutes still count.</p>
         <label class="svc-notes" id="memberNotesWrap"><span>Special Instructions When Booking Clients</span>
           <textarea id="memberNotes" rows="3" maxlength="2000"
             placeholder="For example: arrive with dry hair, a patch test 48 hours before color."
@@ -6141,6 +6145,7 @@ const I18N_ES = {
   'Pay settings saved.': 'Configuración de pagos guardada.', 'Saved.': 'Guardado.',
   'Fees to review': 'Tarifas por revisar',
   'No-show & late-cancel fee': 'Tarifa por no presentarse o cancelar tarde',
+  'No prices or no-show fee until this stylist has a login. Their services and minutes still count.': 'Sin precios ni tarifa por no presentarse hasta que esta estilista tenga cuenta. Sus servicios y minutos siguen contando.',
   'No-show?': '¿No se presentó?',
   'Is this a no-show?': '¿Es una ausencia?',
   'Not checked in yet, past the grace minutes. Mark a no-show if they did not come.': 'Aún sin registrar, pasados los minutos de gracia. Márcalo como ausencia si no vino.',
@@ -16221,6 +16226,11 @@ function workTo(ctx) {
   const w = $('memberWork');
   if (ctx === 'self') $('myWorkSlot').appendChild(w);
   else $('memberWorkHome').after(w);
+  // Your own settings always show your prices: you have a login.
+  if (ctx === 'self') {
+    $('memberSvcs').classList.remove('no-prices');
+    $('memberNoPrices').hidden = true;
+  }
   $('whNote').textContent = ctx === 'self'
     ? 'When guests can book you. A day switched off is closed.'
     : 'The times guests can book with this person. A day switched off is closed.';
@@ -16558,9 +16568,14 @@ async function openMember(who) {
   }
   $('memberNotes').disabled = Boolean(viewOnly);
   $('memberNoShowFee').disabled = Boolean(viewOnly);
-  // A chair with no login has no fee; one matched to an owner's login (as
-  // Dina's is) does, so its box shows (`feeLogin`, roster.js).
-  $('memberFeeWrap').hidden = Boolean(noLogin && !m?.feeLogin);
+  // A chair with no login has no fee and no service prices (Luis via Chief,
+  // 2026-12-01 and 2026-12-02); one matched to an owner's login (as Dina's
+  // is) has both, so its boxes show (`feeLogin`, roster.js). The server
+  // keeps no price sent for it either (syncStandalone).
+  const noPrices = Boolean(noLogin && !m?.feeLogin);
+  $('memberFeeWrap').hidden = noPrices;
+  $('memberSvcs').classList.toggle('no-prices', noPrices);
+  $('memberNoPrices').hidden = !noPrices;
   $('memberPic').disabled = Boolean(viewOnly || noLogin);
 
   $('memberCreate').classList.toggle('hidden', Boolean(m));

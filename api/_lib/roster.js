@@ -20,7 +20,8 @@
  */
 import { isAgency } from './auth.js';
 import { HttpError } from './http.js';
-import { stylistLoginSql } from './noshow-chairs.js';
+import { chairHasLoginSql, stylistLoginSql } from './noshow-chairs.js';
+import { withoutOwnPrices } from './timing.js';
 
 /** The switches in the team dialog are the service categories: Skin was
  *  added as a fifth on 2026-11-13 (Luis), for eyebrow and lip waxing. */
@@ -306,13 +307,19 @@ export async function listStandalone(client, tenantId) {
  * guest can book them, and turning them all off retires the row rather than
  * deleting it, because appointments point at it.
  */
-export async function syncStandalone(client, tenantId, stylistId, { services, hours } = {}) {
+export async function syncStandalone(client, tenantId, stylistId, { services: sent, hours } = {}) {
   const { rows } = await client.query(
-    `SELECT id, slug FROM stylists s WHERE id = $1 AND tenant_id = $2 AND staff_user_id IS NULL
+    `SELECT id, slug, ${chairHasLoginSql('s')} AS has_login
+       FROM stylists s WHERE id = $1 AND tenant_id = $2 AND staff_user_id IS NULL
         AND (to_jsonb(s) ->> 'removed_at') IS NULL`,
     [stylistId, tenantId],
   );
   if (!rows[0]) throw new HttpError(404, 'That stylist is not on this team.');
+  // Nothing is set up for a stylist until they have a login, no service
+  // prices and no no-show fee (Luis via Chief, 2026-12-02): what is sent for
+  // a chair without one keeps its services, minutes and notes only. A chair
+  // matched to an owner's login by name (Dina's) has one.
+  const services = sent && !rows[0].has_login ? withoutOwnPrices(sent) : sent;
 
   const kinds = SERVICE_KINDS.filter((k) => services?.[k]?.on);
   await client.query('UPDATE stylists SET active = $2 WHERE id = $1', [stylistId, kinds.length > 0]);
@@ -326,7 +333,8 @@ export async function syncStandalone(client, tenantId, stylistId, { services, ho
     } catch {
       await client.query('ROLLBACK TO SAVEPOINT details');
     }
-    await keepNoShowFee(client, stylistId, services);
+    // A chair with no login has no fee either: cleared, whatever was kept.
+    await keepNoShowFee(client, stylistId, rows[0].has_login ? services : { noShowFee: null });
   }
 
   const ids = await serviceIdsFor(client, tenantId, kinds, services?.items);

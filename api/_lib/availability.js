@@ -17,9 +17,10 @@ import { centroWindows, fitsIn } from './centro-hours.js';
 import { MAX_ADVANCE_DAYS, MIN_LEAD_MIN, SLOT_STEP_MIN } from './config.js';
 import { releaseExpiredHolds } from './card-hold.js';
 import { googleBusyFor, googleOptional } from './google-busy.js';
+import { chairHasLoginSql } from './noshow-chairs.js';
 import { HttpError } from './http.js';
 import {
-  LUNCH, cleanBreaks, cleanDown, flexLunchOn, lunchGap, timedService, workSpans,
+  LUNCH, cleanBreaks, cleanDown, flexLunchOn, lunchGap, timedService, withoutOwnPrices, workSpans,
 } from './timing.js';
 
 /** Luxon counts Monday as 1 and Sunday as 7; the schema counts Sunday as 0. */
@@ -90,7 +91,8 @@ async function loadStylists(client, tenantId, serviceId, stylistSlug) {
   // database without either column.
   const { rows } = await client.query(
     `SELECT s.id, s.slug, s.name, s.title, s.sort_order, s.ghl_user_id,
-            COALESCE(to_jsonb(u) -> 'services', to_jsonb(s) -> 'service_details', '{}'::jsonb) AS details
+            COALESCE(to_jsonb(u) -> 'services', to_jsonb(s) -> 'service_details', '{}'::jsonb) AS details,
+            ${chairHasLoginSql('s')} AS has_login
        FROM stylists s
        JOIN stylist_services ss ON ss.stylist_id = s.id
        LEFT JOIN staff_users u ON u.id = s.staff_user_id
@@ -104,7 +106,10 @@ async function loadStylists(client, tenantId, serviceId, stylistSlug) {
       ? 'That stylist does not offer this service.'
       : 'No stylist currently offers this service.');
   }
-  return rows;
+  // No service prices for a stylist until they have a login (Luis via Chief,
+  // 2026-12-02): such a chair is booked at the menu's own price, never one
+  // typed for it. Its minutes still time the visit.
+  return rows.map(({ has_login: hasLogin, ...r }) => (hasLogin ? r : { ...r, details: withoutOwnPrices(r.details) }));
 }
 
 /**

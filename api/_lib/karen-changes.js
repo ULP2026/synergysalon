@@ -25,6 +25,7 @@ import { query, transaction } from './db.js';
 import { HttpError } from './http.js';
 import { readHours, syncStandalone, syncStylist } from './roster.js';
 import { chairOf } from './scope.js';
+import { chairHasLoginSql } from './noshow-chairs.js';
 import { ownPrice, ownTiming } from './timing.js';
 import { assertMyAppointment, moveAppointment, moveTimes, setVisitPrice, ticketFor } from '../staff/_routes/appointment.js';
 import { addBlock, removeBlock } from '../staff/_routes/diary.js';
@@ -101,7 +102,8 @@ async function stylistFor(tenant, user, slug) {
   if (chair && !chair.slugs.includes(s)) return { error: 'You can only change your own chair. Only the salon owner can change somebody else\'s.' };
   const { rows } = await query(
     `SELECT s.id, s.slug, s.name, s.staff_user_id, to_jsonb(s) -> 'service_details' AS sdetails,
-            u.name AS login_name, u.username, to_jsonb(u) -> 'services' AS udetails
+            u.name AS login_name, u.username, to_jsonb(u) -> 'services' AS udetails,
+            ${chairHasLoginSql('s')} AS has_login
        FROM stylists s LEFT JOIN staff_users u ON u.id = s.staff_user_id
       WHERE s.tenant_id = $1::uuid AND s.slug = $2::text AND (to_jsonb(s) ->> 'removed_at') IS NULL`,
     [tenant.id, s],
@@ -376,6 +378,11 @@ const CHANGES = {
       if (found.error) return found;
       const { st, details } = found;
       const changes = Array.isArray(input.changes) ? input.changes.slice(0, 30) : [];
+      // No service prices for a stylist until they have a login (Luis via
+      // Chief, 2026-12-02); their minutes and services are still theirs.
+      if (!st.has_login && changes.some((ch) => ch && ch.price !== undefined)) {
+        return { error: `${st.name} has no prices until they have a login. Their minutes and services can still be changed.` };
+      }
       if (!changes.length) return { error: 'Give the changes: each a service slug with its new price (dollars), minutes, or on/off.' };
       const { rows: menu } = await query(
         'SELECT slug, name, category, duration_min, price_cents FROM services WHERE tenant_id = $1::uuid AND active',

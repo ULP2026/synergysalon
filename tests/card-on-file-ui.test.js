@@ -337,7 +337,7 @@ test("the no-show fee sits beside the prices, is read with them, and is not offe
   assert.match(body('readServices'), /out\.noShowFee = \$\('memberNoShowFee'\)\.value\.trim\(\)/);
   assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.value = /);
   assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.placeholder = /);
-  assert.match(body('openMember'), /\$\('memberFeeWrap'\)\.hidden = Boolean\(noLogin && !m\?\.feeLogin\)/);
+  assert.match(body('openMember'), /\$\('memberFeeWrap'\)\.hidden = noPrices;/);
   // The setup steps borrow it with the services, and give it back.
   assert.match(html, /\$\('obSvcSlot'\)\.after\(\$\('memberFeeWrap'\)\)/);
   assert.match(body('obSvcsHome'), /\$\('memberNotesWrap'\)\.after\(fee\)/);
@@ -347,6 +347,20 @@ test("the no-show fee sits beside the prices, is read with them, and is not offe
   assert.ok(es('Charged only after you confirm a no-show or a late cancel. $0 or empty means no fee, and no card is asked for.'), 'its help line has Spanish too');
   assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.placeholder = '0\.00'/);
   assert.doesNotMatch(body('paintServices'), /policy\?\.feeCents/);
+});
+
+// Luis via Chief, 2026-12-02: no service prices for a stylist until they
+// have a login. The Team window hides a login-less chair's price boxes and
+// says why; the server keeps none sent for it (roster.js).
+test('a chair with no login is shown no price boxes, and is told why', () => {
+  assert.match(body('openMember'), /\$\('memberSvcs'\)\.classList\.toggle\('no-prices', noPrices\)/);
+  assert.match(body('openMember'), /const noPrices = Boolean\(noLogin && !m\?\.feeLogin\)/);
+  assert.match(body('openMember'), /\$\('memberNoPrices'\)\.hidden = !noPrices/);
+  assert.match(body('workTo'), /\$\('memberSvcs'\)\.classList\.remove\('no-prices'\)/, 'never in your own settings');
+  assert.match(html, /#memberSvcs\.no-prices \.svc-f\.price \{ display: none; \}/);
+  assert.ok(html.includes('id="memberNoPrices"'));
+  assert.ok(html.includes('No prices or no-show fee until this stylist has a login. Their services and minutes still count.'));
+  assert.ok(es('No prices or no-show fee until this stylist has a login. Their services and minutes still count.'));
 });
 
 test("the desk reads out, ticks and sends the stylist's own fee, and covers only chairs with a login", () => {

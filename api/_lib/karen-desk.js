@@ -36,7 +36,7 @@ import { KAREN_MODEL, KAREN_PERSONALITY } from './karen-ai.js';
 import { instructionsBlock, karenInstructions } from './karen-instructions.js';
 import { APP_GUIDE } from './karen-knowledge.js';
 import { assertClientInChair, chairIds, chairOf, clientInChairSql } from './scope.js';
-import { flexLunchOn, timedService } from './timing.js';
+import { flexLunchOn, timedService, withoutOwnPrices } from './timing.js';
 import { visitNameSql } from './visit.js';
 
 /** Look-ups before Karen must answer: a search, a history, a cross-check. */
@@ -589,7 +589,8 @@ export async function deskReply(ctx, client, db = null) {
       if (!st) return { error: 'Use a stylist slug from the stylists list.' };
       const { rows } = await q(
         `SELECT v.slug, v.name, v.category, v.duration_min, v.price_cents,
-                COALESCE(to_jsonb(u) -> 'services', to_jsonb(s) -> 'service_details', '{}'::jsonb) AS details
+                COALESCE(to_jsonb(u) -> 'services', to_jsonb(s) -> 'service_details', '{}'::jsonb) AS details,
+                ${chairHasLoginSql('s')} AS has_login
            FROM stylists s JOIN stylist_services ss ON ss.stylist_id = s.id
            JOIN services v ON v.id = ss.service_id AND v.active
            LEFT JOIN staff_users u ON u.id = s.staff_user_id
@@ -599,7 +600,8 @@ export async function deskReply(ctx, client, db = null) {
       return {
         stylist: st.name,
         services: rows.map((r) => {
-          const t = timedService(r, r.details);
+          // A chair with no login is booked with no price of its own (availability.js).
+          const t = timedService(r, r.has_login ? r.details : withoutOwnPrices(r.details));
           return { slug: r.slug, name: r.name, kind: r.category, price: t.price_cents == null ? null : t.price_cents / 100, minutes: t.duration_min };
         }),
       };

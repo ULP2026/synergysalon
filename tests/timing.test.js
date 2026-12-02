@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { combineServices } from '../api/_lib/availability.js';
-import { cleanBreaks, cleanDown, ownPrice, timedService, timingKey, workSpans } from '../api/_lib/timing.js';
+import { cleanBreaks, cleanDown, ownPrice, timedService, timingKey, withoutOwnPrices, workSpans } from '../api/_lib/timing.js';
 
 const svc = (slug, name, category, duration, buffer = 15) => ({
   slug, name, category, duration_min: duration, buffer_min: buffer, price_cents: null,
@@ -179,4 +179,27 @@ test('the Color price is the price of any color service with none of its own', (
   assert.equal(ownPrice(details, svc('partial-highlights', 'Partial Highlights', 'color', 120)), 8000);
   assert.equal(ownPrice(details, balayage), 15000, 'its own price wins');
   assert.equal(ownPrice({ color: { on: true } }, single), null, 'never invented');
+});
+
+// Luis via Chief, 2026-12-02: nothing is set up for a stylist, service prices
+// included, until they have a login. Their minutes still time the visit.
+test('withoutOwnPrices drops every price a stylist typed and keeps their minutes', () => {
+  const typed = {
+    cuts: { on: true, price: 50, duration: 45 },
+    color: { on: true, price: 90, start: 40, break: 35, finish: 30, highlights: { price: 150, start: 60 }, partial: { price: 120 } },
+    items: { haircuts: { on: true, price: 55, duration: 40 }, balayage: { on: false } },
+    noShowFee: 25, notes: 'x', lunch: false,
+  };
+  const bare = withoutOwnPrices(typed);
+  assert.deepEqual(bare, {
+    cuts: { on: true, duration: 45 },
+    color: { on: true, start: 40, break: 35, finish: 30, highlights: { start: 60 }, partial: {} },
+    items: { haircuts: { on: true, duration: 40 }, balayage: { on: false } },
+    notes: 'x', lunch: false,
+  });
+  assert.equal(typed.cuts.price, 50, 'the original is left alone');
+  assert.equal(ownPrice(bare, haircut), null);
+  assert.equal(timedService({ ...haircut, price_cents: 3000 }, bare).price_cents, 3000, "the menu's own price still applies");
+  assert.equal(timedService(haircut, bare).duration_min, 40);
+  assert.deepEqual(withoutOwnPrices(null), {});
 });
