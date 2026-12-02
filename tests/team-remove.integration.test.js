@@ -99,7 +99,9 @@ test('a removed member stays removed, with or without a sign-in', { skip }, asyn
   }
 });
 
-test('price, timing and the shared notes are kept, with or without a sign-in', { skip }, async () => {
+// Timing and notes are kept with or without a sign-in; prices only with one
+// (Luis via Chief, 2026-12-02: no service prices until a stylist has a login).
+test('timing and the shared notes are kept with or without a sign-in, prices only with one', { skip }, async () => {
   await ensureSchema();
   await cleanup();
   try {
@@ -137,7 +139,8 @@ test('price, timing and the shared notes are kept, with or without a sign-in', {
     for (const name of ['ZZ Remove Stylist', 'ZZ Remove Solo']) {
       const s = all.find((m) => m.name === name).services;
       assert.deepEqual(s.color, {
-        on: true, price: 85.5, duration: 120, start: 45, break: 30, finish: 45,
+        ...(name === 'ZZ Remove Stylist' ? { price: 85.5 } : {}),
+        on: true, duration: 120, start: 45, break: 30, finish: 45,
         highlights: { start: 60, break: 40, finish: 50, duration: 150 },
         // Partial Highlights (2026-11-05): kept, empty until it is typed.
         partial: { start: null, break: null, finish: null, duration: null },
