@@ -817,6 +817,30 @@ made that way are real: name them ZZ and remove them.
   or Cut replaced the first was the reported "adding a service cancels the
   first one", and is gone; tapping a chosen service takes it off. The
   website survey is unchanged (item 5). `tests/ticket-services.integration.test.js`.
+- **Dragging an appointment's edge** (Luis, 2026-11-20, ClickUp
+  1k58pwrdfee, built 2026-12-02): on Appt. Book's Day view a booked card
+  has a handle on its top and bottom edge (`dgEdges`, `.dg-rz`, a grip on
+  hover, always shown on a touch screen; a color's on its Start's top and
+  its Finish's bottom only). The top edge moves the start and keeps the
+  end, the bottom edge moves the end, in quarter hours, following the
+  pointer from where it was picked up (`edgeGrab`: the column's top is not
+  the grid's first minute, so measuring from it landed a quarter short).
+  The ghost turns red where the grid can tell (`dgRzWhyNot`: passed, a
+  visit already started, outside the salon's or the stylist's hours,
+  another visit's working time, a block); a drop is confirmed in the move
+  window in its own words (`confirmResize`, "Change appointment time"; the
+  notification choice only when the start moved, `mvcQuietB` reading "Just
+  Change the Time"), then `POST /api/staff/appointment {action: 'resize',
+  start, end, notify}` (`resizeAppointment`): same day and stylist, 5 to
+  720 minutes, fitted by `moveSlots`' question with the new length (desk
+  rules), the constraint last; a visit under way keeps its start and only
+  the time it gains is checked (`addedTimeIsFree`, shared with Edit
+  services); a color's breaks keep their place in the day (their offsets
+  follow the start) and neither edge may come within 5 minutes of one. A
+  one-service visit's line takes the new length. The client is told only
+  when the start moved and Send was chosen; the Google copy always
+  follows. `tests/resize.integration.test.js`, `tests/drag-edges-ui.test.js`.
+  Week's time grid has no edges yet.
 - **Moving an appointment** (asked for 2026-11-02, and again the same day
   when a drag did not work for the salon): two ways, both for any booking
   still `booked` (`canMove`), one from earlier today included, to any time

@@ -1951,6 +1951,21 @@
   body.dg-dragging, body.dg-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
   body.dg-dragging .dg-col .ghost { display: none !important; }
   .dg-ev.dg-lift { opacity: .35; transform: none; box-shadow: none; }
+  /* Dragging an edge changes a visit's start or end (2026-12-02, ClickUp
+     1k58pwrdfee): a strip along the top and bottom of a booked card, with
+     a small grip that shows on hover, and always on a touch screen. */
+  .dg-rz { position: absolute; left: 0; right: 0; height: 8px; z-index: 3; cursor: ns-resize; }
+  .dg-rz.top { top: 0; }
+  .dg-rz.bot { bottom: 0; }
+  .dg-rz::after { content: ''; position: absolute; left: 50%; width: 28px; height: 4px; margin-left: -14px;
+    border-radius: 999px; background: var(--dg-ink); opacity: 0; transition: opacity 150ms; }
+  .dg-rz.top::after { top: 2px; }
+  .dg-rz.bot::after { bottom: 2px; }
+  .dg-ev:hover .dg-rz::after { opacity: .3; }
+  .dg-ev .dg-rz:hover::after { opacity: .75; }
+  body.dg-dragging .dg-rz::after { opacity: 0; }
+  @media (hover: none) { .dg-rz { height: 14px; } .dg-ev .dg-rz::after { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .dg-rz::after { transition: none; } }
   .dg-ev.dg-saving { opacity: .55; pointer-events: none; }
   .dg-ghost { position: absolute; left: 6px; right: 6px; z-index: 5; pointer-events: none; border-radius: 10px;
               border: 2px dashed var(--dg-edge, var(--periwinkle)); background: color-mix(in srgb, var(--dg-bg, #e3e6fa) 80%, transparent);
@@ -5461,7 +5476,7 @@
         <span><b>Send the Client a Notification</b><small id="mvcSendSub">Send the client an update with their new date and time.</small></span></label>
       <label class="mvc-opt"><input type="radio" name="mvcNotify" value="quiet">
         <span class="mvc-ic" aria-hidden="true"><svg class="ic"><use href="#i-calendar"/></svg></span>
-        <span><b>Just Move the Appointment</b><small>Update the schedule without notifying the client.</small></span></label>
+        <span><b id="mvcQuietB">Just Move the Appointment</b><small>Update the schedule without notifying the client.</small></span></label>
     </fieldset>
     <div class="dlg-actions">
       <button class="btn quiet" value="cancel" formnovalidate id="mvcCancel">Cancel</button>
@@ -5857,6 +5872,9 @@ const I18N_ES = {
   'Check in': 'Registrar llegada', "Didn't show up": 'No se presentó', 'Didn’t show up': 'No se presentó',
   'Cancel appointment': 'Cancelar cita', 'Delete for good': 'Eliminar para siempre', 'Open client': 'Abrir cliente',
   'No Show': 'No se presentó', 'Cancel Appt.': 'Cancelar cita', 'Move Appt.': 'Mover cita', 'Delete Ticket': 'Eliminar ticket',
+  'Change appointment time': 'Cambiar la hora de la cita',
+  'Are you sure you want to change this appointment’s time?': '¿Seguro que quieres cambiar la hora de esta cita?',
+  'Just Change the Time': 'Solo cambiar la hora', 'Drag an edge to change its time': 'Arrastra un borde para cambiar su hora',
   'Move': 'Mover', 'Move appointment': 'Mover cita', 'Are you sure you want to move this appointment?': '¿Seguro que quieres mover esta cita?',
   'Original': 'Original', 'Client notification': 'Aviso al cliente',
   'Send the Client a Notification': 'Enviar un aviso al cliente', 'Just Move the Appointment': 'Solo mover la cita',
@@ -8926,7 +8944,21 @@ function cardTime(start, len) {
   return `<span class="t0">${esc(exactClock(start))}</span>${len ? `<span class="t1"> - ${esc(exactClock(start + len))}</span>` : ''}`;
 }
 
-function dayCard(a, top, height, len = a.durationMin) {
+/**
+ * The handles for dragging a visit's start and end (Luis, 2026-11-20,
+ * ClickUp 1k58pwrdfee). Only a booked visit has them, as only a booked one
+ * moves; `rz` says which edges this card is: both on a plain visit, the top
+ * on a color's Start and the bottom on its Finish.
+ */
+function dgEdges(a, rz) {
+  if (!canMove(a)) return '';
+  if (!rz) return '';
+  const tip = 'Drag an edge to change its time';
+  return (rz.top ? `<span class="dg-rz top" data-rz="start" title="${tip}" aria-hidden="true"></span>` : '')
+    + (rz.bottom ? `<span class="dg-rz bot" data-rz="end" title="${tip}" aria-hidden="true"></span>` : '');
+}
+
+function dayCard(a, top, height, len = a.durationMin, rz = null) {
   // The time first, on the left (asked for 2026-11-06), then the service
   // small in capitals across the card's whole width (beside the time it was
   // cut short), the client's name and their phone; the status marks sit in
@@ -8940,6 +8972,7 @@ function dayCard(a, top, height, len = a.durationMin) {
     <b>${esc(a.guestName)}</b>
     ${a.guestPhone ? `<span class="ln m">${esc(showPhone(a.guestPhone))}</span>` : ''}
     <div class="st">${cardMarks(a)}</div>
+    ${dgEdges(a, rz)}
   </button>`;
 }
 
@@ -8948,7 +8981,7 @@ function dayCard(a, top, height, len = a.durationMin) {
  * drawn as fully as its Start (2026-11-09: it was one short line, so the
  * second half of a color read as something else), with its own times.
  */
-function partCard(a, top, height, label, start, len) {
+function partCard(a, top, height, label, start, len, rz = null) {
   const cls = [height < DG_SHORT ? 'short' : '', a.checkedInAt && a.status === 'booked' ? 'here' : '',
     a.status === 'completed' ? 'done' : '', a.status === 'no_show' ? 'noshow' : '', canMove(a) ? 'dg-mv' : ''].join(' ');
   return `<button type="button" class="dg-ev dg-part ${cls}" data-ref="${esc(a.ref)}" style="top:${top}px;height:${height}px"
@@ -8957,6 +8990,7 @@ function partCard(a, top, height, label, start, len) {
     <span class="svc">${esc(a.service)} · ${esc(label)}</span>
     <b>${esc(a.guestName)}</b>
     ${a.guestPhone ? `<span class="ln m">${esc(showPhone(a.guestPhone))}</span>` : ''}
+    ${dgEdges(a, rz)}
   </button>`;
 }
 
@@ -9050,18 +9084,18 @@ function renderDiary(d) {
   const apptCard = (a) => {
     const s0 = salonMinutes(a.startsAt);
     const breaks = a.breaks || [];
-    if (!breaks.length) return dayCard(a, px(s0) + 1, cardH(a.durationMin));
+    if (!breaks.length) return dayCard(a, px(s0) + 1, cardH(a.durationMin), a.durationMin, { top: true, bottom: true });
     let out = '';
     let t = 0;
     for (const [at, len] of breaks) {
       // Each part shows its own start and end, so a card's time is what it covers.
-      out += t ? partCard(a, px(s0 + t) + 1, cardH(at - t), 'Continues', s0 + t, at - t) : dayCard(a, px(s0) + 1, cardH(at), at);
+      out += t ? partCard(a, px(s0 + t) + 1, cardH(at - t), 'Continues', s0 + t, at - t) : dayCard(a, px(s0) + 1, cardH(at), at, { top: true });
       out += `<div class="dg-proc" style="top:${px(s0 + at) + 1}px;height:${Math.max(18, px(s0 + at + len) - px(s0 + at) - 3)}px"
         title="${esc(`${a.guestName} processing · ${clock(s0 + at)} to ${clock(s0 + at + len)} · ${a.stylist || 'stylist'} free`)}">
         <span>Processing · free</span><small>${esc(a.guestName)} · ${esc(clock(s0 + at))} to ${esc(clock(s0 + at + len))}</small></div>`;
       t = at + len;
     }
-    return out + partCard(a, px(s0 + t) + 1, cardH(a.durationMin - t), 'Finish', s0 + t, a.durationMin - t);
+    return out + partCard(a, px(s0 + t) + 1, cardH(a.durationMin - t), 'Finish', s0 + t, a.durationMin - t, { bottom: true });
   };
   // Working hours (2026-10-31): the time outside a stylist's hours that day
   // is greyed out and cannot be booked, and a day they do not work is
@@ -9269,6 +9303,11 @@ let mvcResolve = null;
 function confirmMove(a, { start, stylistName }) {
   // The time never breaks across lines ("10" over "AM").
   const when = (iso) => `${dateLabel(minutesDate(iso))} · ${clock(salonMinutes(iso)).replace(/ /g, '\u00a0')}`;
+  // The same window confirms a dragged edge in its own words: put these back.
+  $('mvcTitle').textContent = 'Move appointment';
+  $('mvcQ').textContent = 'Are you sure you want to move this appointment?';
+  $('mvcQuietB').textContent = 'Just Move the Appointment';
+  $('mvcForm').querySelector('.mvc-opts').hidden = false;
   $('mvcAv').textContent = initialsOf(a.guestName);
   $('mvcName').textContent = a.guestName || 'Client';
   $('mvcSvc').textContent = a.service || '';
@@ -9285,6 +9324,43 @@ function confirmMove(a, { start, stylistName }) {
   const quiet = $('mvcForm').querySelector('input[value="quiet"]');
   send.disabled = !canTell;
   (canTell ? send : quiet).checked = true;
+  return mvcAsk();
+}
+
+/**
+ * A dragged edge, confirmed in the move window (2026-12-02): the visit's
+ * old and new times and lengths. The client is asked about only when the
+ * start moved, the one change they would need to hear; a new end alone is
+ * the stylist's business and goes nowhere but the schedule (and Google).
+ */
+function confirmResize(a, { start, end, startMoved, length }) {
+  const t = (iso) => clock(salonMinutes(iso)).replace(/ /g, '\u00a0');
+  const was = new Date(Date.parse(a.startsAt) + a.durationMin * 60000).toISOString();
+  $('mvcTitle').textContent = 'Change appointment time';
+  $('mvcQ').textContent = 'Are you sure you want to change this appointment’s time?';
+  $('mvcQuietB').textContent = 'Just Change the Time';
+  $('mvcAv').textContent = initialsOf(a.guestName);
+  $('mvcName').textContent = a.guestName || 'Client';
+  $('mvcSvc').textContent = a.service || '';
+  $('mvcFrom').textContent = `${dateLabel(minutesDate(a.startsAt))} · ${t(a.startsAt)} to ${t(was)}`;
+  $('mvcFromWho').textContent = `${rzLength(a.durationMin)}${a.stylist ? ` with ${a.stylist}` : ''}`;
+  $('mvcTo').textContent = `${dateLabel(minutesDate(start))} · ${t(start)} to ${t(end)}`;
+  $('mvcToWho').textContent = `${rzLength(length)}${a.stylist ? ` with ${a.stylist}` : ''}`;
+  const reach = [a.guestEmail ? 'by email' : '', a.guestPhone ? 'by text if they agreed to texts' : ''].filter(Boolean).join(' and ');
+  const canTell = startMoved && Boolean(a.guestEmail || a.guestPhone);
+  $('mvcSendSub').textContent = a.guestEmail || a.guestPhone
+    ? `Send ${String(a.guestName || 'the client').split(/\s+/)[0]} an update with their new time, ${reach}.`
+    : 'This client has no email or phone on file, so there is nobody to send it to.';
+  const send = $('mvcForm').querySelector('input[value="send"]');
+  const quiet = $('mvcForm').querySelector('input[value="quiet"]');
+  send.disabled = !canTell;
+  (canTell ? send : quiet).checked = true;
+  $('mvcForm').querySelector('.mvc-opts').hidden = !startMoved;
+  return mvcAsk();
+}
+
+/** Opens the move window and answers with {notify}, or null for any close that was not Confirm. */
+function mvcAsk() {
   if (mvcResolve) mvcResolve(null);
   return new Promise((resolve) => {
     mvcResolve = resolve;
@@ -9505,7 +9581,99 @@ function dgBegin() {
   d.ghost = document.createElement('div');
   d.ghost.className = 'dg-ghost';
   d.ghost.setAttribute('aria-hidden', 'true');
-  dgPaint(d.x, d.y);
+  dgPaintAny(d.x, d.y);
+}
+
+/** A drag is either a move (the whole card) or a resize (one of its edges). */
+function dgPaintAny(x, y) {
+  return dgDrag.mode === 'rz' ? dgRzPaint(x, y) : dgPaint(x, y);
+}
+
+// ── drag an edge: change when a visit starts or ends ─────────────────────
+//
+// Asked for by Luis, 2026-11-20 (ClickUp 1k58pwrdfee): stylists "want the
+// ability to manually edit their appt calendar by dragging the edges". The
+// top edge moves the start and keeps the end; the bottom edge moves the end.
+// The ghost follows in quarter hours in the card's own column and turns red
+// where the grid can already tell it will not fit; let go and it is
+// confirmed, then saved by POST /api/staff/appointment {action: 'resize'}
+// (resizeAppointment), which checks it by the same rules as a move and
+// refuses what does not fit, so the visit keeps its times. A color's
+// processing break stays where it is: neither edge can pass into it.
+
+const RZ_MIN = 15;   // a drag leaves a visit at least a quarter hour long
+
+/** "45 min", "1h", "1h 30m": a visit's length on the ghost and the confirmation. */
+function rzLength(m) {
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return h ? `${h}h${r ? ` ${r}m` : ''}` : `${r} min`;
+}
+
+/** Where the dragged edge would land: the visit's new start and end, in minutes. */
+function dgRzPaint(x, y) {
+  const d = dgDrag;
+  const a = d.appt;
+  const g = d.ghost;
+  if (!d.col?.isConnected) { g.hidden = true; d.target = null; return; }
+  if (g.parentElement !== d.col) d.col.appendChild(g);
+  g.hidden = false;
+  const raw = dgRange.from + ((y - d.col.getBoundingClientRect().top) / DG_HOUR) * 60 - d.edgeGrab;
+  const pointer = Math.round(raw / 15) * 15;
+  let { start, end } = d.from;
+  // The processing break stays put in the day: neither edge passes into it.
+  const breaks = (a.breaks || []).map(([at, len]) => [d.from.start + at, d.from.start + at + len]);
+  if (d.edge === 'start') {
+    const latest = breaks.length ? breaks[0][0] - RZ_MIN : end - RZ_MIN;
+    start = Math.max(dgRange.from, Math.min(latest, pointer));
+  } else {
+    const earliest = breaks.length ? breaks.at(-1)[1] + RZ_MIN : start + RZ_MIN;
+    end = Math.min(dgRange.to, Math.max(earliest, pointer));
+  }
+  const why = dgRzWhyNot(a, start, end);
+  g.style.top = `${((start - dgRange.from) / 60) * DG_HOUR + 1}px`;
+  g.style.height = `${Math.max(22, ((end - start) / 60) * DG_HOUR - 5)}px`;
+  g.classList.toggle('bad', Boolean(why));
+  g.innerHTML = `<b>${esc(clock(start))} to ${esc(clock(end))} · ${esc(rzLength(end - start))}</b><span>${esc(why || a.guestName)}</span>`;
+  d.target = { start, end, why, col: d.col };
+}
+
+/** The minutes a visit is worked, its processing breaks left out. */
+function rzWork(start, end, breaks) {
+  const out = [];
+  let t = start;
+  for (const [b0, b1] of breaks) { if (b0 > t) out.push([t, b0]); t = Math.max(t, b1); }
+  if (end > t) out.push([t, end]);
+  return out;
+}
+
+/** Why the new times cannot work, as far as the grid can tell; the server decides the rest. */
+function dgRzWhyNot(a, start, end) {
+  const d = diaryData;
+  const was = salonMinutes(a.startsAt);
+  const now = d.date < d.today ? 24 * 60 : d.date > d.today ? -1 : salonMinutes(new Date().toISOString());
+  if (start !== was && was <= now) return 'It has already started, so only its end can change';
+  if (start !== was && start <= now) return 'That time has passed';
+  if (Array.isArray(d.salonHours) && (start < d.salonHours[0] || end > d.salonHours[1])) {
+    return `Outside the salon's hours today (${clock(d.salonHours[0])} to ${clock(d.salonHours[1])})`;
+  }
+  const shifts = a.stylistSlug && d.hours ? d.hours[a.stylistSlug] : undefined;
+  if (shifts && !shifts.some(([s0, e0]) => start >= s0 && end <= e0)) {
+    return shifts.length ? 'Outside their working hours' : 'Not working this day';
+  }
+  const mine = rzWork(start, end, (a.breaks || []).map(([at, len]) => [was + at, was + at + len]));
+  const other = d.appointments.find((o) => {
+    if (o.ref === a.ref || o.status === 'cancelled' || o.stylistSlug !== a.stylistSlug) return false;
+    const o0 = salonMinutes(o.startsAt);
+    const theirs = rzWork(o0, o0 + o.durationMin, (o.breaks || []).map(([at, len]) => [o0 + at, o0 + at + len]));
+    return mine.some(([m0, m1]) => theirs.some(([t0, t1]) => m0 < t1 && t0 < m1));
+  });
+  if (other) return `Runs into ${other.guestName}’s appointment`;
+  // Lunch, a block or a closure on the grid: theirs, or the whole salon's.
+  const block = (d.blocks || []).find((b) => (!b.stylistSlug || b.stylistSlug === a.stylistSlug)
+    && mine.some(([m0, m1]) => m0 < (salonMinutes(b.endsAt) || 24 * 60) && salonMinutes(b.startsAt) < m1));
+  if (block) return `Runs into a block (${block.kind === 'lunch' ? 'lunch' : block.reason || 'blocked time'})`;
+  return '';
 }
 
 $('diary').addEventListener('dragstart', (e) => { if (e.target.closest?.('.dg-ev')) e.preventDefault(); });
@@ -9517,12 +9685,18 @@ $('diary').addEventListener('pointerdown', (e) => {
   if (!appt || !canMove(appt)) return;
   const col = card.closest('.dg-col');
   const pointer = dgRange.from + ((e.clientY - col.getBoundingClientRect().top) / DG_HOUR) * 60;
+  // An edge's handle changes the visit's start or end instead of moving it.
+  const rz = e.target.closest('.dg-rz');
   dgDrag = {
+    mode: rz ? 'rz' : 'move', edge: rz?.dataset.rz || null, col,
     appt, pointerId: e.pointerId, touch: e.pointerType !== 'mouse',
     sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY,
     // Where on the visit it was picked up, so it does not jump to the pointer.
     grab: pointer - salonMinutes(appt.startsAt),
-    from: { slug: appt.stylistSlug || '', start: salonMinutes(appt.startsAt) },
+    // For an edge: how far the pointer is from it, so it moves with the
+    // pointer from where it was picked up rather than jumping to it.
+    edgeGrab: rz ? pointer - salonMinutes(appt.startsAt) - (rz.dataset.rz === 'end' ? appt.durationMin : 0) : 0,
+    from: { slug: appt.stylistSlug || '', start: salonMinutes(appt.startsAt), end: salonMinutes(appt.startsAt) + appt.durationMin },
     active: false, timer: 0, ghost: null, target: null,
   };
   // Keep the pointer's events while it is held, wherever it goes: without
@@ -9545,7 +9719,7 @@ function dgMove(x, y) {
     if (!far) return;
     dgBegin();
   }
-  dgPaint(e.clientX, e.clientY);
+  dgPaintAny(e.clientX, e.clientY);
   // Near an edge, scroll the grid (sideways) and the page (up and down).
   const wrap = $('dgWrap');
   if (wrap) {
@@ -9589,6 +9763,12 @@ function dgFinish() {
   dgSwallowUntil = Date.now() + 400;
   const t = d.target;
   dgEndDrag();
+  if (d.mode === 'rz') {
+    if (!t || (t.start === d.from.start && t.end === d.from.end)) return;
+    if (t.why) { toast(`${t.why}. ${d.appt.guestName}’s appointment keeps its time.`); return; }
+    dgRzDrop(d.appt, t);
+    return;
+  }
   if (!t || (t.slug === d.from.slug && t.start === d.from.start)) return;
   if (t.why) { toast(`${t.why}. ${d.appt.guestName}’s appointment stays where it was.`); return; }
   dgDrop(d.appt, t);
@@ -9637,6 +9817,41 @@ async function dgDrop(a, t) {
       body: JSON.stringify({ ref: a.ref, action: 'move', start, notify: choice.notify, ...(to ? { stylist: t.slug } : {}) }),
     });
     toast(r.moved ? movedToast(a, start, r, Boolean(to)) : 'It is already there.');
+  } catch (err) {
+    fail(err);
+  }
+  await refreshDiary();
+}
+
+/**
+ * An edge let go: confirmed (with the client asked about only when the
+ * start moved), shown at once, saved as {action: 'resize'}, and the day
+ * redrawn quietly from what the server kept. A refusal leaves the times.
+ */
+async function dgRzDrop(a, t) {
+  if (dgDemo) { toast('This is the sample day, so nothing moves.'); return; }
+  const start = salonInstant(diaryData.date, t.start);
+  const end = salonInstant(diaryData.date, t.end);
+  const startMoved = t.start !== salonMinutes(a.startsAt);
+  const choice = await confirmResize(a, { start, end, startMoved, length: t.end - t.start });
+  if (!choice) return;
+  const cards = [...document.querySelectorAll(`.dg-ev[data-ref="${CSS.escape(a.ref)}"]`)];
+  cards.forEach((c) => c.classList.add('dg-saving'));
+  if (!(a.breaks || []).length && cards[0]) {
+    cards[0].style.top = `${((t.start - dgRange.from) / 60) * DG_HOUR + 1}px`;
+    cards[0].style.height = `${Math.max(22, ((t.end - t.start) / 60) * DG_HOUR - 5)}px`;
+    const tm = cards[0].querySelector('.tm');
+    if (tm) tm.innerHTML = cardTime(t.start, t.end - t.start);
+  }
+  try {
+    const r = await api('/api/staff/appointment', {
+      method: 'POST',
+      body: JSON.stringify({ ref: a.ref, action: 'resize', start, end, notify: choice.notify }),
+    });
+    const first = String(a.guestName || 'The client').split(/\s+/)[0];
+    toast(!r.changed ? 'It already has those times.'
+      : `${first}’s appointment now runs ${clock(t.start)} to ${clock(t.end)}.`
+        + (r.startChanged ? (r.notified ? ` ${first} has been sent the new time.` : ` ${first} was not notified.`) : ''));
   } catch (err) {
     fail(err);
   }
