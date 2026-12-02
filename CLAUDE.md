@@ -2321,8 +2321,8 @@ made that way are real: name them ZZ and remove them.
   like the rest; linked once to whoever offers Treatments). The website
   survey's Treatments choices ("Lasting curl, wave and body"), its subtitle,
   `SERVICE_SLUG` in all nine pages, `SERVICE_BY_LABEL` in enquiry.js, the
-  pages' service lists and JSON-LD, Karen's guide and /documentation have
-  it. A new export brings the old list back: re-apply.
+  pages' service lists and JSON-LD, Karen's guide and the SynergyApp
+  documentation have it. A new export brings the old list back: re-apply.
 
 - **The round of 2026-11-09** (asked for):
   - **A client's Created line**: Contact details reads "Created" with the
@@ -2745,15 +2745,15 @@ must stay that way: anything committed here is served publicly.
   which showed a client with several visits booked their last as their next.
   `tests/clients-list.integration.test.js`.
 
-- **`/documentation` is the public SynergyApp Documentation** (2026-11-06,
-  asked for, laid out after portl.tax/documentation): one long page,
-  `documentation.html`, on the Privacy Policy's own styles (header, Geist and
-  Anton, the indigo, the footer), nine numbered sections with a contents
-  list. Every label in it was read from the live app that day, signed in as
-  the agency login with every write refused in the browser. It leaves out
-  what is not usable yet (Payroll payouts, the subscription) and every price,
-  and names no CRM. When a screen changes, change the page with it: it says
-  "named as it appears in the app". In the sitemap.
+- **The SynergyApp Documentation lives on thesynergyapp.com/documentation**
+  (moved 2026-12-02, Luis: it is not the salon's to host). It was written
+  here on 2026-11-06 (`documentation.html`, nine sections, every label read
+  from the live app, no prices, no CRM named) and now sits in the
+  `ULP2026/thesynergyapp` repo in that site's /docs frame, with the
+  salon-only references made generic. This site keeps no copy:
+  `/documentation` is a permanent redirect there (vercel.json) and the
+  sitemap no longer lists it (`tests/documentation-moved.test.js`). When a
+  screen changes, change that page with it.
 
 - **The website's hero and header** (2026-11-06, asked for, in two rounds;
   all nine pages). The hero's glowing button is **Call Now** to the salon's

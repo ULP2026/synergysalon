@@ -98,6 +98,11 @@
       ],
       "destination": "/sms-opt-in",
       "permanent": true
+    },
+    {
+      "source": "/documentation",
+      "destination": "https://thesynergyapp.com/documentation",
+      "permanent": true
     }
   ],
   "headers": [
