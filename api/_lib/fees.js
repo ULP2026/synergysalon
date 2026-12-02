@@ -18,7 +18,7 @@
 import { sendFeeFailedAlert } from './email.js';
 import { hasColumn, query, transaction } from './db.js';
 import { HttpError } from './http.js';
-import { arrangementFrom, isLateCancel, noShowFlagOpen, policyFrom } from './noshow-policy.js';
+import { agreedFrom, arrangementFrom, isLateCancel, noShowFlagOpen } from './noshow-policy.js';
 import { stylistLoginSql } from './noshow-chairs.js';
 import { chairOf, inChair, seesAll } from './scope.js';
 import {
@@ -36,7 +36,7 @@ import { tenantById } from './tenant.js';
 export function agreedPolicy(appt) {
   if (!appt || !appt.card_pm_id) return null;
   const p = appt.policy && typeof appt.policy === 'object' ? appt.policy : null;
-  return p ? policyFrom({ ...p, on: true }) : null;
+  return agreedFrom(p);
 }
 
 /**

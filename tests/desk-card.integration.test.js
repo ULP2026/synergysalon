@@ -44,7 +44,7 @@ takeTurnsWithCardFixtures();
 
 const SLUG = 'zz-cof-d';          // covered by the policy
 const OTHER = 'zz-cof-dn';        // not covered
-const POLICY = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
+const POLICY = { on: true, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
 const SAVED_PM = 'pm_zz_cof_desk';
 const STYLIST_PHONE = '8135550191';
 const KAREN_NUMBER = '+18135550190';
@@ -135,8 +135,8 @@ async function chair(db, t, { slug, email, name, phone = '' }) {
     `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at, google_ics, phone)
      VALUES ($1, $2, 'x', $3, 'stylist', now(), 'x', $4) RETURNING *`, [t.id, email, name, phone]);
   const { rows: [s] } = await db.query(
-    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
-     VALUES ($1, $2, $3, $4, true, '{"lunch": false}'::jsonb) RETURNING id`, [t.id, slug, name, u.id]);
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details, noshow_fee_cents)
+     VALUES ($1, $2, $3, $4, true, '{"lunch": false}'::jsonb, 2500) RETURNING id`, [t.id, slug, name, u.id]);
   await db.query(
     `INSERT INTO stylist_services (stylist_id, service_id)
      SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [s.id, t.id]);
@@ -657,18 +657,18 @@ test('the desk and the ticket: a policy changed between showing it and booking i
   try {
     noStripe();
     const c = await client(db, f.t, { email: 'zz-cof-d9@example.com', card: true, cardEmail: 'zz-cof-d9@example.com' });
-    // The owner raises the fee after the desk read out version 1.
+    // The owner widens the cancel window after the desk read out version 1.
     await db.query('UPDATE tenants SET noshow_policy = $2::jsonb WHERE id = $1::uuid',
-      [f.t.id, JSON.stringify({ ...POLICY, feeCents: 4000, version: 2 })]);
+      [f.t.id, JSON.stringify({ ...POLICY, windowHours: 48, version: 2 })]);
     const base = { service: 'womens-cut', stylist: SLUG, contact: c, card: 'saved', cardConfirmed: true, policyVersion: 1, policyFee: 2500 };
     const stale = await desk(f, { ...base, start: at(f.t, 11).toISO() });
     assert.equal(stale.status, 409, JSON.stringify(stale.body));
     assert.equal(stale.body.code, 'POLICY_CHANGED');
     const { rows } = await db.query('SELECT 1 FROM appointments WHERE contact_id = $1', [c]);
     assert.equal(rows.length, 0, 'the booking went with the refusal');
-    const fresh = await desk(f, { ...base, policyVersion: 2, policyFee: 4000, start: at(f.t, 11).toISO() });
+    const fresh = await desk(f, { ...base, policyVersion: 2, start: at(f.t, 11).toISO() });
     assert.equal(fresh.status, 201, JSON.stringify(fresh.body));
-    assert.equal((await byRef(db, fresh.body.ref)).policy.feeCents, 4000, 'what was read out is what is stored');
+    assert.equal((await byRef(db, fresh.body.ref)).policy.windowHours, 48, 'what was read out is what is stored');
 
     // The ticket's Use saved card, likewise.
     const held = await desk(f, { contact: c, service: 'womens-cut', stylist: SLUG, start: at(f.t, 14).toISO(), card: 'link' });
@@ -677,7 +677,7 @@ test('the desk and the ticket: a policy changed between showing it and booking i
     assert.equal(old.status, 409);
     assert.equal(old.body.code, 'POLICY_CHANGED');
     assert.equal((await byRef(db, held.body.ref)).card_pm_id, null);
-    assert.equal((await ticket(f, { ref: held.body.ref, action: 'card-saved', cardConfirmed: true, policyVersion: 2, policyFee: 4000 })).status, 200);
+    assert.equal((await ticket(f, { ref: held.body.ref, action: 'card-saved', cardConfirmed: true, policyVersion: 2, policyFee: 2500 })).status, 200);
   } finally {
     setStripeTransport(null);
     box.restore();
@@ -732,7 +732,7 @@ test("each stylist's own fee: saved with their prices, used for new bookings, ke
     // for a saved card at the desk.
     const before = await desk(f, { ...saved, policyFee: 2500, start: at(f.t, 9).toISO() });
     assert.equal(before.status, 201, JSON.stringify(before.body));
-    assert.equal((await byRef(db, before.body.ref)).policy.feeCents, 2500, "the salon's fee while theirs is not set");
+    assert.equal((await byRef(db, before.body.ref)).policy.feeCents, 2500, 'the fee their chair had');
 
     const mineCookie = await sessionFor(f.mine.user);
     const put = await callRoute(profileRoute, '/api/staff/profile', { services: { cuts: { on: true }, noShowFee: '40' } }, 'PATCH', mineCookie);
@@ -744,7 +744,7 @@ test("each stylist's own fee: saved with their prices, used for new bookings, ke
     assert.equal(cfg.status, 200, JSON.stringify(cfg.body));
     assert.deepEqual(cfg.body.chairs[SLUG], { fee: 4000, login: true });
 
-    // The desk read out the salon's $25: refused, as for any policy change.
+    // The desk read out the old $25: refused, as for any policy change.
     const stale = await desk(f, { ...saved, policyFee: 2500, start: at(f.t, 11).toISO() });
     assert.equal(stale.status, 409, JSON.stringify(stale.body));
     assert.equal(stale.body.code, 'POLICY_CHANGED');
@@ -758,10 +758,17 @@ test("each stylist's own fee: saved with their prices, used for new bookings, ke
     assert.match(b.policy.consent, /charges \$40 if you miss/);
     assert.equal((await byRef(db, before.body.ref)).policy.feeCents, 2500, 'a booking already made keeps what was agreed');
 
-    // Emptied, it is the salon's again.
-    await callRoute(profileRoute, '/api/staff/profile', { services: { cuts: { on: true }, noShowFee: '' } }, 'PATCH', mineCookie);
-    const { rows: [cleared] } = await db.query('SELECT noshow_fee_cents FROM stylists WHERE id = $1', [f.mine.stylistId]);
-    assert.equal(cleared.noshow_fee_cents, null);
+    // $0, or emptied: no fee and no card, and never a salon fee behind it
+    // (Luis via Chief, 2026-12-02).
+    for (const typed of ['0', '']) {
+      const z = await callRoute(profileRoute, '/api/staff/profile', { services: { cuts: { on: true }, noShowFee: typed } }, 'PATCH', mineCookie);
+      assert.equal(z.status, 200, JSON.stringify(z.body));
+      const { rows: [cleared] } = await db.query('SELECT noshow_fee_cents FROM stylists WHERE id = $1', [f.mine.stylistId]);
+      assert.equal(cleared.noshow_fee_cents, null, `"${typed}" is no fee`);
+    }
+    const plain = await desk(f, { name: 'ZZ Cof D Nofee', email: 'zz-cof-dnf@example.com', service: 'womens-cut', stylist: SLUG, start: at(f.t, 13).toISO() });
+    assert.equal(plain.status, 201, JSON.stringify(plain.body));
+    assert.equal((await byRef(db, plain.body.ref)).card_pm_id, null, 'booked with no card');
   } finally {
     setStripeTransport(null);
     box.restore();
@@ -831,6 +838,10 @@ test("a chair matched to the owner's login by first name is covered and offers i
     const listed = (await listStandalone(db, f.t.id)).find((x) => x.id === `st_${s.id}`);
     assert.equal(listed.noLogin, true, 'no login linked');
     assert.equal(listed.feeLogin, true, "but the owner's own chair, so it has a fee box");
+    // No fee of her own yet: no card (Luis via Chief, 2026-12-02).
+    const free = await desk(f, { name: 'ZZ Cof D Ownerfree', email: 'zz-cof-dof@example.com', service: 'womens-cut', stylist: 'zz-cof-dl', start: at(f.t, 8).toISO() });
+    assert.equal(free.status, 201, JSON.stringify(free.body));
+    await db.query('UPDATE stylists SET noshow_fee_cents = 2500 WHERE id = $1', [s.id]);
     const r = await desk(f, { name: 'ZZ Cof D Ownerclient', email: 'zz-cof-doc@example.com', service: 'womens-cut', stylist: 'zz-cof-dl', start: at(f.t, 10).toISO() });
     assert.equal(r.status, 400, 'covered: a card is needed');
     assert.equal(r.body.code, 'CARD_NEEDED');

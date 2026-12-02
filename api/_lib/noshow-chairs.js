@@ -5,7 +5,8 @@
  *
  * - `fee` is the stylist's own fee (Luis, 2026-12-01: each stylist sets it
  *   "just like they set a price"), copied onto their chair by roster.js;
- *   null means the salon's.
+ *   null is no fee ($0 included), so no card: there is no salon fee
+ *   (Luis via Chief, 2026-12-02).
  * - `login` is stylistLoginSql's: an active login linked to the chair, or an
  *   owner or admin matched to it by first name, as Dina's is. A chair with none is not covered at all (Luis
  *   via Chief, 2026-12-01: no fee until that stylist has a login).

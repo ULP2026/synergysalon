@@ -2,17 +2,18 @@
 import { websiteHours } from './_lib/hours.js';
 import { query } from './_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional } from './_lib/google-busy.js';
-import { consentText, policyFor, policyFrom } from './_lib/noshow-policy.js';
+import { consentText, firstAvailableText, policyFor, policyFrom } from './_lib/noshow-policy.js';
 import { stylistPhoto } from './_lib/stylist-photos.js';
 import { handler, json } from './_lib/http.js';
 import { tenantForRequest } from './_lib/tenant.js';
 
 /**
  * What the website says under Book Me Now!: who the policy covers (only
- * chairs with a login, Luis via Chief 2026-12-01, so always a list now), the
- * salon's words for "first available", and each covered stylist's own words
- * where their fee is their own (Luis, 2026-12-01). The manage page and
- * Stripe's page show the booked stylist's exact fee before any card is saved.
+ * chairs with a login and a fee of their own: Luis via Chief, 2026-12-01 and
+ * 2026-12-02), each one's own words with their own fee, and words with no
+ * amount for "first available", since the salon has no fee of its own. The
+ * manage page and Stripe's page show the booked stylist's exact fee before
+ * any card is saved. Null when nobody is covered: no card is asked for.
  */
 function cardPolicyOf(tenant) {
   const policy = policyFrom(tenant.noshow_policy);
@@ -23,9 +24,10 @@ function cardPolicyOf(tenant) {
     const own = policyFor(tenant, slug);
     if (!own) continue;
     stylists.push(slug);
-    if (own.feeCents !== policy.feeCents) consentBy[slug] = consentText(own, tenant.name);
+    consentBy[slug] = consentText(own, tenant.name);
   }
-  return { consentText: consentText(policy, tenant.name), stylists, consentBy };
+  if (!stylists.length) return null;
+  return { consentText: firstAvailableText(policy, tenant.name), stylists, consentBy };
 }
 
 export default handler({

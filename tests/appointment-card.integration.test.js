@@ -27,7 +27,7 @@ import services from '../api/services.js';
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 takeTurnsWithCardFixtures();
 const SLUG = 'zz-cof-m';
-const POLICY = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
+const POLICY = { on: true, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
 const CHECKOUT_URL = 'https://checkout.stripe.test/c/pay/cs_zz_cof_m';
 const SESSION = 'cs_zz_cof_m';
 const SAVED_PM = 'pm_zz_cof_saved';
@@ -97,8 +97,8 @@ async function setup(db) {
     `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at, google_ics)
      VALUES ($1, 'zz-cof-m@example.com', 'x', 'ZZ Cof M', 'stylist', now(), 'x') RETURNING id`, [t.id]);
   const { rows: [s] } = await db.query(
-    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
-     VALUES ($1, $2, 'ZZ Cof M', $3, true, '{"lunch": false}'::jsonb) RETURNING id`, [t.id, SLUG, u.id]);
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details, noshow_fee_cents)
+     VALUES ($1, $2, 'ZZ Cof M', $3, true, '{"lunch": false}'::jsonb, 2500) RETURNING id`, [t.id, SLUG, u.id]);
   await db.query(
     `INSERT INTO stylist_services (stylist_id, service_id)
      SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [s.id, t.id]);
@@ -192,14 +192,22 @@ test('/api/services says which stylists the policy covers and what a guest agree
   try {
     const on = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
     assert.deepEqual(on.body.salon.cardPolicy.stylists, [SLUG]);
-    assert.match(on.body.salon.cardPolicy.consentText, /\$25 if you miss your appointment or cancel less than 24 hours/);
-    assert.deepEqual(on.body.salon.cardPolicy.consentBy, {}, "nobody's own fee yet");
+    // Each covered stylist's own words, with their own fee (Luis, 2026-12-01).
+    assert.match(on.body.salon.cardPolicy.consentBy[SLUG], /\$25 if you miss your appointment or cancel less than 24 hours/);
+    // No salon fee (Luis via Chief, 2026-12-02): first available names no
+    // amount, the booked stylist's is shown before the card is saved.
+    assert.match(on.body.salon.cardPolicy.consentText, /charges your stylist's no-show fee if you miss/);
+    assert.doesNotMatch(on.body.salon.cardPolicy.consentText, /\$\d/);
 
-    // Luis, 2026-12-01: the stylist's own fee, said for that stylist.
     await db.query('UPDATE stylists SET noshow_fee_cents = 4000 WHERE slug = $1', [SLUG]);
     const own = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
     assert.match(own.body.salon.cardPolicy.consentBy[SLUG], /\$40 if you miss your appointment/);
-    assert.match(own.body.salon.cardPolicy.consentText, /\$25 if you miss/, "the salon's, for first available");
+
+    // $0 or none: not covered at all, so no card is asked for.
+    await db.query('UPDATE stylists SET noshow_fee_cents = NULL WHERE slug = $1', [SLUG]);
+    const none = await callRoute(services, '/api/services?salon=synergy', undefined, 'GET');
+    assert.ok(!none.body.salon.cardPolicy?.stylists.includes(SLUG), 'no fee, no card');
+    await db.query('UPDATE stylists SET noshow_fee_cents = 2500 WHERE slug = $1', [SLUG]);
 
     // Everyone covered: still only chairs with a login are listed.
     const { rows: [nologin] } = await db.query(

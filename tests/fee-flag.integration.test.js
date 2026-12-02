@@ -113,8 +113,8 @@ async function setup(db) {
      VALUES ($1, 'zz-cof-f@example.com', 'x', 'ZZ Cof F', 'stylist', now(), 'x', '8135550180') RETURNING *`, [t.id]);
   // The stylist is on commission at 60% (an example), so the fee row can be seen to keep it.
   const { rows: [s] } = await db.query(
-    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details, pay_type, stylist_pct)
-     VALUES ($1, $2, 'ZZ Cof F', $3, true, '{"lunch": false}'::jsonb, 'commission', 60) RETURNING id`, [t.id, SLUG, u.id]);
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details, pay_type, stylist_pct, noshow_fee_cents)
+     VALUES ($1, $2, 'ZZ Cof F', $3, true, '{"lunch": false}'::jsonb, 'commission', 60, 2500) RETURNING id`, [t.id, SLUG, u.id]);
   await db.query(
     `INSERT INTO stylist_services (stylist_id, service_id)
      SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [s.id, t.id]);

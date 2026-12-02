@@ -11,7 +11,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { APP_GUIDE } from '../api/_lib/karen-knowledge.js';
-import { consentText } from '../api/_lib/noshow-policy.js';
 
 const html = readFileSync(new URL('../staff/index.html', import.meta.url), 'utf8');
 const body = (name) => {
@@ -51,7 +50,7 @@ test('who may act comes from the server, never a role check of the console', () 
   assert.match(body('loadFees'), /canReview/);
 });
 
-test('the policy save sends only what changed, in cents, and never a default fee', () => {
+test('the policy save sends only what changed, and never a fee: there is no salon fee', () => {
   const { policyChanges, dollarsToCents } = lift(['dollarsToCents', 'policyChanges']);
   assert.equal(dollarsToCents('25'), 2500);
   assert.equal(dollarsToCents('$25.5'), 2550);
@@ -61,33 +60,26 @@ test('the policy save sends only what changed, in cents, and never a default fee
   assert.ok(Number.isNaN(dollarsToCents('25.505')));
   assert.ok(Number.isNaN(dollarsToCents('ten')));
 
-  const stored = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: ['dina', 'gone'], version: 3 };
+  const stored = { on: true, windowHours: 24, graceMin: 20, stylists: ['dina', 'gone'], version: 3 };
   const known = ['dina', 'kim'];
-  const form = { on: true, fee: '25.00', windowHours: '24', graceMin: '20', every: false, stylists: ['dina'] };
+  const form = { on: true, windowHours: '24', graceMin: '20', every: false, stylists: ['dina'] };
   // Nothing typed differently: nothing sent, though "gone" (switched off) is
   // in the stored list and not on screen.
   assert.deepEqual(policyChanges(stored, form, known), { patch: {} });
-  // Only the fee changed: only the fee goes, as whole cents.
-  assert.deepEqual(policyChanges(stored, { ...form, fee: '30.50' }, known), { patch: { feeCents: 3050 } });
+  assert.deepEqual(policyChanges(stored, { ...form, windowHours: '48' }, known), { patch: { windowHours: 48 } });
   assert.deepEqual(policyChanges(stored, { ...form, stylists: ['kim', 'dina'] }, known), { patch: { stylists: ['dina', 'kim'] } });
   assert.deepEqual(policyChanges(stored, { ...form, every: true }, known), { patch: { stylists: null } });
   assert.deepEqual(policyChanges(stored, { ...form, on: false, stylists: [] }, known), { patch: { on: false, stylists: [] } });
   assert.deepEqual(policyChanges(stored, { ...form, stylists: [] }, known),
     { error: 'Choose at least one stylist, or switch the policy off' });
-  assert.ok(policyChanges(stored, { ...form, fee: 'abc' }, known).error);
-  // A salon that never set one: the box is empty, and an empty box sends no fee.
-  const never = { on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 };
-  assert.deepEqual(policyChanges(never, { on: false, fee: '', windowHours: '24', graceMin: '20', every: true, stylists: [] }, known), { patch: {} });
-  assert.match(body('policyForm'), /centsText\(p\.feeCents\)/);
-});
-
-test('the consent preview is word for word what guests agree to', () => {
-  const { consentPreview } = lift(['consentPreview']);
-  for (const [fee, hours] of [[2500, 24], [2550, 48], [100000, 1], [1, 168]]) {
-    assert.equal(consentPreview(fee, hours, 'Synergy Salon'), consentText({ feeCents: fee, windowHours: hours }, 'Synergy Salon'));
-  }
-  // Guests read it in English, whatever the console's language.
-  assert.match(body('paintPolicyCard'), /id="nsConsent" data-no-i18n/);
+  // Luis via Chief, 2026-12-02: no salon-wide fee, so none is ever sent.
+  assert.deepEqual(policyChanges({ ...stored, feeCents: 2500 }, { ...form, fee: '30' }, known), { patch: {} });
+  assert.doesNotMatch(body('policyForm'), /fee/i);
+  assert.doesNotMatch(body('paintPolicyCard'), /id="nsFee"|feeCents/);
+  assert.ok(html.includes('There is no salon fee. Each stylist sets their own in their settings, and $0 or empty is none.'));
+  assert.ok(es('There is no salon fee. Each stylist sets their own in their settings, and $0 or empty is none.'));
+  assert.ok(html.includes('Only stylists with a login and a fee of their own are asked for a card.'));
+  assert.ok(es('Only stylists with a login and a fee of their own are asked for a card.'));
 });
 
 test('fees: every action is locked while in flight, refunds confirm and say what was refunded', () => {
@@ -327,7 +319,11 @@ test("Karen's guide knows the screens", () => {
   // She explains the app as it is now (2026-12-01): each stylist's own fee,
   // none without a login, the stylist alone deciding, and the alert.
   assert.ok(APP_GUIDE.includes('No-show & late-cancel fee'), "the stylist's own fee box");
-  assert.ok(APP_GUIDE.includes('has no fee until they have a login'));
+  assert.ok(APP_GUIDE.includes('has no fee and no prices until they have a login'));
+  // No salon fee (Luis via Chief, 2026-12-02): $0 or empty is none, and no card.
+  assert.ok(APP_GUIDE.includes('there is no salon fee'));
+  assert.ok(APP_GUIDE.includes('$0 or empty is no fee, and then no card is asked for'));
+  assert.ok(!APP_GUIDE.includes("the salon's fee"));
   assert.ok(APP_GUIDE.includes('The stylist whose client it is decides the fee'));
   assert.ok(APP_GUIDE.includes('Is this a no-show?'));
 });
@@ -346,22 +342,31 @@ test("the no-show fee sits beside the prices, is read with them, and is not offe
   assert.match(html, /\$\('obSvcSlot'\)\.after\(\$\('memberFeeWrap'\)\)/);
   assert.match(body('obSvcsHome'), /\$\('memberNotesWrap'\)\.after\(fee\)/);
   assert.equal(es('No-show & late-cancel fee'), 'Tarifa por no presentarse o cancelar tarde');
-  // The owner's policy card says the salon's fee is only for who has not set one.
-  assert.ok(html.includes('Each stylist can set their own fee in their settings. This one is for anyone who has not.'));
-  assert.ok(es('Each stylist can set their own fee in their settings. This one is for anyone who has not.'));
-  assert.ok(es("Charged only after you confirm a no-show or a late cancel. Empty uses the salon's fee."), 'its help line has Spanish too');
+  // $0 or empty is no fee and no card (Luis via Chief, 2026-12-02); never a salon fee.
+  assert.ok(html.includes('Charged only after you confirm a no-show or a late cancel. $0 or empty means no fee, and no card is asked for.'));
+  assert.ok(es('Charged only after you confirm a no-show or a late cancel. $0 or empty means no fee, and no card is asked for.'), 'its help line has Spanish too');
+  assert.match(body('paintServices'), /\$\('memberNoShowFee'\)\.placeholder = '0\.00'/);
+  assert.doesNotMatch(body('paintServices'), /policy\?\.feeCents/);
 });
 
 test("the desk reads out, ticks and sends the stylist's own fee, and covers only chairs with a login", () => {
   const { cofFeeFor, cofPolicyCovers } = lift(['cofFeeFor', 'cofPolicyCovers'],
     `let moneyCfg = { policyActive: true, policy: { feeCents: 2500, windowHours: 24, stylists: null },
        chairs: { a: { fee: 4000, login: true }, b: { fee: null, login: true }, c: { fee: 3000, login: false } } };
-     const bookStylistsFor = () => [{ slug: 'c' }, { slug: 'a' }];`);
+     let bookStylistsFor = () => [{ slug: 'c' }, { slug: 'a' }];`);
   assert.equal(cofFeeFor('a'), 4000);
-  assert.equal(cofFeeFor('b'), 2500);
+  assert.equal(cofFeeFor('b'), null, "no fee of their own: none, never the salon's");
   assert.equal(cofPolicyCovers('a'), true);
+  assert.equal(cofPolicyCovers('b'), false, 'no fee, no card');
   assert.equal(cofPolicyCovers('c'), false, 'no login, never covered');
   assert.equal(cofPolicyCovers('any'), true, 'first available can land on a covered chair');
+  // First available has no one fee to read out: the card on file needs the stylist picked.
+  assert.match(body('bookCofBody'), /way === 'saved' && \$\('bookStylist'\)\.value === 'any'\) return \{ error: COF_PICK_STYLIST \}/);
+  assert.ok(html.includes("const COF_PICK_STYLIST = 'Pick the stylist to use their card on file: each stylist sets their own fee. Or send a card link.';"));
+  assert.ok(es('Pick the stylist to use their card on file: each stylist sets their own fee. Or send a card link.'));
+  // Karen likewise: for first available she offers the card link only.
+  assert.match(body('kAskCard'), /if \(info\.card && karen\.stylist !== 'any'\)/);
+  assert.match(body('kAskCard'), /karen\.stylist === 'any' \? COF_PICK_STYLIST/);
   assert.match(body('cofConsentLine'), /finMoney\(cofFeeFor\(slug\)\)/);
   assert.match(body('bookCofBody'), /policyFee: cofFeeFor\(\$\('bookStylist'\)\.value\)/);
   assert.match(body('paintBookCof'), /cofConsentLine\(card, \$\('bookStylist'\)\.value\)/);

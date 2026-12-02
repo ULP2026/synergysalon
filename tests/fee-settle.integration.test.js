@@ -161,8 +161,8 @@ async function setup(db, { salonAccount = SALON_ACCT, paySettings = {} } = {}) {
   const manager = await person('manager', 'manager');
   const stylistUser = await person('stylist', 'stylist', STYLIST_ACCT);
   const { rows: [st] } = await db.query(
-    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
-     VALUES ($1::uuid, $2::text, 'ZZ Cof Settle Stylist', $3::uuid, true, '{"lunch": false}'::jsonb) RETURNING id`,
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details, noshow_fee_cents)
+     VALUES ($1::uuid, $2::text, 'ZZ Cof Settle Stylist', $3::uuid, true, '{"lunch": false}'::jsonb, 10000) RETURNING id`,
     [t.id, SLUG, stylistUser.id]);
   const { rows: [svc] } = await db.query(
     `INSERT INTO services (tenant_id, slug, name, category, duration_min)

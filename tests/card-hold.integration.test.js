@@ -26,7 +26,7 @@ import enquiry from '../api/enquiry.js';
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 takeTurnsWithCardFixtures();
 const SLUG = 'zz-cof-a';
-const POLICY = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
+const POLICY = { on: true, windowHours: 24, graceMin: 20, stylists: [SLUG], version: 1 };
 const MANAGE_CHOOSE = /\/appointment\?ref=[A-Z0-9]+&t=[^&]+&card=choose$/;
 const CHECKOUT_URL = 'https://checkout.stripe.test/c/pay/cs_zz_cof';
 
@@ -61,8 +61,8 @@ async function setup(db) {
     `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at, google_ics)
      VALUES ($1, 'zz-cof-a@example.com', 'x', 'ZZ Cof A', 'stylist', now(), 'x') RETURNING id`, [t.id]);
   const { rows: [s] } = await db.query(
-    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
-     VALUES ($1, $2, 'ZZ Cof A', $3, true, '{"lunch": false}'::jsonb) RETURNING id`, [t.id, SLUG, u.id]);
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details, noshow_fee_cents)
+     VALUES ($1, $2, 'ZZ Cof A', $3, true, '{"lunch": false}'::jsonb, 2500) RETURNING id`, [t.id, SLUG, u.id]);
   await db.query(
     `INSERT INTO stylist_services (stylist_id, service_id)
      SELECT $1, id FROM services WHERE tenant_id = $2 AND active ON CONFLICT DO NOTHING`, [s.id, t.id]);

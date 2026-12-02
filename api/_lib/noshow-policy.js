@@ -1,9 +1,10 @@
 /**
  * The salon's no-show policy and its stylists' pay settings (card on file).
  *
- * Nothing here has a default amount: a salon starts with the policy off and
- * no fee, so no guest is ever asked to agree to a charge the salon did not
- * choose. The one default is the cancel window (24 hours: what salons
+ * Nothing here has a default amount, and the salon has no fee of its own
+ * (Luis via Chief, 2026-12-02): each stylist sets theirs, $0 or none
+ * included, so no guest is ever asked to agree to a charge their stylist did
+ * not choose. The one default is the cancel window (24 hours: what salons
  * commonly use, and harmless while the policy is off), and the grace period
  * (20 minutes, kept as a setting because salons differ on it). Money is
  * integer cents.
@@ -33,27 +34,27 @@ const badStylists = (v) => v != null
 export function storedPolicyFrom(raw, previous = null) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const on = r.on === true;
-  const fee = r.feeCents == null || r.feeCents === '' ? null : intIn(r.feeCents, MIN_FEE_CENTS, 100000);
-  if (r.feeCents != null && r.feeCents !== '' && fee == null) return { error: 'The fee must be at least $0.50 and no more than $1,000.' };
+  // A salon fee saved before 2026-12-02 is dropped, never charged.
   const windowHours = r.windowHours == null ? 24 : intIn(r.windowHours, 1, 168);
   if (windowHours == null) return { error: 'The cancel window must be 1 to 168 hours.' };
   const graceMin = r.graceMin == null ? 20 : intIn(r.graceMin, 0, 240);
   if (graceMin == null) return { error: 'The grace period must be 0 to 240 minutes.' };
-  if (on && fee == null) return { error: 'Type the fee before switching the policy on.' };
   if (badStylists(r.stylists)) return { error: 'The stylists must be a list of stylists, or none for everyone.' };
   const stylists = r.stylists == null ? null : slugList(r.stylists);
   // Only what a guest agreed to bumps the version: switching on or off or
   // narrowing the stylists does not change the words they accepted.
   const prev = previous && typeof previous === 'object' ? previous : null;
-  const changed = !prev || prev.feeCents !== fee || prev.windowHours !== windowHours || prev.graceMin !== graceMin;
+  // A stylist's own fee is not here: the desk sends the fee it read out
+  // (policyFee) and the booking keeps the one agreed to.
+  const changed = !prev || prev.windowHours !== windowHours || prev.graceMin !== graceMin;
   const version = !prev || !Number.isInteger(prev.version) || prev.version < 1 ? 1 : prev.version + (changed ? 1 : 0);
-  return { policy: { on, feeCents: fee, windowHours, graceMin, stylists, version } };
+  return { policy: { on, windowHours, graceMin, stylists, version } };
 }
 
 /** The policy as shown when none was ever saved. */
-export const EMPTY_POLICY = Object.freeze({ on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
+export const EMPTY_POLICY = Object.freeze({ on: false, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
 
-const POLICY_KEYS = ['on', 'feeCents', 'windowHours', 'graceMin', 'stylists', 'version'];
+const POLICY_KEYS = ['on', 'windowHours', 'graceMin', 'stylists', 'version'];
 
 /**
  * A save of some of the policy's fields. What is left out keeps its stored
@@ -70,16 +71,31 @@ export function policyPatch(patch, previous) {
   return storedPolicyFrom({ ...(prev || EMPTY_POLICY), ...patch }, prev);
 }
 
-/** The ACTIVE policy: null unless it is on and valid. */
+/**
+ * The ACTIVE policy: null unless it is on and valid. It has no fee: the fee
+ * is each stylist's own (policyFor), and a salon fee stored before
+ * 2026-12-02 is ignored.
+ */
 export function policyFrom(raw) {
   if (!raw || typeof raw !== 'object' || raw.on !== true) return null;
-  const feeCents = intIn(raw.feeCents, MIN_FEE_CENTS, 100000);
   const windowHours = raw.windowHours == null ? 24 : intIn(raw.windowHours, 1, 168);
   const graceMin = raw.graceMin == null ? 20 : intIn(raw.graceMin, 0, 240);
-  if (feeCents == null || windowHours == null || graceMin == null) return null;
+  if (windowHours == null || graceMin == null) return null;
   const stylists = raw.stylists == null ? null : slugList(raw.stylists);
   const version = Number.isInteger(raw.version) && raw.version >= 0 ? raw.version : 0;
-  return { on: true, feeCents, windowHours, graceMin, stylists, version };
+  return { on: true, windowHours, graceMin, stylists, version };
+}
+
+/**
+ * The policy a booking agreed to, as kept on it (`appointments.policy`):
+ * with the fee the guest accepted, which the salon's policy no longer has.
+ * Null when there is no fee to charge. Read as on, since it was in force
+ * when it was agreed.
+ */
+export function agreedFrom(raw) {
+  const p = raw && typeof raw === 'object' ? policyFrom({ ...raw, on: true }) : null;
+  const feeCents = raw && typeof raw === 'object' ? intIn(raw.feeCents, MIN_FEE_CENTS, 100000) : null;
+  return p && feeCents != null ? { on: true, feeCents, windowHours: p.windowHours, graceMin: p.graceMin, stylists: p.stylists, version: p.version } : null;
 }
 
 /** The policy that applies to this stylist, or null (off, or not covered). */
@@ -92,8 +108,8 @@ export function policyFor(tenant, stylistSlug) {
   }
   // Each chair's own fee and whether it has a login (`noshow_chairs`, loaded
   // with the policy by tenant.js and withPolicy). Required for the same
-  // reason as the policy: missing, every chair would look covered at the
-  // salon's fee.
+  // reason as the policy: missing, every chair would look as if it had no
+  // fee and book without the card its stylist asked for.
   const chairs = tenant.noshow_chairs;
   if (!Object.hasOwn(tenant, 'noshow_chairs') || !chairs || typeof chairs !== 'object') {
     throw new Error('policyFor needs the tenant loaded with noshow_chairs.');
@@ -106,11 +122,12 @@ export function policyFor(tenant, stylistSlug) {
   // covered, so it books with no card and nothing is ever flagged.
   const chair = Object.hasOwn(chairs, stylistSlug) ? chairs[stylistSlug] : null;
   if (!chair || chair.login !== true) return null;
-  // Each stylist's own fee (Luis, 2026-12-01), else the salon's. What a
-  // guest agrees to is kept on their booking, so a later change of either
-  // never reaches a booking already made.
+  // Each stylist's own fee and nobody else's (Luis via Chief, 2026-12-02):
+  // none, or $0, is no fee and so no card asked for. What a guest agrees to
+  // is kept on their booking, so a later change never reaches a booking
+  // already made.
   const own = intIn(chair.fee, MIN_FEE_CENTS, 100000);
-  return own == null ? p : { ...p, feeCents: own };
+  return own == null ? null : { ...p, feeCents: own };
 }
 
 const dollars = (cents) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
@@ -118,6 +135,15 @@ const dollars = (cents) => (cents % 100 === 0 ? String(cents / 100) : (cents / 1
 /** What the guest agrees to when they save a card; must match what is charged. */
 export function consentText(policy, salonName) {
   return `To book, save a card. It is not charged now. ${salonName} charges $${dollars(policy.feeCents)} if you miss your appointment or cancel less than ${policy.windowHours} hours before it.`;
+}
+
+/**
+ * What "first available" says before the stylist is known: no amount, since
+ * each stylist sets their own. The booked stylist's exact fee is on the page
+ * where the card is saved (Stripe's, or the manage page) before it is saved.
+ */
+export function firstAvailableText(policy, salonName) {
+  return `To book, save a card. It is not charged now. ${salonName} charges your stylist's no-show fee if you miss your appointment or cancel less than ${policy.windowHours} hours before it. You see the amount before you save the card.`;
 }
 
 /**

@@ -77,27 +77,28 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     const o = await sessionFor(owner);
     const policy = async () => (await call(o, 'GET')).body.policy;
 
-    // Never set: off, no fee, defaults for the rest.
+    // Never set: off, defaults for the rest, and no salon fee ever (Luis via
+    // Chief, 2026-12-02: each stylist sets their own).
     let r = await call(o, 'GET');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.policy, { on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
+    assert.deepEqual(r.body.policy, { on: false, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
     assert.equal(r.body.policyActive, false);
     assert.deepEqual(r.body.paySettings, { disputeFeePayer: 'salon', rentCarryForward: true });
 
     // A stylist cannot change anything.
-    r = await call(n, 'PATCH', { policy: { on: true, feeCents: 2500, windowHours: 24, graceMin: 20 } });
+    r = await call(n, 'PATCH', { policy: { on: true, windowHours: 24, graceMin: 20 } });
     assert.equal(r.status, 403);
     r = await call(n, 'PATCH', { stylist: 'zz-cof-nina', arrangement: { payType: 'commission', stylistPct: 99 } });
     assert.equal(r.status, 403);
 
-    // On with no fee is refused, out of range is refused.
-    r = await call(o, 'PATCH', { policy: { on: true } });
+    // A salon fee is refused; out of range is refused.
+    r = await call(o, 'PATCH', { policy: { on: true, feeCents: 2500 } });
     assert.equal(r.status, 400);
-    assert.match(r.body.error, /fee/i);
-    r = await call(o, 'PATCH', { policy: { on: true, feeCents: 2500, windowHours: 500 } });
+    assert.match(r.body.error, /feeCents/);
+    r = await call(o, 'PATCH', { policy: { on: true, windowHours: 500 } });
     assert.equal(r.status, 400);
 
-    const p = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20 };
+    const p = { on: true, windowHours: 24, graceMin: 20 };
     // With card charges off, switching on would stop every covered
     // stylist's bookings (createBooking skips them): refused, nothing saved.
     const savedKey = process.env.STRIPE_SECRET_KEY;
@@ -107,7 +108,7 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     assert.equal(r.status, 409);
     assert.equal(r.body.code, 'CHARGES_OFF');
     assert.equal(r.body.error, "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists.");
-    assert.deepEqual(await policy(), { on: false, feeCents: null, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
+    assert.deepEqual(await policy(), { on: false, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
     if (savedKey !== undefined) process.env.STRIPE_SECRET_KEY = savedKey;
     // With charges ready (a stand-in that fails if called: saving never calls Stripe), it saves.
     setStripeTransport(async (method, path) => { throw new Error(`unexpected Stripe call ${method} ${path}`); });
@@ -121,7 +122,7 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     await call(o, 'PATCH', { policy: p });
     assert.equal((await policy()).version, 1);
 
-    // Switching off is only that: the fee, the rest and the version stay.
+    // Switching off is only that: the rest and the version stay.
     r = await call(o, 'PATCH', { policy: { on: false } });
     assert.equal(r.status, 200);
     assert.deepEqual(await policy(), { ...p, on: false, stylists: null, version: 1 });
@@ -129,14 +130,13 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     assert.equal(r.status, 200);
     assert.equal(r.body.policyActive, true);
 
-    // Narrowing the stylists keeps the version; a fee-only edit keeps the
-    // stylists, window and grace, and moves it.
+    // Narrowing the stylists keeps the version; a window edit keeps the
+    // stylists and grace, and moves it.
     await call(o, 'PATCH', { policy: { stylists: ['zz-cof-nina'] } });
     assert.deepEqual(await policy(), { ...p, stylists: ['zz-cof-nina'], version: 1 });
-    await call(o, 'PATCH', { policy: { windowHours: 48, graceMin: 30 } });
-    r = await call(o, 'PATCH', { policy: { feeCents: 3000 } });
+    r = await call(o, 'PATCH', { policy: { windowHours: 48, graceMin: 30 } });
     assert.equal(r.status, 200);
-    const saved = { on: true, feeCents: 3000, windowHours: 48, graceMin: 30, stylists: ['zz-cof-nina'], version: 3 };
+    const saved = { on: true, windowHours: 48, graceMin: 30, stylists: ['zz-cof-nina'], version: 2 };
     assert.deepEqual(await policy(), saved);
 
     // Stylists must be this salon's: anything else is refused, never read as "everyone".
@@ -153,11 +153,11 @@ test('money settings: policy, pay settings and arrangements', { skip }, async ()
     assert.equal((await policy()).stylists, null);
 
     // One thing per save, so a mistake in one part cannot half-save another.
-    r = await call(o, 'PATCH', { policy: { feeCents: 4000 }, paySettings: { disputeFeePayer: 'platform' } });
+    r = await call(o, 'PATCH', { policy: { windowHours: 12 }, paySettings: { disputeFeePayer: 'platform' } });
     assert.equal(r.status, 400);
     r = await call(o, 'PATCH', { paySettings: { disputeFeePayer: 'platform' }, stylist: 'zz-cof-nina', arrangement: null });
     assert.equal(r.status, 400);
-    assert.equal((await policy()).feeCents, 3000);
+    assert.equal((await policy()).windowHours, 48);
     r = await call(o, 'PATCH', {});
     assert.equal(r.status, 400);
 

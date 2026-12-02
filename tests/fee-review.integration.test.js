@@ -140,8 +140,8 @@ async function setup(db) {
   const stylist = await person('stylist', 'stylist');
   // The manager's own chair is R1; the stylist's is R2.
   const chair = async (slug, userId) => (await db.query(
-    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
-     VALUES ($1, $2, $3, $4, true, '{"lunch": false}'::jsonb) RETURNING id`,
+    `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details, noshow_fee_cents)
+     VALUES ($1, $2, $3, $4, true, '{"lunch": false}'::jsonb, 2500) RETURNING id`,
     [t.id, slug, `ZZ Cof ${slug.slice(-2).toUpperCase()}`, userId])).rows[0].id;
   const r1 = await chair(R1, manager.id);
   const r2 = await chair(R2, stylist.id);

@@ -328,12 +328,13 @@ export function servicesFrom(value) {
   }
   out.notes = notes.trim().slice(0, 2000);
   // Their own no-show and late-cancel fee (Luis, 2026-12-01: "just like they
-  // set a price"), in dollars like the prices. Empty is the salon's fee. The
-  // bounds are the policy's (noshow-policy.js): Stripe charges nothing under
-  // 50 cents, so a smaller fee could be agreed to and never charged.
+  // set a price"), in dollars like the prices. $0 or empty is no fee, and
+  // then no card is asked for (Luis via Chief, 2026-12-02): there is no
+  // salon fee behind it. A fee is at least 50 cents, the smallest Stripe
+  // charges (noshow-policy.js), so a smaller one could never be charged.
   const fee = src.noShowFee === '' || src.noShowFee == null ? null : Number(src.noShowFee);
-  if (fee != null && (!Number.isFinite(fee) || fee < 0.5 || fee > 1000)) {
-    throw new HttpError(400, 'A no-show fee is at least $0.50 and no more than $1,000.');
+  if (fee != null && (!Number.isFinite(fee) || fee < 0 || (fee > 0 && fee < 0.5) || fee > 1000)) {
+    throw new HttpError(400, 'A no-show fee is $0 (none) or from $0.50 to $1,000.');
   }
   out.noShowFee = fee == null ? null : Math.round(fee * 100) / 100;
   // Each service inside a kind (asked for 2026-11-02): whether this person

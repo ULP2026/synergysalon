@@ -125,12 +125,15 @@ async function serviceIdsFor(client, tenantId, kinds, items = {}, ownerId = null
  * The stylist's own no-show fee (Luis, 2026-12-01), copied from what they
  * typed beside their prices (`services.noShowFee`, dollars; servicesFrom
  * cleans it) onto their chair, where every tenant load reads it
- * (noshow-chairs.js). Empty clears it back to the salon's. Its own
- * statement under a savepoint, so a database before 069 still saves the rest.
+ * (noshow-chairs.js). $0 and empty are both no fee, so no card (Luis via
+ * Chief, 2026-12-02): the chair keeps NULL for either, and their own
+ * settings keep the 0 they typed. Its own statement under a savepoint, so a
+ * database before 069 still saves the rest.
  */
 async function keepNoShowFee(client, stylistId, services) {
   if (!services || !Object.hasOwn(services, 'noShowFee')) return;
-  const cents = services.noShowFee == null ? null : Math.round(Number(services.noShowFee) * 100);
+  const fee = services.noShowFee == null ? 0 : Math.round(Number(services.noShowFee) * 100);
+  const cents = fee > 0 ? fee : null;
   await client.query('SAVEPOINT noshow_fee');
   try {
     await client.query('UPDATE stylists SET noshow_fee_cents = $2::int WHERE id = $1', [stylistId, cents]);

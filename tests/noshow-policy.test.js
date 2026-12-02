@@ -2,56 +2,68 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  arrangementFrom, consentText, isLateCancel, noShowAfterMin, noShowFlagOpen, paySettingsFrom, paySettingsPatch, policyFor, policyFrom,
+  agreedFrom, arrangementFrom, consentText, firstAvailableText, isLateCancel, noShowAfterMin, noShowFlagOpen, paySettingsFrom, paySettingsPatch, policyFor, policyFrom,
   policyPatch, storedPolicyFrom,
 } from '../api/_lib/noshow-policy.js';
 
-test('policyFrom: off, no fee and bad values are no policy', () => {
+test('policyFrom: off and bad values are no policy; a salon fee is not needed', () => {
   assert.equal(policyFrom(null), null);
-  assert.equal(policyFrom({ on: false, feeCents: 2500 }), null);
-  assert.equal(policyFrom({ on: true, feeCents: 0, windowHours: 24 }), null);
-  assert.equal(policyFrom({ on: true }), null);
-  assert.equal(policyFrom({ on: true, feeCents: 100001 }), null);
-  assert.equal(policyFrom({ on: true, feeCents: 2500, windowHours: 0 }), null);
-  assert.equal(policyFrom({ on: true, feeCents: 2500, windowHours: 169 }), null);
-  assert.equal(policyFrom({ on: true, feeCents: 2500, graceMin: 241 }), null);
+  assert.equal(policyFrom({ on: false }), null);
+  assert.equal(policyFrom({ on: true, windowHours: 0 }), null);
+  assert.equal(policyFrom({ on: true, windowHours: 169 }), null);
+  assert.equal(policyFrom({ on: true, graceMin: 241 }), null);
+  // Luis via Chief, 2026-12-02: no salon-wide fee, so "on" needs none.
+  assert.ok(policyFrom({ on: true }));
 });
 
-test('policyFrom: the window defaults to 24 hours and a valid policy keeps its values', () => {
-  assert.equal(policyFrom({ on: true, feeCents: 2500 }).windowHours, 24);
+test('policyFrom: the window defaults to 24 hours and the policy carries no fee of its own', () => {
+  assert.equal(policyFrom({ on: true }).windowHours, 24);
   const p = policyFrom({ on: true, feeCents: 10000, windowHours: 48, graceMin: 30, stylists: ['zz-a'], version: 3 });
-  assert.deepEqual(p, { on: true, feeCents: 10000, windowHours: 48, graceMin: 30, stylists: ['zz-a'], version: 3 });
-  assert.equal(policyFrom({ on: true, feeCents: 2500 }).stylists, null);
+  assert.deepEqual(p, { on: true, windowHours: 48, graceMin: 30, stylists: ['zz-a'], version: 3 });
+  assert.equal(policyFrom({ on: true }).stylists, null);
 });
 
-const ON_25 = { on: true, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: null, version: 1 };
+const ON = { on: true, windowHours: 24, graceMin: 20, stylists: null, version: 1 };
+
+// What a guest agreed to is kept on their booking with its fee; the salon's
+// policy has none any more, but the booking's must keep it.
+test('agreedFrom keeps the fee a booking agreed to, and is null without one', () => {
+  assert.deepEqual(agreedFrom({ on: false, feeCents: 4000, windowHours: 48, graceMin: 30, stylists: null, version: 2, consent: 'x' }),
+    { on: true, feeCents: 4000, windowHours: 48, graceMin: 30, stylists: null, version: 2 });
+  assert.equal(agreedFrom({ windowHours: 24 }), null, 'no fee, nothing to charge');
+  assert.equal(agreedFrom({ feeCents: 49 }), null);
+  assert.equal(agreedFrom(null), null);
+});
 
 test('policyFor reads the tenant and respects the stylist list', () => {
-  const tenant = { noshow_policy: { ...ON_25, stylists: ['zz-a'] }, noshow_chairs: { 'zz-a': { login: true }, 'zz-b': { login: true } } };
+  const tenant = { noshow_policy: { ...ON, stylists: ['zz-a'] }, noshow_chairs: { 'zz-a': { fee: 2500, login: true }, 'zz-b': { fee: 2500, login: true } } };
   assert.equal(policyFor(tenant, 'zz-a').feeCents, 2500);
   assert.equal(policyFor(tenant, 'zz-b'), null);
   assert.equal(policyFor({ noshow_policy: null, noshow_chairs: {} }, 'zz-a'), null);
 });
 
-// Luis, 2026-12-01: each stylist sets their own fee; the salon's is for
-// anyone who has not.
-test("policyFor charges the stylist's own fee, else the salon's", () => {
-  const tenant = { noshow_policy: ON_25, noshow_chairs: { 'zz-a': { fee: 4000, login: true }, 'zz-b': { fee: null, login: true } } };
+// Luis via Chief, 2026-12-02: each stylist sets their own fee, $0 or none
+// included, and no salon-wide fee forces a charge.
+test("policyFor charges the stylist's own fee, and covers nobody without one", () => {
+  const tenant = { noshow_policy: { ...ON, feeCents: 2500 }, noshow_chairs: {
+    'zz-a': { fee: 4000, login: true }, 'zz-b': { fee: null, login: true }, 'zz-c': { fee: 0, login: true },
+  } };
   assert.equal(policyFor(tenant, 'zz-a').feeCents, 4000);
-  assert.equal(policyFor(tenant, 'zz-b').feeCents, 2500);
+  assert.equal(policyFor(tenant, 'zz-b'), null, 'no fee of their own: no card, never a salon fee');
+  assert.equal(policyFor(tenant, 'zz-c'), null, '$0: no card');
   assert.match(consentText(policyFor(tenant, 'zz-a'), 'Synergy Salon'), /charges \$40 if you miss/);
 });
 
 // Luis via Chief, 2026-12-01: no fee for a stylist until they have a login,
 // and no owner workaround.
 test('policyFor covers no chair without a login, whatever the stylist list says', () => {
-  const tenant = { noshow_policy: ON_25, noshow_chairs: { 'zz-a': { fee: 4000, login: false } } };
+  const tenant = { noshow_policy: ON, noshow_chairs: { 'zz-a': { fee: 4000, login: false } } };
   assert.equal(policyFor(tenant, 'zz-a'), null);
   assert.equal(policyFor(tenant, 'zz-unknown'), null);
 });
 
 test('policyFor fails loud on a tenant loaded without its chairs', () => {
-  assert.throws(() => policyFor({ noshow_policy: ON_25 }, 'zz-a'), /noshow_chairs/);
+  assert.throws(() => policyFor({ noshow_policy: ON }, 'zz-a'), /noshow_chairs/);
 });
 
 test('policyFor fails loud on a tenant loaded without its policy', () => {
@@ -61,20 +73,25 @@ test('policyFor fails loud on a tenant loaded without its policy', () => {
   assert.throws(() => policyFor(null, 'zz-a'), /noshow_policy/);
 });
 
-const STORED = { on: true, feeCents: 2500, windowHours: 48, graceMin: 30, stylists: ['zz-a'], version: 3 };
+const STORED = { on: true, windowHours: 48, graceMin: 30, stylists: ['zz-a'], version: 3 };
 
-test('policyPatch: switching off keeps the fee, the rest and the version', () => {
+test('policyPatch: switching off keeps the rest and the version', () => {
   assert.deepEqual(policyPatch({ on: false }, STORED).policy, { ...STORED, on: false });
 });
 
-test('policyPatch: a fee-only edit keeps stylists, window and grace, and bumps the version', () => {
-  assert.deepEqual(policyPatch({ feeCents: 3000 }, STORED).policy, { ...STORED, feeCents: 3000, version: 4 });
+test('policyPatch: a window edit keeps stylists and grace, and bumps the version', () => {
+  assert.deepEqual(policyPatch({ windowHours: 12 }, STORED).policy, { ...STORED, windowHours: 12, version: 4 });
 });
 
-test('policyPatch: never saved starts from the empty policy', () => {
-  assert.deepEqual(policyPatch({ feeCents: 2500 }, null).policy,
-    { on: false, feeCents: 2500, windowHours: 24, graceMin: 20, stylists: null, version: 1 });
+test('policyPatch: never saved starts from the empty policy, and switches on with no fee', () => {
+  assert.deepEqual(policyPatch({ on: true }, null).policy,
+    { on: true, windowHours: 24, graceMin: 20, stylists: null, version: 1 });
   assert.deepEqual(policyPatch({ stylists: null }, STORED).policy, { ...STORED, stylists: null });
+});
+
+test('policyPatch: a salon fee is refused, and an old stored one is dropped', () => {
+  assert.match(policyPatch({ feeCents: 3000 }, STORED).error, /feeCents/);
+  assert.deepEqual(policyPatch({ on: false }, { ...STORED, feeCents: 2500 }).policy, { ...STORED, on: false });
 });
 
 test('policyPatch: a bad shape is an error, never a reset', () => {
@@ -99,6 +116,13 @@ test('consentText is the exact copy', () => {
     'To book, save a card. It is not charged now. ZZ Salon charges $25 if you miss your appointment or cancel less than 24 hours before it.',
   );
   assert.match(consentText({ feeCents: 2550, windowHours: 48 }, 'ZZ Salon'), /charges \$25\.50 if .* less than 48 hours/);
+});
+
+test('firstAvailableText names no amount: the stylist is not known yet', () => {
+  assert.equal(
+    firstAvailableText({ windowHours: 24 }, 'ZZ Salon'),
+    "To book, save a card. It is not charged now. ZZ Salon charges your stylist's no-show fee if you miss your appointment or cancel less than 24 hours before it. You see the amount before you save the card.",
+  );
 });
 
 test('isLateCancel and noShowFlagOpen', () => {
@@ -149,11 +173,10 @@ test('arrangementFrom', () => {
   assert.equal(arrangementFrom(null), null);
 });
 
-test('the fee is at least 50 cents, the smallest Stripe charges', () => {
-  assert.match(storedPolicyFrom({ on: false, feeCents: 49 }).error, /at least \$0\.50/);
-  assert.equal(storedPolicyFrom({ on: true, feeCents: 50 }).policy.feeCents, 50);
-  assert.equal(policyFrom({ on: true, feeCents: 49, windowHours: 24 }), null, 'a stored fee below it is no policy');
-  assert.equal(policyFrom({ on: true, feeCents: 50, windowHours: 24 }).feeCents, 50);
+test("a stylist's fee is at least 50 cents, the smallest Stripe charges", () => {
+  const chairs = (fee) => ({ noshow_policy: ON, noshow_chairs: { 'zz-a': { fee, login: true } } });
+  assert.equal(policyFor(chairs(49), 'zz-a'), null, 'a stored fee below it covers nobody');
+  assert.equal(policyFor(chairs(50), 'zz-a').feeCents, 50);
 });
 
 // Luis, 2026-12-01: after the grace minutes with no check-in, "Hey, is this
