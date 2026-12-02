@@ -372,6 +372,35 @@ async function moveSlots(client, tenant, current, date, slug) {
 }
 
 /**
+ * For a visit already under way, which availableSlots cannot be asked about
+ * (it offers nothing earlier than now): whether making it run to
+ * `durationMin` only takes time that is free. The added stretch, from where
+ * it ended (or now, if later) to its new end, has to sit inside one of the
+ * stylist's shifts that day and miss every block and closure. Other
+ * bookings are the no-overlap constraint's, when the row is written.
+ */
+async function addedTimeIsFree(client, tenant, current, startsAt, durationMin) {
+  const mins = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+  const { rows: shifts } = await client.query(
+    'SELECT starts_at, ends_at FROM stylist_hours WHERE stylist_id = $1::uuid AND weekday = $2::int',
+    [current.stylist_id, startsAt.weekday % 7],
+  );
+  const startMin = startsAt.hour * 60 + startsAt.minute;
+  const endMin = startMin + durationMin;
+  if (!shifts.some((sh) => mins(sh.starts_at) <= startMin && endMin <= mins(sh.ends_at))) return false;
+  const oldEnd = startsAt.plus({ minutes: current.duration_min });
+  const newEnd = startsAt.plus({ minutes: durationMin });
+  const { rows: off } = await client.query(
+    `SELECT 1 FROM time_off
+      WHERE tenant_id = $1::uuid AND (stylist_id = $2::uuid OR stylist_id IS NULL)
+        AND during && tstzrange(least(greatest(now(), $3::timestamptz), $4::timestamptz), $4::timestamptz, '[)')
+      LIMIT 1`,
+    [tenant.id, current.stylist_id, oldEnd.toISO(), newEnd.toISO()],
+  );
+  return off.length === 0;
+}
+
+/**
  * Change the services on a booked visit from its ticket (2026-11-16, ClickUp
  * 1k58pwrcvmy item 2: "not able to change a service or add a service onto a
  * ticket"; and item 4's "adding it to the ticket later does not close off the
@@ -453,29 +482,9 @@ export async function setVisitServices(tenant, user, ref, body) {
       const fits = found.days.flatMap((d) => d.slots)
         .some((x) => DateTime.fromISO(x.start).toMillis() === startsAt.toMillis() && x.stylistIds.includes(current.stylist_id));
       if (!fits) throw new HttpError(409, tooLong);
-    } else if (visit.durationMin > current.duration_min) {
-      // Only the time added has to be free: from where the visit ended
-      // (or now, if later) to its new end, inside the stylist's shift that
-      // day and clear of blocks. Other bookings are the constraint's.
-      const mins = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
-      const { rows: shifts } = await client.query(
-        'SELECT starts_at, ends_at FROM stylist_hours WHERE stylist_id = $1::uuid AND weekday = $2::int',
-        [current.stylist_id, startsAt.weekday % 7],
-      );
-      const startMin = startsAt.hour * 60 + startsAt.minute;
-      const endMin = startMin + visit.durationMin;
-      if (!shifts.some((sh) => mins(sh.starts_at) <= startMin && endMin <= mins(sh.ends_at))) {
-        throw new HttpError(409, tooLong);
-      }
-      const oldEnd = startsAt.plus({ minutes: current.duration_min });
-      const { rows: off } = await client.query(
-        `SELECT 1 FROM time_off
-          WHERE tenant_id = $1::uuid AND (stylist_id = $2::uuid OR stylist_id IS NULL)
-            AND during && tstzrange(least(greatest(now(), $3::timestamptz), $4::timestamptz), $4::timestamptz, '[)')
-          LIMIT 1`,
-        [tenant.id, current.stylist_id, oldEnd.toISO(), endsAt.toISO()],
-      );
-      if (off.length) throw new HttpError(409, tooLong);
+    } else if (visit.durationMin > current.duration_min
+      && !(await addedTimeIsFree(client, tenant, current, startsAt, visit.durationMin))) {
+      throw new HttpError(409, tooLong);
     }
 
     // What the ticket already says a staying service costs wins over the
@@ -603,6 +612,148 @@ export async function moveAppointment(tenant, user, ref, { start, stylist, notif
 }
 
 /**
+ * Drag an appointment's top or bottom edge on Appt. Book (Luis, 2026-11-20,
+ * ClickUp 1k58pwrdfee: stylists "want the ability to manually edit their
+ * appt calendar by dragging the edges"). `start` and `end` are the visit's
+ * new start and the end of the client's time; the clean-down still follows.
+ *
+ * It has to fit as a move does: the same stylist, the same day, inside
+ * their hours and clear of their other bookings, blocks and lunch, by the
+ * desk's rules (moveSlots, with the new length). A visit already under way
+ * keeps its start (it has happened) and only the time it gains is checked
+ * (addedTimeIsFree); shortening needs nothing. The no-overlap constraint
+ * has the last word. Anything that does not fit is refused and the visit
+ * keeps its times.
+ *
+ * A color's processing break stays where it is in the day: moving the top
+ * edge shifts its offset, and neither edge may reach into it (there must be
+ * work before and after it, or the Start or Finish would vanish).
+ *
+ * A one-service visit's line takes the new length, so the ticket adds up;
+ * the lines of several services keep their own minutes. The client hears
+ * about it only when the start moved and "Send the Client a Notification"
+ * was chosen, as with a move; the stylist's Google copy always follows.
+ */
+const RESIZE_MIN = 5;           // as a service's own minutes: 5 to 720
+const RESIZE_MAX = 720;
+const BREAK_EDGE_MIN = 5;       // work kept either side of a processing break
+
+export async function resizeAppointment(tenant, user, ref, { start, end, notify = true }) {
+  const read = (v, what) => {
+    const t = DateTime.fromISO(requireString(v, what, { max: 40 }), { setZone: true });
+    if (!t.isValid) throw new HttpError(400, `That ${what.toLowerCase()} is not valid.`);
+    return t.setZone(tenant.timezone).startOf('minute');
+  };
+  const startsAt = read(start, 'Start');
+  const endsAt = read(end, 'End');
+  const durationMin = Math.round(endsAt.diff(startsAt, 'minutes').minutes);
+  if (durationMin <= 0) throw new HttpError(400, 'The end has to be after the start.');
+  if (durationMin < RESIZE_MIN || durationMin > RESIZE_MAX) {
+    throw new HttpError(400, `An appointment runs from ${RESIZE_MIN} minutes to ${RESIZE_MAX / 60} hours.`);
+  }
+
+  const { appt, previousStart, changed, startChanged } = await transaction(async (client) => {
+    const current = (await client.query(`${MOVABLE_SQL} FOR NO KEY UPDATE OF a`, [ref, tenant.id])).rows[0];
+    if (!current) throw new HttpError(404, 'No appointment with that reference.');
+    if (current.status !== 'booked') {
+      throw new HttpError(409, current.status === 'cancelled'
+        ? 'That appointment is cancelled. Reopen it before changing its times.'
+        : 'That visit has already happened, so its times stay as they were.');
+    }
+    const was = DateTime.fromJSDate(new Date(current.starts_at)).setZone(tenant.timezone);
+    if (startsAt.toISODate() !== was.toISODate() || endsAt.toISODate() !== was.toISODate()) {
+      throw new HttpError(400, 'Dragging an edge keeps the appointment on its day. To change the day, move it.');
+    }
+    const moved = startsAt.toMillis() !== was.toMillis();
+    if (!moved && durationMin === current.duration_min) {
+      return { appt: current, previousStart: current.starts_at, changed: false, startChanged: false };
+    }
+
+    // The processing break stays put in the day; its offset follows the start.
+    const shift = Math.round(was.diff(startsAt, 'minutes').minutes);
+    const breaks = (Array.isArray(current.breaks) ? current.breaks : []).map(([at, len]) => [at + shift, len]);
+    if (breaks.some(([at, len]) => at < BREAK_EDGE_MIN || at + len > durationMin - BREAK_EDGE_MIN)) {
+      throw new HttpError(409, 'The color’s processing time has to stay inside the visit, with time to work before and after it.');
+    }
+
+    const tooLong = `${current.stylist_name} is not free from ${startsAt.toFormat('h:mm a')} to ${endsAt.toFormat('h:mm a')}. It would run into another booking, a block or outside their hours.`;
+    const started = was <= DateTime.now();
+    if (started) {
+      if (moved) throw new HttpError(409, 'This visit has already started, so only its end can change.');
+      if (durationMin > current.duration_min
+        && !(await addedTimeIsFree(client, tenant, current, was, durationMin))) {
+        throw new HttpError(409, tooLong);
+      }
+    } else {
+      let found;
+      try {
+        found = await availableSlots(client, tenant, {
+          serviceSlug: current.service_slug,
+          stylistSlug: current.stylist_slug,
+          fromDate: startsAt.toISODate(),
+          toDate: startsAt.toISODate(),
+          excludeAppointmentId: current.id,
+          minLeadMin: 0,
+          length: { durationMin, bufferMin: current.buffer_min, breaks },
+        });
+      } catch (err) {
+        if (err.status === 404) throw new HttpError(409, err.message);
+        throw err;
+      }
+      const fits = found.days.flatMap((d) => d.slots)
+        .some((x) => DateTime.fromISO(x.start).toMillis() === startsAt.toMillis() && x.stylistIds.includes(current.stylist_id));
+      if (!fits) {
+        throw new HttpError(409, startsAt <= DateTime.now() ? `${startsAt.toFormat('h:mm a')} has passed.` : tooLong);
+      }
+    }
+
+    let up;
+    try {
+      ({ rows: up } = await client.query(
+        `UPDATE appointments
+            SET starts_at = $2::timestamptz, duration_min = $3::int, breaks = $4::jsonb,
+                during = tstzrange($2::timestamptz,
+                                   $2::timestamptz + make_interval(mins => $3::int + buffer_min), '[)'),
+                updated_at = now()
+          WHERE id = $1::uuid AND status = 'booked'
+          RETURNING *`,
+        [current.id, startsAt.toISO(), durationMin, JSON.stringify(breaks)],
+      ));
+    } catch (err) {
+      if (err.code === EXCLUSION_VIOLATION) throw new HttpError(409, tooLong);
+      throw err;
+    }
+    // One service: its line is the visit, so it takes the new length.
+    const lines = Array.isArray(current.lines) ? current.lines : null;
+    if (lines && lines.length === 1 && await hasColumn('appointments', 'services', client)) {
+      await client.query('UPDATE appointments SET services = $2::jsonb WHERE id = $1::uuid',
+        [current.id, JSON.stringify([{ ...lines[0], durationMin }])]);
+    }
+    return {
+      appt: { ...up[0], stylist_name: current.stylist_name, stylist_slug: current.stylist_slug,
+        service_name: current.service_name, service_slug: current.service_slug, lines: current.lines },
+      previousStart: current.starts_at,
+      changed: true,
+      startChanged: moved,
+    };
+  });
+
+  let notified = false;
+  if (changed) {
+    if (startChanged && notify) {
+      try {
+        await sendReschedule(appt, previousStart, tenant);
+        notified = true;
+      } catch (err) {
+        console.error('reschedule email failed for', ref, err);
+      }
+    }
+    await mirrorToGoogle({ appointmentId: appt.id }).catch((err) => console.error('google mirror deferred for', ref, err));
+  }
+  return { appt, changed, startChanged, notified };
+}
+
+/**
  * Anyone but the owner reaches only appointments in their own chair (asked
  * for 2026-11-03, scope.js), and moves them only within it. Anything else
  * reads as not found, which is all it is to them.
@@ -646,6 +797,15 @@ export default handler({
     await assertMyAppointment(user, tenant, ref, { toStylist: action === 'move' ? body.stylist || null : null });
     if (action === 'price') return json(res, 200, await setVisitPrice(tenant, user, ref, body));
     if (action === 'services') return json(res, 200, await setVisitServices(tenant, user, ref, body));
+    if (action === 'resize') {
+      const { appt, changed, startChanged, notified } = await resizeAppointment(tenant, user, ref, {
+        start: body.start, end: body.end, notify: body.notify !== false,
+      });
+      return json(res, 200, {
+        ref, action, changed, startChanged, notified,
+        startsAt: appt.starts_at, durationMin: appt.duration_min,
+      });
+    }
     if (action === 'move') {
       // Notifying is the default; only an explicit false keeps it quiet.
       const notify = body.notify !== false;
