@@ -77,6 +77,7 @@ function run(feed) {
     window, document, Promise, Event: class { }, requestAnimationFrame() {}, MutationObserver: class { observe() {} },
     fetch: () => Promise.reject(new Error('the page asks once')),
   });
+  run.window = window;
   return new Promise((r) => { setImmediate(() => r(window.__ssPriceOf)); });
 }
 
@@ -129,4 +130,42 @@ test('Settings, Salon: the owner switches prices on and marks a service per hour
     assert.ok(html.includes(`'${en}': '`), `${en} has Spanish`);
   }
   assert.match(read('api/_lib/karen-knowledge.js'), /Prices clients see/);
+});
+
+/**
+ * Updos (slug special-event) stays out of online booking until a stylist who
+ * can be booked online offers it (Luis, 2026-12-03), and comes back by itself.
+ */
+test('the survey hides Updos until somebody bookable offers it', async () => {
+  const hidden = async (feed) => { await run(feed); return run.window.__ssHidden; };
+  const none = await hidden({ services: [{ slug: 'special-event', stylists: [] }, { slug: 'balayage', stylists: [] }] });
+  assert.equal(none('special-event'), true, 'nobody offers it');
+  assert.equal(none('balayage'), false, 'no other service is ever hidden by this');
+  const one = await hidden({ services: [{ slug: 'special-event', stylists: ['zz-stylist'] }] });
+  assert.equal(one('special-event'), false, 'back as soon as somebody does');
+  assert.equal((await hidden(null))('special-event'), true, 'and hidden when the app does not answer');
+});
+
+test('all nine pages leave a hidden service out of the options they draw', () => {
+  for (const p of PAGES) {
+    const { tpl, head } = page(p);
+    assert.ok(head.includes("var WHEN_OFFERED = ['special-event'];"), `${p}: the rule is in the static head`);
+    assert.ok(tpl.includes('opts: subs.filter(o => !this.bkHid(o)).map('), `${p}: the options are filtered`);
+    const src = tpl.match(/ {2}(bkHid\(o\) \{.*\})\n/)[1];
+    const hid = (window, o) => vm.runInNewContext(`({ ${src} }).bkHid(o)`, { window, o });
+    const w = { __ssServiceSlug: (v) => (v === 'Updos' ? 'special-event' : 'x'), __ssHidden: (s) => s === 'special-event' };
+    assert.equal(hid(w, ['Updos', 'Weddings']), true, p);
+    assert.equal(hid(w, ['Blowout', 'Smooth']), false, p);
+    assert.ok(!tpl.includes('Blowouts, updos and consultations'), `${p}: the Styling card does not promise updos`);
+  }
+});
+
+test("the app's own booking page leaves out a service nobody can be booked for", () => {
+  const src = read('shop/index.html').match(/ {2}(function bookable\(list\) \{[\s\S]*?\n {2}\})/)[1];
+  const bookable = vm.runInNewContext(`(${src})`);
+  const slugs = (l) => [...bookable(l)].map((s) => s.slug);
+  assert.deepEqual(slugs([{ slug: 'a', stylists: ['z'] }, { slug: 'b', stylists: [] }]), ['a']);
+  assert.deepEqual(slugs([{ slug: 'a', stylists: [] }, { slug: 'b', stylists: [] }]), ['a', 'b'],
+    'a shop with nobody bookable yet keeps its menu, as before');
+  assert.deepEqual(slugs([]), []);
 });

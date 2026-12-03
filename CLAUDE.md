@@ -2492,6 +2492,18 @@ made that way are real: name them ZZ and remove them.
   export drops the menu links, the cards' price lines, the survey's prices
   and its new services**: `tests/starting-price-ui.test.js` lists each one
   and fails until they are back.
+- **Updos is out of online booking until a stylist offers it** (Luis,
+  2026-12-03, same card): nobody who can be booked online does it, so a
+  client who picked it found no open times. On the nine pages `ss-prices`
+  has `WHEN_OFFERED` (only `special-event`) and `window.__ssHidden(slug)`,
+  and the survey draws its options without those (`bkHid`); it is hidden
+  when the app does not answer too, and returns by itself once a bookable
+  stylist has it switched on. The hosted booking page (`shop/`) leaves out
+  any service nobody can be booked for, for every salon, unless that is all
+  of them (`bookable`). The Styling card says "Blowouts and consultations".
+  The service pages still describe event styling: they say what the salon
+  does, not what is bookable. A new design export drops this; the same test
+  file fails until it is back.
 
 ## Small screens
 
