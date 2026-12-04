@@ -13,6 +13,7 @@
 import { query } from './db.js';
 import { GOOGLE_OPTIONAL_STYLISTS } from './config.js';
 import { DROP_CLEAN_DOWNS_ONCE } from './clean-down.js';
+import { TICKET_SCHEMA } from './ticket-schema.js';
 
 const STATEMENTS = [
   'ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS username text',
@@ -704,6 +705,8 @@ BEGIN
      WHERE slug = 'corrective-color' AND tenant_id = (SELECT id FROM tenants WHERE slug = 'synergy');
   END IF;
 END $$`,
+  // 071: ticket payments (ticket-schema.js).
+  ...TICKET_SCHEMA,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

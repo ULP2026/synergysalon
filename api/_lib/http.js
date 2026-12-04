@@ -40,6 +40,9 @@ export function handler(methods) {
       if (err instanceof HttpError) {
         return json(res, err.status, { error: err.message, code: err.code, ...(err.extra || {}) });
       }
+      // The database refusing to change a paid visit (071, guard_paid_visit):
+      // whichever endpoint asked, the person is told the same thing.
+      if (err?.code === 'SYPAI') return json(res, 409, { error: err.message, code: 'PAID_VISIT' });
       console.error('unhandled error', err);
       return json(res, 500, { error: 'Something went wrong on our end.' });
     }
