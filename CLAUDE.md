@@ -2885,6 +2885,17 @@ must stay that way: anything committed here is served publicly.
   said "Consultation first. Always."). Both are in the template: a new
   export undoes them.
 
+- **/pricing has the home page's whole first screen** (asked for 2026-12-04;
+  its own plain bar looked like another site, and a short photo band under the
+  home page's header still did). `pricing.html` is not a bundle, so the header,
+  menus, phone menu, photo, title, chair, rating, Call button and the CSS they
+  use are a copy in it (`<style id="ss-header">`, `.p-price`), with small
+  scripts for the menus and for placing the chair as `placeChair` does. Its own
+  words are the title ("Salon services and pricing.") and the starting-price
+  note along the foot. No loader, so prices are never held up. Change any of it
+  on the home page and change it there too: `tests/starting-price-ui.test.js`
+  compares them.
+
 - **Online booking is live again (2026-11-06, asked for).** The
   `ss-booking-paused` block is gone from all nine pages and
   `ONLINE_BOOKING = true`, so every "Book" opens the real survey and the
