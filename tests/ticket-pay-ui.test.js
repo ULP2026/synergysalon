@@ -135,6 +135,20 @@ test('a stylist is added with how they are paid, or a plain "decide later"', () 
   assert.match(html, /action: 'create', name, phone, email, role: el\.role\.value, avatar: charAvatar\(name\), \.\.\.\(how\.pay \? \{ pay: how\.pay \} : \{\}\)/);
 });
 
+test('with checkout off, adding a stylist asks nothing about pay', () => {
+  assert.match(body('paintInvitePay'), /hidden = el\.role\.value !== 'stylist' \|\| !me\?\.salon\?\.checkout/);
+  assert.match(html, /type: \$\('invPay'\)\.hidden \? 'later' : el\.payType\.value/);
+});
+
+test('signed out while checking a payment, the window lets go of the screen', () => {
+  assert.match(body('checkPay'), /err\.message === 'signed out'\) \{ pay = null; closeDialog\(\$\('payDlg'\)\);/);
+});
+
+test('removing somebody with a balance asks first, and the answer follows to the next question', () => {
+  assert.match(html, /err\.code !== 'HAS_BALANCE'\) throw err/);
+  assert.equal(html.match(/\.\.\.\(r\.leaveBalance \? \{ leaveBalance: true \} : \{\}\)/g)?.length, 2);
+});
+
 test('pay chosen for somebody with no chair yet is shown and saved by their login', () => {
   assert.match(body('paintPayCard'), /pendingPay/);
   assert.match(html, /row\.dataset\.staff \? \{ staff: row\.dataset\.staff, arrangement/);

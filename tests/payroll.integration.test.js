@@ -10,7 +10,8 @@
  *   the cash out's id as the idempotency key, and it is 'paid' only once the
  *   transfer read back from Stripe matches;
  * - a refusal from Stripe is 'failed' and the money is back in the balance;
- *   a read-back that does not match is never marked paid;
+ *   anything that leaves the transfer's fate unknown (a 5xx, a read-back that
+ *   fails or does not match) holds the money, and it is never paid twice;
  * - a stylist cannot see anybody else's payouts; the owner sees the team's.
  *
  * Test rows are named ZZ and removed.
@@ -57,7 +58,7 @@ async function cleanup(db) {
 /** A Stripe that keeps its transfers, honours idempotency keys and can be told to refuse or lie. */
 function fakeStripe() {
   const s = {
-    accounts: new Map(), transfers: new Map(), byKey: new Map(), calls: [], refuse: null, lie: false, n: 0,
+    accounts: new Map(), transfers: new Map(), byKey: new Map(), calls: [], refuse: null, lie: false, lost: false, unread: false, n: 0,
   };
   s.transport = async (method, path, params, headers) => {
     s.calls.push({ method, path, params, headers });
@@ -76,9 +77,11 @@ function fakeStripe() {
       const t = { id, amount: params.amount, currency: params.currency, destination: params.destination, reversed: false, transfer_group: params.transfer_group };
       s.transfers.set(id, t);
       s.byKey.set(key, id);
+      if (s.lost) { const { StripeError } = await import('../api/_lib/stripe.js'); throw new StripeError('Something went wrong', { status: 500 }); }
       return t;
     }
     if (method === 'GET' && path.startsWith('/transfers/')) {
+      if (s.unread) { const { StripeError } = await import('../api/_lib/stripe.js'); throw new StripeError('Too many requests', { status: 429 }); }
       const t = s.transfers.get(decodeURIComponent(path.slice(11)));
       return s.lie ? { ...t, amount: t.amount + 1 } : t;
     }
@@ -220,12 +223,30 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
     assert.equal(r.body.code, 'STRIPE_MISMATCH');
     stripe.lie = false;
     const { rows: [mm] } = await db.query("SELECT status FROM cashout_requests WHERE staff_user_id = $1 ORDER BY created_at DESC LIMIT 1", [nina.id]);
-    assert.equal(mm.status, 'failed');
+    assert.equal(mm.status, 'processing', 'a transfer was made, so its money is held');
+
+    // Nor is one whose answer was lost, or that could not be read back: the
+    // transfer exists, so the money stays held and is not paid again.
+    stripe.lost = true;
+    r = await call(n, 'POST', { action: 'cashout', amount: '11' });
+    assert.deepEqual([r.status, r.body.code], [502, 'STRIPE_UNKNOWN']);
+    stripe.lost = false;
+    stripe.unread = true;
+    r = await call(n, 'POST', { action: 'cashout', amount: '12' });
+    assert.deepEqual([r.status, r.body.code], [502, 'STRIPE_UNKNOWN']);
+    stripe.unread = false;
+    r = await call(n, 'GET');
+    assert.deepEqual([r.body.balance.availableCents, r.body.balance.pendingCents], [6700, 3300]);
+    const before = stripe.transfers.size;
+    await db.query("UPDATE cashout_requests SET created_at = created_at - interval '5 minutes' WHERE staff_user_id = $1 AND status = 'processing'", [nina.id]);
+    r = await call(n, 'GET');
+    assert.deepEqual([r.body.balance.availableCents, r.body.balance.pendingCents, r.body.balance.paidCents], [6700, 0, 5850]);
+    assert.equal(stripe.transfers.size, before, 'found in Stripe, never sent again');
 
     // Cash Me Out: the whole balance, and then there is nothing left.
     r = await call(n, 'POST', { action: 'cashout' });
     assert.equal(r.status, 200);
-    assert.equal(r.body.amountCents, 10000);
+    assert.equal(r.body.amountCents, 6700);
     assert.equal(r.body.balance.availableCents, 0);
     r = await call(n, 'POST', { action: 'cashout' });
     assert.equal(r.status, 400, 'nothing left to cash out');

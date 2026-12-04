@@ -122,9 +122,12 @@ const on = (db) => (db ? db.query.bind(db) : query);
  * is never a negative figure to the person: it waits for the next visit.
  */
 export async function ledgerBalance(user, db = null) {
-  const q = on(db);
-  const ids = await decidingChairIds(db || { query }, user);
-  const { rows: [r] } = await q(
+  return balanceAt(user.tenant_id, user.id, await decidingChairIds(db || { query }, user), db);
+}
+
+/** The same for named chairs and, if there is one, a login: what removing somebody would leave behind. */
+export async function balanceAt(tenantId, staffId, ids, db = null) {
+  const { rows: [r] } = await on(db)(
     `SELECT (SELECT COALESCE(sum(amount_cents), 0)::bigint FROM balance_entries
               WHERE tenant_id = $1::uuid AND (stylist_id = ANY($2::uuid[]) OR staff_user_id = $3::uuid)) AS earned,
             COALESCE(sum(amount_cents) FILTER (WHERE status = 'paid'), 0)::bigint AS paid,
@@ -134,7 +137,7 @@ export async function ledgerBalance(user, db = null) {
        FROM cashout_requests
       WHERE tenant_id = $1::uuid AND from_ledger
         AND (stylist_id = ANY($2::uuid[]) OR (stylist_id IS NULL AND staff_user_id = $3::uuid))`,
-    [user.tenant_id, ids, user.id],
+    [tenantId, ids, staffId],
   );
   const left = Number(r.earned) - Number(r.paid) - Number(r.pending);
   return {
@@ -210,7 +213,8 @@ const ownerOnly = (user) => {
 /**
  * Adds pay for a team member without a chair, who then cashes it out as a
  * stylist does. Anybody with a chair is refused: theirs comes from paid
- * visits. `requestId` is the press, so a resent request adds it once.
+ * visits (a chair switched off takes none, so it does not count).
+ * `requestId` is the press, so a resent request adds it once.
  */
 export async function addStaffPay(tenant, user, { staffId, amountCents, note, requestId } = {}) {
   ownerOnly(user);
@@ -224,7 +228,9 @@ export async function addStaffPay(tenant, user, { staffId, amountCents, note, re
       "SELECT id, tenant_id, name, email, role FROM staff_users WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = 'active' FOR UPDATE",
       [staffId, tenant.id]);
     if (!who || isAgency(who)) throw new HttpError(404, 'No such team member.');
-    if ((await decidingChairIds(c, who)).length) {
+    const { rows: chairs } = await c.query(
+      'SELECT 1 FROM stylists WHERE active AND id = ANY($1::uuid[])', [await decidingChairIds(c, who)]);
+    if (chairs.length) {
       throw new HttpError(409, `${who.name} has a chair, so their pay comes from their paid visits.`, 'HAS_CHAIR');
     }
     await c.query(
@@ -259,7 +265,7 @@ export async function staffPay(tenant) {
   const { rows: people } = await query(
     `SELECT u.id, u.tenant_id, u.name, u.email, u.role FROM staff_users u
       WHERE u.tenant_id = $1::uuid AND u.status = 'active'
-        AND NOT EXISTS (SELECT 1 FROM stylists s WHERE s.tenant_id = u.tenant_id AND ${stylistLoginSql('s', 'u')})
+        AND NOT EXISTS (SELECT 1 FROM stylists s WHERE s.tenant_id = u.tenant_id AND s.active AND ${stylistLoginSql('s', 'u')})
       ORDER BY u.name`,
     [tenant.id]);
   const { rows: entries } = await query(

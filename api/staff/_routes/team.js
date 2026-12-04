@@ -33,6 +33,7 @@ import {
 import { MIN_PASSWORD_LENGTH, hashPassword } from '../../_lib/password.js';
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
 import { tenantForUser } from '../../_lib/tenant.js';
+import { balanceAt, ticketCheckoutOn } from '../../_lib/visit-money.js';
 import { googleStatus } from './calendars.js';
 import { moveAppointment } from './appointment.js';
 import {
@@ -195,6 +196,23 @@ async function guardUpcoming(tenant, user, body, stylistIds, name) {
     err.extra = { upcoming: skipped };
     throw err;
   }
+}
+
+/**
+ * Before that: money they have not cashed out. The login goes with them, and
+ * nobody else can cash it out, so the owner settles it or says it is settled
+ * (`leaveBalance`). Asked first, before any appointment is moved.
+ */
+async function guardBalance(tenant, body, staffId, chairIds, name) {
+  if (body.leaveBalance === true) return;
+  const b = await balanceAt(tenant.id, staffId, chairIds);
+  if (!(b.availableCents + b.pendingCents) && !b.settling) return;
+  const cents = b.availableCents + b.pendingCents;
+  const left = [cents ? `$${(cents / 100).toFixed(2)} they have not been paid` : '',
+    b.settling ? `${b.settling} card payment${b.settling === 1 ? '' : 's'} still going through` : ''].filter(Boolean).join(' and ');
+  const err = new HttpError(409, `${name} still has ${left}. Once they are removed it cannot be paid from the app.`, 'HAS_BALANCE');
+  err.extra = { balanceCents: cents, settling: b.settling };
+  throw err;
 }
 
 export default handler({
@@ -378,6 +396,7 @@ export default handler({
       assertStylistPhone(role, phoneFrom(body.phone));
       // How they are paid, chosen here (Luis, 2026-12-03): commission with a %,
       // or booth rent, weekly unless said. Left out, Money asks for it later.
+      if (body.pay != null && !ticketCheckoutOn()) throw new HttpError(409, 'Taking payment in the app is not switched on.', 'CHECKOUT_OFF');
       const pay = body.pay == null ? null
         : readArrangement(body.pay?.payType === 'booth_renter' ? { rentPeriod: 'week', ...body.pay } : body.pay);
       if (pay && role !== 'stylist') throw new HttpError(400, 'Only a stylist is paid by commission or booth rent.');
@@ -466,6 +485,7 @@ export default handler({
     // what they do and when.
     if (id.startsWith('st_')) {
       if (action === 'delete') {
+        await guardBalance(tenant, body, null, [id.slice(3)], 'This stylist');
         await guardUpcoming(tenant, user, body, [id.slice(3)], 'This stylist');
         // Removed for good, like anybody else: off the team and the website.
         // The row itself stays, switched off and marked removed, because
@@ -570,6 +590,7 @@ export default handler({
           const { rows: theirs } = await query(
             'SELECT id FROM stylists WHERE staff_user_id = $1::uuid AND tenant_id = $2::uuid', [target.id, tenant.id],
           );
+          await guardBalance(tenant, body, target.id, theirs.map((r) => r.id), target.name);
           await guardUpcoming(tenant, user, body, theirs.map((r) => r.id), target.name);
         }
         try {

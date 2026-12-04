@@ -12075,7 +12075,7 @@ async function checkPay() {
   paintPay();
   const mine = pay;
   let r = null;
-  try { r = await payPost({ ref: pay.co.ref, action: 'check' }); } catch (err) { if (err.message === 'signed out') return undefined; pay.note = err.message; }
+  try { r = await payPost({ ref: pay.co.ref, action: 'check' }); } catch (err) { if (err.message === 'signed out') { pay = null; closeDialog($('payDlg')); return undefined; } pay.note = err.message; }
   if (pay !== mine) return undefined;
   if (r) {
     pay.payment = r.payment || pay.payment;
@@ -17883,8 +17883,16 @@ $('memberDanger').onclick = async () => {
     + 'If they have appointments still to come, you choose who takes them next. This cannot be undone: '
     + 'to have them back, add them again.')) return;
   if (act === 'reject' && !confirm('Decline this request? They can ask again later.')) return;
+  let leaveBalance = false;
+  const send = () => api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: m.id, action: act, ...(leaveBalance ? { leaveBalance } : {}) }) });
   try {
-    await api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: m.id, action: act }) });
+    await send().catch((err) => {
+      // Money they have not cashed out: pay them first, or say it is settled.
+      if (err.code !== 'HAS_BALANCE') throw err;
+      if (!confirm(`${err.message}\n\nRemove them anyway?`)) throw new Error(`${m.name} was not removed.`);
+      leaveBalance = true;
+      return send();
+    });
     closeDialog($('memberDlg'));
     await loadTeam();
   } catch (err) {
@@ -17892,7 +17900,7 @@ $('memberDanger').onclick = async () => {
     if (err.code === 'HAS_APPOINTMENTS' && err.data?.upcoming?.length) {
       closeDialog($('memberDlg'));
       setTimeout(() => openReassign({
-        from: err.data.upcoming[0].stylistSlug, name: m.name, upcoming: err.data.upcoming, removeId: m.id,
+        from: err.data.upcoming[0].stylistSlug, name: m.name, upcoming: err.data.upcoming, removeId: m.id, leaveBalance,
       }), 180);
       return;
     }
@@ -17940,8 +17948,8 @@ function reasPaint() {
   $('reasKeep').classList.toggle('hidden', !r.removeId);
   $('reasOk').textContent = r.removeId ? `Move ${n === 1 ? 'it' : `all ${n}`} and remove ${first}` : `Move ${n === 1 ? 'it' : `all ${n}`}`;
 }
-function openReassign({ from, name, upcoming, removeId = null }) {
-  reas = { from, name, upcoming: upcoming.map((a) => ({ ...a })), removeId };
+function openReassign({ from, name, upcoming, removeId = null, leaveBalance = false }) {
+  reas = { from, name, upcoming: upcoming.map((a) => ({ ...a })), removeId, leaveBalance };
   note($('reasNote'), '');
   $('reasTo').value = '';
   $('reasForm').elements.reasNotify.value = 'send';
@@ -17967,7 +17975,7 @@ $('reasOk').onclick = async () => {
   const toName = $('reasTo').selectedOptions[0]?.textContent || 'them';
   try {
     if (r.removeId) {
-      await api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: r.removeId, action: 'delete', reassignTo: to, notify }) });
+      await api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: r.removeId, action: 'delete', reassignTo: to, notify, ...(r.leaveBalance ? { leaveBalance: true } : {}) }) });
       closeDialog($('reasDlg'));
       toast(`Moved to ${toName}, and ${r.name} is removed.`);
       if (page === 'settings') await loadTeam();
@@ -18004,7 +18012,7 @@ $('reasKeep').onclick = async () => {
     + 'They leave Appt. Book with them. Each one stays on its client\'s profile, as a ticket, '
     + 'to rebook with somebody else from there.')) return;
   try {
-    await api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: r.removeId, action: 'delete', keepAppointments: true }) });
+    await api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: r.removeId, action: 'delete', keepAppointments: true, ...(r.leaveBalance ? { leaveBalance: true } : {}) }) });
     closeDialog($('reasDlg'));
     toast(`${r.name} is removed. Their appointments stay on their clients' profiles.`);
     if (page === 'settings') await loadTeam();
@@ -18136,7 +18144,7 @@ function invitePay({ role, type, pct, rent, start }) {
 }
 function paintInvitePay() {
   const el = $('invNewForm').elements;
-  $('invPay').hidden = el.role.value !== 'stylist';
+  $('invPay').hidden = el.role.value !== 'stylist' || !me?.salon?.checkout;
   for (const x of $('invPay').querySelectorAll('[data-inv]')) x.hidden = x.dataset.inv !== el.payType.value;
 }
 $('invNewForm').elements.role.addEventListener('change', paintInvitePay);
@@ -18170,7 +18178,7 @@ $('invNewForm').onsubmit = async (e) => {
   // by it, so it is asked of everybody invited.
   if (phone.replace(/\D/g, '').length < 10) return bad(el.phone, 'Add their mobile number, with the area code. Karen texts them the welcome there.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return bad(el.email, 'Add their email address. Karen emails them the welcome there.');
-  const how = invitePay({ role: el.role.value, type: el.payType.value, pct: el.payPct.value, rent: el.payRent.value, start: el.payStart.value });
+  const how = invitePay({ role: el.role.value, type: $('invPay').hidden ? 'later' : el.payType.value, pct: el.payPct.value, rent: el.payRent.value, start: el.payStart.value });
   if (how.error) return bad(el[how.field], how.error);
   const btn = $('invNewSend');
   btn.disabled = true;

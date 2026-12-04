@@ -659,7 +659,19 @@ still shows. Charging a card also needs `cardFeesOn()`.
   Stylist pay's, and a second `let` stops the whole console loading
   (`tests/ticket-pay-ui.test.js` parses the script for that).
 - Cash Out uses Stripe Connect transfers, so it has been run only against
-  the stand-in, not Stripe's test mode.
+  the stand-in, not Stripe's test mode. Only Stripe's plain refusal to make
+  the transfer gives the money back; a 5xx, a failed or odd read-back stays
+  `processing` until `settleStuck` finds it, because the next Cash Out has a
+  new key and would pay again.
+- Removing somebody who has not cashed out is refused (`HAS_BALANCE`) until
+  the owner says to leave it: nobody else can cash it out.
+- **To settle before it is switched on:** the key must be the salon's own
+  Stripe account (the salon's share of a card payment stays in the account
+  that charged it; nothing here sends it on). Rent is withheld from the
+  start date on, and rent paid by hand cannot be recorded, so a renter's
+  start date is go-live day or later. A stylist can record "the salon kept
+  the cash" on their own ticket and it counts in their balance at once;
+  decide who may say so before Cash Out goes live.
 
 **Card on file** (branch `card-on-file`, built 2026-11-23 to 11-25, not
 live). A salon's no-show policy (`tenants.noshow_policy`, migration 065)

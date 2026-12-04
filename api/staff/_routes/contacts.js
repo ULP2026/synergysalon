@@ -307,7 +307,12 @@ export async function removeContact(client, tenantId, id) {
       WHERE contact_id = $1 AND status = 'booked' AND starts_at >= now()
       RETURNING id`,
     [id],
-  );
+  ).catch((err) => {
+    // Paid for already, later today (071): the visit has to stand.
+    if (err.code !== 'SYPAI') throw err;
+    throw new HttpError(409, `${contact.name} has paid for a visit that is still to come, so they cannot be deleted yet. `
+      + 'Delete them after it, or refund it first.', 'PAID_VISIT');
+  });
 
   await client.query('DELETE FROM contacts WHERE id = $1', [id]);
 

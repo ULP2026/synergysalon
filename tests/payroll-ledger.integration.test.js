@@ -116,6 +116,37 @@ test('the owner adds pay for somebody with no chair, who cashes it out; a mistak
   } finally { await cleanup('led2'); }
 });
 
+test("a chair switched off with no visits does not stop somebody's added pay", { skip }, async () => {
+  const f = await setup('led4');
+  bank();
+  try {
+    await f.db.query(
+      `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active) VALUES ($1::uuid, 'zz-tp-led4-desk', 'ZZ TP desk', $2::uuid, false)`,
+      [f.t.id, f.users.desk.id]);
+    const r = await post(f, 'owner', { action: 'staff-pay', staffId: f.users.desk.id, amountCents: 5000, requestId: randomUUID() });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.staffPay.people.find((x) => x.id === f.users.desk.id)?.balanceCents, 5000);
+    assert.equal((await post(f, 'desk', { action: 'cashout' })).body.balance.availableCents, 0);
+  } finally { await cleanup('led4'); }
+});
+
+test('nobody is removed with money still to cash out until the owner has said so', { skip }, async () => {
+  const f = await setup('led5');
+  bank();
+  const remove = (o = {}) => call(f.cookie.owner, 'POST', 'team', { id: f.users.nina.id, action: 'delete', ...o });
+  try {
+    await payFor(f, await visit(f));
+    const no = await remove();
+    assert.deepEqual([no.status, no.body.code, no.body.balanceCents], [409, 'HAS_BALANCE', 6622]);
+    assert.match(no.body.error, /\$66\.22/);
+    const { rows: [still] } = await f.db.query('SELECT active, removed_at FROM stylists WHERE id = $1::uuid', [f.chairs.nina.id]);
+    assert.deepEqual(still, { active: true, removed_at: null });
+    const yes = await remove({ leaveBalance: true });
+    assert.equal(yes.status, 200, JSON.stringify(yes.body));
+    assert.equal((await call(f.cookie.owner, 'POST', 'team', { id: f.users.rosa.id, action: 'delete' })).status, 200, 'nothing owed, nothing asked');
+  } finally { await cleanup('led5'); }
+});
+
 test('switched off, Payroll is exactly as it was', { skip }, async () => {
   const f = await setup('led3');
   bank();

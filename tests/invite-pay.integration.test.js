@@ -82,6 +82,17 @@ test('added with their services on, the chair has the pay at once; without pay i
   } finally { await cleanup('inv2'); }
 });
 
+test('with ticket payments off nobody is asked how a stylist is paid, and none is kept', { skip }, async () => {
+  const f = await setup('inv4');
+  try {
+    assert.equal((await call(f.cookie.owner, 'GET', 'me')).body.salon.checkout, true);
+    delete process.env.TICKET_CHECKOUT;
+    assert.equal('checkout' in (await call(f.cookie.owner, 'GET', 'me')).body.salon, false);
+    assert.equal((await add(f, 'owner', 'gail', { pay: { payType: 'commission', stylistPct: 40 } })).body.code, 'CHECKOUT_OFF');
+    assert.equal((await add(f, 'owner', 'gail')).status, 201);
+  } finally { process.env.TICKET_CHECKOUT = 'on'; await cleanup('inv4'); }
+});
+
 test('pay that does not make sense, or is not theirs to set, adds nobody', { skip }, async () => {
   const f = await setup('inv3');
   try {

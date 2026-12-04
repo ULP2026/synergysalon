@@ -22,8 +22,10 @@
  *   key, so a retry returns the same transfer rather than a second one.
  * - It is 'paid' only once the transfer has been read back from Stripe and
  *   matches (amount, currency, destination, not reversed). The console
- *   shows its confetti only on that answer. Anything else is 'failed' with
- *   Stripe's reason, and the money is back in the balance.
+ *   shows its confetti only on that answer. Stripe refusing to make it is
+ *   'failed' with Stripe's reason, and the money is back in the balance.
+ *   Anything that leaves it unknown whether the transfer exists stays
+ *   'processing', its money held, until Stripe is asked (settleStuck).
  *
  * The balance is the booked value of the person's kept visits that have
  * already happened (as Finance counts "earned": not cancelled, not a
@@ -39,7 +41,7 @@
  */
 import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { query, transaction } from '../../_lib/db.js';
-import { decidingChairIds } from '../../_lib/fees.js';
+import { approveRefusal, decidingChairIds } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import { chairOf, seesAll } from '../../_lib/scope.js';
 import {
@@ -240,15 +242,16 @@ async function cashOut(user, tenant, body) {
     return { id: rows[0].id, cents };
   });
 
+  const unknown = () => new HttpError(502, 'Stripe did not give a clear answer, so that money is held while we check. Open Payroll again in a few minutes: it will show as paid, or be back in your balance.', 'STRIPE_UNKNOWN');
   const fail = async (message) => {
     await query(
       "UPDATE cashout_requests SET status = 'failed', error = $2::text, decided_at = now() WHERE id = $1::uuid",
       [row.id, message.slice(0, 500)],
     );
   };
-  let transfer;
+  let sent;
   try {
-    const sent = await createTransfer({
+    sent = await createTransfer({
       amountCents: row.cents,
       destination: acct,
       idempotencyKey: `cashout-${row.id}`,
@@ -256,25 +259,30 @@ async function cashOut(user, tenant, body) {
       description: `${tenant.name || 'Salon'} payroll: ${user.name || user.email}`,
       metadata: { cashout_id: row.id, staff_user_id: user.id, tenant_id: tenant.id },
     });
-    // Read back from Stripe, not trusted from the create's reply alone.
-    transfer = sent?.id ? await getTransfer(sent.id) : null;
   } catch (err) {
     console.error('payroll: transfer failed', err.code || err.status || err.message);
-    // A timeout leaves it unknown whether Stripe made the transfer; the
-    // idempotency key makes the next try safe, and until then the money
-    // stays reserved rather than paid twice.
-    if (!(err instanceof StripeError)) {
-      throw new HttpError(502, 'Stripe did not answer in time. Your balance is held while we check; try again in a minute and it will not pay twice.', 'STRIPE_UNKNOWN');
-    }
+    // Only a plain no gives the money back. A timeout or a 5xx may have come
+    // after Stripe made the transfer, and the next Cash Out is a new one with
+    // a new key: the money stays reserved rather than paid twice.
+    if (!approveRefusal(err)) throw unknown();
     const message = said(err);
     await fail(message);
     throw new HttpError(402, message, 'STRIPE_REFUSED');
   }
+  // Read back from Stripe, not trusted from the create's reply alone. From
+  // here a transfer may exist, so nothing below gives the money back.
+  let transfer;
+  try {
+    transfer = sent?.id ? await getTransfer(sent.id) : null;
+  } catch (err) {
+    console.error('payroll: transfer not read back', row.id, err.code || err.status || err.message);
+    throw unknown();
+  }
   const ok = transfer && transfer.id && transfer.amount === row.cents && transfer.currency === 'usd'
     && transfer.destination === acct && !transfer.reversed;
   if (!ok) {
-    await fail('Stripe\'s record of the transfer did not match the cash out.');
-    throw new HttpError(502, 'Stripe\'s record of the transfer did not match, so it was not marked paid. The salon has been asked to check.', 'STRIPE_MISMATCH');
+    console.error('payroll: transfer does not match its cash out', row.id, transfer?.id);
+    throw new HttpError(502, 'Stripe\'s record of the transfer did not match, so it was not marked paid, and that money is held. Ask the owner to check it in Stripe.', 'STRIPE_MISMATCH');
   }
   await query(
     `UPDATE cashout_requests SET status = 'paid', stripe_transfer_id = $2::text, decided_at = now(), error = NULL

@@ -375,3 +375,33 @@ test('a stylist sets the prices on their own ticket before checkout, logged as t
     assert.equal((await price('owner', a, [7000, 4500])).status, 200);
   } finally { process.env.TICKET_CHECKOUT = 'on'; await cleanup('pay15'); }
 });
+
+test('cash for several visits of one stylist at the same moment is all recorded', { skip }, async () => {
+  const f = await setup('paylock');
+  stripe();
+  try {
+    const visits = [];
+    for (let i = 0; i < 8; i += 1) visits.push(await visit(f, 'nina'));
+    const out = await Promise.all(visits.map((a) => post(f, 'owner', a, cash())));
+    assert.deepEqual(out.map((r) => r.status), visits.map(() => 200), JSON.stringify(out.map((r) => r.body.error)));
+    const { rows: [b] } = await f.db.query('SELECT sum(amount_cents)::int AS cents FROM balance_entries WHERE tenant_id = $1::uuid', [f.t.id]);
+    assert.equal(b.cents, 8 * 5000);
+  } finally { await cleanup('paylock'); }
+});
+
+test('a client who has paid for a visit still to come is not deleted, and is named', { skip }, async () => {
+  const f = await setup('paydel');
+  stripe();
+  try {
+    const a = await visit(f);
+    assert.equal((await post(f, 'owner', a, cash())).status, 200);
+    await f.db.query("UPDATE appointments SET starts_at = now() + interval '1 hour', during = tstzrange(now() + interval '1 hour', now() + interval '65 minutes', '[)') WHERE id = $1::uuid", [a.id]);
+    for (const b of [{ id: f.contact.id }, { ids: [f.contact.id], confirm: 'DELETE' }]) {
+      const r = await call(f.cookie.owner, 'DELETE', 'contacts', b);
+      assert.deepEqual([r.status, r.body.code], [409, 'PAID_VISIT']);
+      assert.match(r.body.error, /^ZZ TP Client has paid for a visit that is still to come/);
+    }
+    const { rows } = await f.db.query('SELECT 1 FROM contacts WHERE id = $1::uuid', [f.contact.id]);
+    assert.equal(rows.length, 1);
+  } finally { await cleanup('paydel'); }
+});

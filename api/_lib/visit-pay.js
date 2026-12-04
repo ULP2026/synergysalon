@@ -242,6 +242,9 @@ export async function payVisit(tenant, user, ref, body) {
       }
       if (due === 0) throw stop(refuse('NOTHING_TO_PAY', 'There is nothing to pay: the visit costs $0 and there is no tip.'));
       if (byCard && due < CARD_MIN) throw stop(refuse('CARD_MINIMUM', `A card payment has to be at least ${dollars(CARD_MIN)}.`));
+      // Recorded with its share in one go, which locks the stylist: locked
+      // here first, or two visits paid at once each wait on the other.
+      if (!byCard) await c.query('SELECT 1 FROM stylists WHERE id = $1::uuid FOR UPDATE', [a.stylist_id]);
       const { rows: [p] } = await c.query(
         `INSERT INTO visit_payments (tenant_id, appointment_id, stylist_id, request_id, method, status, service_cents, tip_cents, lines,
                                      arrangement, kept_by, card_pm_id, card_customer_id, card_brand, card_last4,

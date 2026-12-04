@@ -14,6 +14,7 @@ import { prettyPhone } from '../../_lib/karen-sms.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
 import { tenantForUser } from '../../_lib/tenant.js';
+import { ticketCheckoutOn } from '../../_lib/visit-money.js';
 
 export default handler({
   async GET(req, res) {
@@ -108,7 +109,9 @@ export default handler({
       // Karen's number goes under Call Karen at the top (2026-10-30), so it
       // arrives here too; empty until one is connected in Settings, Karen AI.
       salon: { name: tenant.name, timezone: tenant.timezone, logo: tenant.logo ?? null,
-               karenPhone: prettyPhone(tenant.karen_phone) },
+               karenPhone: prettyPhone(tenant.karen_phone),
+               // Taking payment on a ticket (visit-money.js): what Add Team Member asks depends on it.
+               ...(ticketCheckoutOn() ? { checkout: true } : {}) },
       services: services.rows.map((s) => ({
         slug: s.slug,
         name: s.name,
