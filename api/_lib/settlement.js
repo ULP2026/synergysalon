@@ -74,7 +74,7 @@ const SHARE_WORDS = { stylist: "stylist's share", salon: "salon's share", booth_
 const dollars = (cents) => `$${(cents / 100).toFixed(2)}`;
 
 /** The salon's clock, its own Stripe account (where its share goes) and its pay settings. */
-async function salonOf(c, tenantId) {
+export async function salonOf(c, tenantId) {
   const { rows: [t] } = await c.query(
     `SELECT t.timezone, to_jsonb(t) ->> 'stripe_account_id' AS account, to_jsonb(t) -> 'pay_settings' AS pay
        FROM tenants t WHERE t.id = $1::uuid`,
@@ -88,7 +88,7 @@ async function salonOf(c, tenantId) {
  * login. Locked, so two fees settling at once for one stylist cannot both
  * read the same rent as due and withhold it twice.
  */
-async function stylistOf(c, stylistId) {
+export async function stylistOf(c, stylistId) {
   const { rows: [s] } = await c.query(
     `SELECT s.id, s.tenant_id, s.pay_type, s.rent_cents, s.rent_period,
             to_char(s.rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on,
@@ -103,7 +103,7 @@ async function stylistOf(c, stylistId) {
 }
 
 /** The accrual holding `day` (YYYY-MM-DD), else the latest one, else null (a stylist who never owed rent). */
-async function periodFor(c, stylistId, day) {
+export async function periodFor(c, stylistId, day) {
   const { rows: [r] } = await c.query(
     `SELECT to_char(period_start, 'YYYY-MM-DD') AS p FROM holdback_ledger
       WHERE stylist_id = $1::uuid AND kind = 'accrual'
@@ -219,7 +219,7 @@ export function setFeeReadWaitsForTests(waits) { feeReadWaits = waits || [500, 1
 const hasFee = (charge) => Number.isInteger(charge?.balance_transaction?.fee);
 
 /** The charge, read until Stripe says what it cost or the waits run out (then as last read). */
-async function chargeWithItsFee(chargeId) {
+export async function chargeWithItsFee(chargeId) {
   let charge = await getCharge(chargeId);
   for (const ms of feeReadWaits) {
     if (hasFee(charge)) break;
@@ -1163,7 +1163,7 @@ export async function onRefund(_db, charge) {
 // ── Disputes ─────────────────────────────────────────────────────────────
 
 /** What a lost dispute cost: the fees on its balance transactions, as Stripe reports them. */
-async function disputeCost(dispute) {
+export async function disputeCost(dispute) {
   let bts = dispute.balance_transactions;
   if (!Array.isArray(bts)) bts = (await getDispute(dispute.id))?.balance_transactions;
   if (!Array.isArray(bts)) throw new Error('Stripe did not say what the dispute cost.');

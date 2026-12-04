@@ -87,8 +87,11 @@ CREATE INDEX IF NOT EXISTS balance_entries_staff_idx ON balance_entries (staff_u
 CREATE INDEX IF NOT EXISTS balance_entries_payment_idx ON balance_entries (visit_payment_id);
 
 -- Balances start at $0 when ticket payments go live, so only a cash out made
--- from the new balance may reduce it.
+-- from the new balance may reduce it. It reduces the chair's, not the login's:
+-- a chair given to another login must not be paid out a second time.
 ALTER TABLE cashout_requests ADD COLUMN IF NOT EXISTS from_ledger boolean NOT NULL DEFAULT false;
+
+ALTER TABLE cashout_requests ADD COLUMN IF NOT EXISTS stylist_id uuid;
 
 -- Rent withheld from a paid visit, beside the rent withheld from a fee.
 ALTER TABLE holdback_ledger ADD COLUMN IF NOT EXISTS visit_payment_id uuid REFERENCES visit_payments(id);

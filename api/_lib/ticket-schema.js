@@ -68,6 +68,7 @@ export const TICKET_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS balance_entries_staff_idx ON balance_entries (staff_user_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS balance_entries_payment_idx ON balance_entries (visit_payment_id)`,
   `ALTER TABLE cashout_requests ADD COLUMN IF NOT EXISTS from_ledger boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE cashout_requests ADD COLUMN IF NOT EXISTS stylist_id uuid`,
   `ALTER TABLE holdback_ledger ADD COLUMN IF NOT EXISTS visit_payment_id uuid REFERENCES visit_payments(id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS holdback_ledger_visit_once ON holdback_ledger (visit_payment_id) WHERE kind = 'holdback'`,
   `ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS pay_arrangement jsonb`,
