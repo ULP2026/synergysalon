@@ -355,3 +355,23 @@ test('a paid visit is not called off by the guest or by text either, and both ar
     await cleanup('pay14');
   }
 });
+
+test('a stylist sets the prices on their own ticket before checkout, logged as theirs; never on another chair', { skip }, async () => {
+  const f = await setup('pay15');
+  stripe();
+  const price = (who, a, prices) => call(f.cookie[who], 'POST', 'appointment', { ref: a.ref, action: 'price', prices });
+  try {
+    const a = await visit(f, 'nina', [6000, null]);
+    assert.equal((await look(f, 'nina', a)).body.canEditTicket, true);
+    const r = await price('nina', a, [6000, 4500]);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await look(f, 'nina', a)).body.serviceCents, 10500);
+    assert.equal((await price('rosa', a, [1, 1])).status, 404);
+    assert.equal((await price('desk', a, [1, 1])).status, 404);
+    const { rows } = await f.db.query("SELECT who_name, new_value FROM contact_changes WHERE contact_id = $1::uuid AND field = 'visit_price'", [f.contact.id]);
+    assert.deepEqual(rows, [{ who_name: 'ZZ TP nina', new_value: 'ZZ cut $60, ZZ color $45' }]);
+    delete process.env.TICKET_CHECKOUT;
+    assert.equal((await price('nina', a, [1, 1])).status, 403, 'as it was with the switch off');
+    assert.equal((await price('owner', a, [7000, 4500])).status, 200);
+  } finally { process.env.TICKET_CHECKOUT = 'on'; await cleanup('pay15'); }
+});

@@ -41,6 +41,7 @@ import {
 } from '../../_lib/http.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { visitLines, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
+import { ticketCheckoutOn } from '../../_lib/visit-money.js';
 import { assertUnpaid, clearForDelete, paymentView, paymentsFor } from '../../_lib/visit-pay.js';
 import { logChanges } from './contacts.js';
 
@@ -300,7 +301,8 @@ export async function applyAppointmentAction(tenant, user, ref, action, { via = 
  *
  * The price is what Home, Finance and Payroll count, so it is kept to the
  * people who see the salon's money (owner, admin, manager, the agency
- * login), and every change is written on the client's Admin activity with
+ * login) and, once payment is taken on the ticket, the stylist whose visit it
+ * is, until it is paid for; every change is written on the client's Admin activity with
  * who made it. Clients are never shown it (CLIENT_PRICES), so nothing is
  * sent.
  */
@@ -316,7 +318,10 @@ function readCents(v, what) {
 const dollars = (c) => (c == null ? 'not priced' : `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`);
 
 export async function setVisitPrice(tenant, user, ref, body) {
-  if (!CAN_DELETE.includes(user.role) && !canManageTeam(user)) {
+  // With checkout on, the stylist prices their own ticket before taking
+  // payment (Luis, 2026-12-03); assertMyAppointment has already kept them to
+  // visits in their own chair.
+  if (!CAN_DELETE.includes(user.role) && !canManageTeam(user) && !ticketCheckoutOn()) {
     throw new HttpError(403, 'Only an owner, an admin or a manager can change a price.');
   }
   await transaction(async (client) => {
