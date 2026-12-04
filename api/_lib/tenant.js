@@ -39,6 +39,8 @@ async function bySlug(slug) {
             to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
             -- 069: each chair's own fee and whether it has a login (policyFor).
             ${NOSHOW_CHAIRS_SQL} AS noshow_chairs,
+            -- 070: whether clients are shown starting prices; off until the owner says.
+            COALESCE((to_jsonb(tenants) ->> 'show_prices')::boolean, false) AS show_prices,
             ghl_location_id, ghl_calendar_id
        FROM tenants WHERE slug = $1 AND active`,
     [slug],
@@ -69,6 +71,8 @@ async function byHost(host) {
             to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
             -- 069: each chair's own fee and whether it has a login (policyFor).
             ${NOSHOW_CHAIRS_SQL} AS noshow_chairs,
+            -- 070: whether clients are shown starting prices; off until the owner says.
+            COALESCE((to_jsonb(tenants) ->> 'show_prices')::boolean, false) AS show_prices,
             ghl_location_id, ghl_calendar_id
        FROM tenants WHERE (host = $1 OR app_host = $1) AND active`,
     [host],
@@ -136,6 +140,8 @@ export async function tenantById(id) {
             to_jsonb(tenants) -> 'noshow_policy' AS noshow_policy,
             -- 069: each chair's own fee and whether it has a login (policyFor).
             ${NOSHOW_CHAIRS_SQL} AS noshow_chairs,
+            -- 070: whether clients are shown starting prices; off until the owner says.
+            COALESCE((to_jsonb(tenants) ->> 'show_prices')::boolean, false) AS show_prices,
             -- Karen's number, shown under Call Karen in the console; through
             -- to_jsonb so it reads as null before the column exists.
             to_jsonb(tenants) ->> 'karen_phone' AS karen_phone,

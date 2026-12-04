@@ -115,6 +115,9 @@ const SERVICE_BY_LABEL = {
   "updos": "special-event",
   "extensions": "extensions",
   "consultation": "extensions",
+  // Skin, on the survey since 2026-12-02.
+  "eyebrow wax": "eyebrow-wax",
+  "lip wax": "lip-wax",
 };
 
 const clean = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');

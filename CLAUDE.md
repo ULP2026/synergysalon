@@ -957,6 +957,30 @@ Where it lives in the console (Task 12):
   or Cut replaced the first was the reported "adding a service cancels the
   first one", and is gone; tapping a chosen service takes it off. The
   website survey is unchanged (item 5). `tests/ticket-services.integration.test.js`.
+- **Dragging an appointment's edge** (Luis, 2026-11-20, ClickUp
+  1k58pwrdfee, built 2026-12-02): on Appt. Book's Day view a booked card
+  has a handle on its top and bottom edge (`dgEdges`, `.dg-rz`, a grip on
+  hover, always shown on a touch screen; a color's on its Start's top and
+  its Finish's bottom only). The top edge moves the start and keeps the
+  end, the bottom edge moves the end, in quarter hours, following the
+  pointer from where it was picked up (`edgeGrab`: the column's top is not
+  the grid's first minute, so measuring from it landed a quarter short).
+  The ghost turns red where the grid can tell (`dgRzWhyNot`: passed, a
+  visit already started, outside the salon's or the stylist's hours,
+  another visit's working time, a block); a drop is confirmed in the move
+  window in its own words (`confirmResize`, "Change appointment time"; the
+  notification choice only when the start moved, `mvcQuietB` reading "Just
+  Change the Time"), then `POST /api/staff/appointment {action: 'resize',
+  start, end, notify}` (`resizeAppointment`): same day and stylist, 5 to
+  720 minutes, fitted by `moveSlots`' question with the new length (desk
+  rules), the constraint last; a visit under way keeps its start and only
+  the time it gains is checked (`addedTimeIsFree`, shared with Edit
+  services); a color's breaks keep their place in the day (their offsets
+  follow the start) and neither edge may come within 5 minutes of one. A
+  one-service visit's line takes the new length. The client is told only
+  when the start moved and Send was chosen; the Google copy always
+  follows. `tests/resize.integration.test.js`, `tests/drag-edges-ui.test.js`.
+  Week's time grid has no edges yet.
 - **Moving an appointment** (asked for 2026-11-02, and again the same day
   when a drag did not work for the salon): two ways, both for any booking
   still `booked` (`canMove`), one from earlier today included, to any time
@@ -2461,8 +2485,8 @@ Where it lives in the console (Task 12):
   like the rest; linked once to whoever offers Treatments). The website
   survey's Treatments choices ("Lasting curl, wave and body"), its subtitle,
   `SERVICE_SLUG` in all nine pages, `SERVICE_BY_LABEL` in enquiry.js, the
-  pages' service lists and JSON-LD, Karen's guide and /documentation have
-  it. A new export brings the old list back: re-apply.
+  pages' service lists and JSON-LD, Karen's guide and the SynergyApp
+  documentation have it. A new export brings the old list back: re-apply.
 
 - **The round of 2026-11-09** (asked for):
   - **A client's Created line**: Contact details reads "Created" with the
@@ -2582,6 +2606,35 @@ Where it lives in the console (Task 12):
     email.bounced ticked on the Resend webhook. Emails sent before this
     have no id and stay as they were.
     `tests/email-bounce.integration.test.js`.
+
+- **Starting prices for clients** (Luis, 2026-11-19, 20 and 12-01, ClickUp
+  1k58pwrdan3: "every service offered, with the lowest available price and
+  'starting at...' wording"). `/api/services` gives each service
+  `startingAt` (dollars or null) and `priceUnit` (`visit` or `hour`):
+  the lowest price among the stylists a client can book online, by the rule
+  a booking is priced by (`ownPrice`, then the menu's;
+  `api/_lib/starting-price.js`). Nothing is stored or typed in a page, an
+  unpriced service shows none, and a 0 counts as none. Off per salon until
+  the owner turns on **Show starting prices to clients** in Settings, Salon,
+  Prices clients see (`tenants.show_prices`, migration 070, also in
+  ensure-schema); while off the prices are not in the answer at all. The same
+  card lists every service with the price clients see and Per visit / Per
+  hour (`services.price_unit`, Corrective Color at Synergy set to hour once,
+  with the column). A per-hour service is booked at its rate as one price, as
+  before: the ticket says "Priced per hour" and to type the final amount with
+  the pencil. Emails and the manage page stay price-free (`CLIENT_PRICES`).
+  On the nine pages: `<script id="ss-prices">` in the static head fills every
+  `[data-ss-price="slug slug"]` (the lower of two), the survey's details step
+  reads `window.__ssPriceOf(__ssServiceSlug(label))`, and the note under it
+  says the price can change with add-ons and hair length. **/pricing**
+  (`pricing.html`, a standalone page like the Privacy Policy) lists what can
+  be booked online now, all from the feed; it is in the menu, the phone menu
+  and the footer of the nine pages. The survey gained what it was missing:
+  Gloss or Toner, Corrective Color and the Skin kind (Eyebrow Wax, Lip Wax).
+  The hosted booking page (`shop/`) shows the same prices. **A new design
+  export drops the menu links, the cards' price lines, the survey's prices
+  and its new services**: `tests/starting-price-ui.test.js` lists each one
+  and fails until they are back.
 
 ## Small screens
 
@@ -2888,15 +2941,15 @@ must stay that way: anything committed here is served publicly.
   which showed a client with several visits booked their last as their next.
   `tests/clients-list.integration.test.js`.
 
-- **`/documentation` is the public SynergyApp Documentation** (2026-11-06,
-  asked for, laid out after portl.tax/documentation): one long page,
-  `documentation.html`, on the Privacy Policy's own styles (header, Geist and
-  Anton, the indigo, the footer), nine numbered sections with a contents
-  list. Every label in it was read from the live app that day, signed in as
-  the agency login with every write refused in the browser. It leaves out
-  what is not usable yet (Payroll payouts, the subscription) and every price,
-  and names no CRM. When a screen changes, change the page with it: it says
-  "named as it appears in the app". In the sitemap.
+- **The SynergyApp Documentation lives on thesynergyapp.com/documentation**
+  (moved 2026-12-02, Luis: it is not the salon's to host). It was written
+  here on 2026-11-06 (`documentation.html`, nine sections, every label read
+  from the live app, no prices, no CRM named) and now sits in the
+  `ULP2026/thesynergyapp` repo in that site's /docs frame, with the
+  salon-only references made generic. This site keeps no copy:
+  `/documentation` is a permanent redirect there (vercel.json) and the
+  sitemap no longer lists it (`tests/documentation-moved.test.js`). When a
+  screen changes, change that page with it.
 
 - **The website's hero and header** (2026-11-06, asked for, in two rounds;
   all nine pages). The hero's glowing button is **Call Now** to the salon's

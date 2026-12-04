@@ -6,6 +6,11 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://synergysalon.com/pricing</loc>
+    <lastmod>2026-12-02</lastmod>
+    <priority>0.9</priority>
+  </url>
+  <url>
     <loc>https://synergysalon.com/hair-color-valrico</loc>
     <lastmod>2026-11-02</lastmod>
     <priority>0.9</priority>
@@ -44,11 +49,6 @@
     <loc>https://synergysalon.com/hair-salon-fishhawk</loc>
     <lastmod>2026-11-02</lastmod>
     <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://synergysalon.com/documentation</loc>
-    <lastmod>2026-11-06</lastmod>
-    <priority>0.3</priority>
   </url>
   <url>
     <loc>https://synergysalon.com/privacy-policy</loc>

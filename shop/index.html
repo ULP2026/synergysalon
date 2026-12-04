@@ -61,7 +61,9 @@
   .opt .t { flex: 1; min-width: 0; }
   .opt .t b { display: block; font-weight: 600; }
   .opt .t span { display: block; color: var(--muted); font-size: .85rem; }
-  .opt .meta { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+  .opt .meta { color: var(--muted); font-size: .85rem; white-space: nowrap; text-align: right; }
+  .opt .meta b { display: block; color: var(--ink); font-weight: 600; }
+  @media (max-width: 420px) { .opt { flex-wrap: wrap; } .opt .t { flex-basis: 100%; } .opt .meta { text-align: left; } }
   .cat { margin: 18px 0 8px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); font-weight: 700; }
   .cat:first-child { margin-top: 0; }
 
@@ -187,7 +189,13 @@
     });
   }
 
-  function money(v) { return v == null ? '' : '$' + Number(v).toFixed(0); }
+  // The lowest price a stylist charges for it (startingAt): none while the
+  // shop shows no prices, or where nobody has priced it.
+  function starting(s) {
+    var n = Number(s.startingAt);
+    if (!(n > 0)) return '';
+    return 'Starting at $' + (n % 1 ? n.toFixed(2) : n) + (s.priceUnit === 'hour' ? ' per hour' : '');
+  }
   function mins(v) { return v + ' min'; }
 
   // ── step 1: what are they having done ──────────────────────────────────
@@ -203,11 +211,14 @@
         html += '<button class="opt" data-svc="' + esc(s.slug) + '">'
           + '<span class="t"><b>' + esc(s.name) + '</b>'
           + (s.blurb ? '<span>' + esc(s.blurb) + '</span>' : '') + '</span>'
-          + '<span class="meta">' + mins(s.durationMin) + (s.price != null ? ' · ' + money(s.price) : '') + '</span>'
+          + '<span class="meta">' + mins(s.durationMin) + (starting(s) ? '<b>' + starting(s) + '</b>' : '') + '</span>'
           + '</button>';
       });
       html += '</div>';
     });
+    if (state.services.some(starting)) {
+      html += '<p class="small muted">Starting prices. The final price can change with add-ons and hair length.</p>';
+    }
     $('panel').innerHTML = html;
     $('panel').onclick = function (e) {
       var b = e.target.closest('button[data-svc]');
@@ -385,7 +396,7 @@
       + ' at ' + esc(when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })) + '</div>'
       + (state.stylist === 'any' ? '' : '<div class="muted">with ' + esc(nameOf(state.stylist)) + '</div>')
       + '<div class="muted">' + mins(state.service.durationMin)
-      + (state.service.price != null ? ' · ' + money(state.service.price) : '') + '</div>'
+      + (starting(state.service) ? ' · ' + starting(state.service) : '') + '</div>'
       + '</div>';
   }
 

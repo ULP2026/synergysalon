@@ -30,6 +30,7 @@ Friday 9am-6pm. Closed Sunday. Eastern Time.
 
 ## Pages
 - [Home](https://synergysalon.com/): services, team, reviews, booking and location
+- [Pricing](https://synergysalon.com/pricing): every service that can be booked online, with its starting price
 - [Hair Color](https://synergysalon.com/hair-color-valrico): balayage, highlights and foils, corrective colour
 - [Hair Treatments](https://synergysalon.com/hair-treatments-valrico): keratin, Brazilian Blowout, Olaplex and K18
 - [Haircuts](https://synergysalon.com/haircuts-valrico): women, men, teens and children
