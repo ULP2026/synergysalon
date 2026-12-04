@@ -2987,6 +2987,84 @@
   .tpay-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   #adPay .note { margin: 8px 0 0; }
   .tkt-pay .chip { white-space: normal; text-align: right; }
+  /* Payment on the ticket: one row a payment or a try, with its refund. */
+  .vp { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: var(--fs-sm); }
+  .vp + .vp, .vp-none + .vp { margin-top: 8px; }
+  .vp-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .vp-top > span:first-child { display: grid; gap: 2px; min-width: 0; }
+  .vp small { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+  .vp-amt { display: grid; justify-items: end; gap: 4px; flex: none; }
+  .vp-amt b { font-variant-numeric: tabular-nums; }
+  .vp-why { margin: 8px 0 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink); }
+  .vp-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+  .vp.tried { background: var(--raise); }
+  /* Checkout. The staff step is an ordinary window; the client's fills the
+     iPad, in type and buttons big enough to read standing at the desk. */
+  dialog.pay { width: min(560px, calc(100vw - 24px)); max-width: none; padding: 0; overflow: hidden;
+               max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+  dialog.pay[open] { display: flex; flex-direction: column; }
+  .pay-in { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 22px 24px 24px; }
+  .pay-h { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+  .pay-h > span { flex: 1; min-width: 0; }
+  .pay-h h2 { margin: 0 !important; }
+  .pay-h small { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .pay-lines { margin: 0 0 18px; border-top: 1px solid var(--line); }
+  .pay-lines div { display: flex; justify-content: space-between; gap: 14px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+  .pay-lines span { min-width: 0; overflow-wrap: anywhere; }
+  .pay-lines b { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .pay-lines .tot { font-size: 1.1rem; font-weight: 700; border-bottom: 0; }
+  .pay-lines .tot b { font-weight: 700; }
+  .pay-q { margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 600; }
+  .pay-ways { display: grid; gap: 8px; margin: 0 0 16px; border: 0; padding: 0; min-width: 0; }
+  .pay-way { display: flex; align-items: center; gap: 12px; margin: 0; padding: 13px 14px; min-height: 60px; border: 1px solid var(--line-2);
+             border-radius: 14px; background: var(--card); cursor: pointer; }
+  .pay-way:has(input:checked) { border-color: var(--periwinkle); box-shadow: inset 0 0 0 1px var(--periwinkle); }
+  .pay-way:has(input:disabled) { opacity: .6; cursor: not-allowed; }
+  .pay-way:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .pay-way input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--periwinkle); }
+  .pay-way > span { display: grid; gap: 1px; margin: 0; min-width: 0; color: var(--ink); font-size: 1rem; font-weight: 600; }
+  .pay-way small { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+  .pay-kept { margin: -4px 0 16px; padding: 12px 14px; border-radius: 14px; background: var(--raise); }
+  .pay-kept .seg { display: flex; }
+  .pay-kept .seg button { flex: 1; min-height: 40px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pay-go { width: 100%; height: 54px; font-size: 1.05rem; font-weight: 600; }
+  .pay-in .note { margin: 0 0 14px; }
+  dialog.pay.full { width: 100vw; height: 100vh; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  dialog.pay.full .pay-in { display: flex; flex-direction: column; padding: max(20px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); }
+  .pay-c { width: min(640px, 100%); margin: auto; }
+  .pay-back { align-self: flex-start; flex: none; padding: 8px 4px; border: 0; background: none; color: var(--muted); font: inherit;
+              font-size: var(--fs-sm); cursor: pointer; }
+  .pay-back:focus-visible { outline: 2px solid var(--focus); border-radius: 6px; }
+  .pay-c h2 { margin: 0 0 4px !important; font-size: clamp(1.5rem, 4vw, 2.1rem); text-align: center; }
+  .pay-c > .pay-sub { margin: 0 0 20px; text-align: center; color: var(--muted); overflow-wrap: anywhere; }
+  .pay-c .pay-lines { font-size: 1.05rem; }
+  .pay-c .pay-lines .tot { font-size: 1.5rem; }
+  .pay-c .pay-q { font-size: 1.1rem; text-align: center; margin: 0 0 12px; }
+  .pay-tips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .pay-tips.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 18px; }
+  .pay-tips button { display: grid; align-content: center; gap: 2px; min-height: 76px; padding: 8px; border: 1px solid var(--line-2); border-radius: 16px;
+                     background: var(--card); color: var(--ink); font: inherit; font-size: 1.3rem; font-weight: 650; cursor: pointer; }
+  .pay-tips.two button { min-height: 56px; font-size: 1.05rem; }
+  .pay-tips small { font-size: .95rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pay-tips button[aria-pressed="true"] { background: var(--cta-grad); color: #fff; border-color: transparent; }
+  .pay-tips button[aria-pressed="true"] small { color: rgba(255, 255, 255, .85); }
+  .pay-tips button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .pay-other { margin: 0 0 18px; }
+  .pay-other input { height: 58px; font-size: 1.5rem; font-weight: 650; padding-left: 36px !important; }
+  .pay-other .cof-money > i { font-size: 1.3rem; left: 14px; }
+  .pay-c .pay-go { height: 64px; font-size: 1.2rem; white-space: normal; line-height: 1.2; }
+  .pay-fine { margin: 12px 0 0; text-align: center; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; }
+  .pay-mark { display: grid; place-items: center; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%;
+              background: color-mix(in srgb, var(--ok) 16%, var(--card)); color: var(--ok); }
+  .pay-mark .ic { width: 44px; height: 44px; }
+  .pay-mark.no { background: color-mix(in srgb, var(--warn) 12%, var(--card)); color: var(--warn); }
+  .pay-mark.wait { background: var(--peri-pale); color: var(--periwinkle); }
+  .pay-sum { font-size: 1.25rem; font-weight: 600; text-align: center; margin: 0 0 8px; }
+  @media (max-width: 480px) {
+    .pay-in { padding: 18px 16px 20px; }
+    dialog.pay.full .pay-in { padding-left: 16px; padding-right: 16px; }
+    .pay-tips button { min-height: 66px; font-size: 1.15rem; }
+  }
   /* Appt. Book: a visit held for the client's card. */
   .dg-ev.held { border-left-style: dashed; }
   /* "Is this a no-show?": the grace minutes past the start, nobody checked in. */
@@ -5595,6 +5673,11 @@
   <div class="ad-acts" id="adActs"></div>
 </dialog>
 
+<!-- Checkout (ticket payments, 2026-12-04): the desk picks how the client is
+     paying, then hands over the iPad for the client to choose a tip and press
+     Pay. One window, redrawn per step by paintPay(). -->
+<dialog id="payDlg" class="pay" aria-labelledby="payTitle"><div class="pay-in" id="payIn"></div></dialog>
+
 <!-- Move an appointment to another day, time or stylist (2026-11-02): the
      way to move one that works everywhere, beside dragging it on the day. -->
 <dialog id="moveDlg" aria-labelledby="moveTitle">
@@ -7584,7 +7667,7 @@ function confirmTurnOff(a) {
 let mailLog = { rows: [], next: null, busy: false, kind: '', q: '' };
 /** Each kind of email by the automation that sends it, steps included. */
 // Guest emails the app sends that are not automations, so not in that list.
-const MAIL_OTHER_NAMES = { hold_released: { name: 'Card Not Saved in Time', icon: 'mail' } };
+const MAIL_OTHER_NAMES = { hold_released: { name: 'Card Not Saved in Time', icon: 'mail' }, receipt: { name: 'Payment Receipt', icon: 'card' } };
 function mailNames() {
   const names = { ...MAIL_OTHER_NAMES };
   for (const a of automations()) {
@@ -11074,12 +11157,17 @@ async function openTicket(ref, seed = null) {
   deskCards.clear();
   priceEdit = null;
   svcEdit = null;
+  tktPay = null;
+  payRefund = null;
+  payNote = null;
   paintTicket(seed || { ref, guestName: '', status: 'booked', loading: true });
   openDialog($('apptDlg'));
   if (dgDemo && seed) return;
   try {
-    const t = await api(`/api/staff/appointment?ref=${encodeURIComponent(ref)}`);
-    if (seq === ticketSeq && $('apptDlg').open) paintTicket(t);
+    const [t, co] = await Promise.all([api(`/api/staff/appointment?ref=${encodeURIComponent(ref)}`), loadCheckout(ref)]);
+    if (seq !== ticketSeq || !$('apptDlg').open) return;
+    tktPay = co;
+    paintTicket(t);
   } catch (err) {
     if (seq !== ticketSeq || err.message === 'signed out') return;
     // With the day's copy on screen the ticket is still useful; with nothing,
@@ -11192,7 +11280,7 @@ async function saveServices() {
       body: JSON.stringify({ ref: a.ref, action: 'services', services: svcDraft.map((x) => x.slug) }),
     });
     svcEdit = null;
-    if ($('apptDlg').open && apptOpen?.ref === a.ref) paintTicket(t);
+    if ($('apptDlg').open && apptOpen?.ref === a.ref) { paintTicket(t); refreshCheckout(a.ref); }
     toast(`Services saved. The visit now runs ${t.time} to ${t.endTime}.`);
     if ($('personDlg').open && person) reloadPerson();
     if (page === 'appointments') refreshDiary();
@@ -11219,7 +11307,9 @@ $('apptDlg').addEventListener('change', (e) => {
   $('adLines').innerHTML = ticketLines(apptOpen);
   $('tsAdd')?.focus();
 });
-const canPrice = () => Boolean(me?.user?.canAdmin || me?.user?.canManageTeam);
+// With checkout on, a stylist prices their own ticket before taking payment
+// (Luis, 2026-12-03); the server keeps them to their own chair.
+const canPrice = () => Boolean(me?.user?.canAdmin || me?.user?.canManageTeam || tktPay?.canEditTicket);
 /** "$77", "77.5", "1,200" -> cents; '' -> null; anything else -> NaN. */
 function centsOf(v) {
   const t = String(v || '').replace(/[$,\s]/g, '');
@@ -11260,7 +11350,7 @@ async function savePrice() {
       body: JSON.stringify(isTotal ? { ref: a.ref, action: 'price', total: cents[0] } : { ref: a.ref, action: 'price', prices: cents }),
     });
     priceEdit = null;
-    if ($('apptDlg').open && apptOpen?.ref === a.ref) paintTicket(t);
+    if ($('apptDlg').open && apptOpen?.ref === a.ref) { paintTicket(t); refreshCheckout(a.ref); }
     toast('Price saved.');
     if ($('personDlg').open && person) reloadPerson();
     if (page === 'appointments') refreshDiary();
@@ -11319,14 +11409,14 @@ function ticketPayment(a) {
         // Looked up once, then the section is drawn again with it.
         deskCardFor(a.contactId).then((r) => {
           tktCards.set(a.contactId, r);
-          if ($('apptDlg').open && apptOpen?.ref === a.ref) $('adPay').innerHTML = ticketPayment(apptOpen);
+          if ($('apptDlg').open && apptOpen?.ref === a.ref) paintPaySection(apptOpen);
         }).catch(() => {});
         return `${head}${skeleton(1)}`;
       }
       // The words the client agrees to come from the loaded policy.
       if (info.card && !moneyCfg) {
         loadMoneyCfg().then(() => {
-          if ($('apptDlg').open && apptOpen?.ref === a.ref && moneyCfg) $('adPay').innerHTML = ticketPayment(apptOpen);
+          if ($('apptDlg').open && apptOpen?.ref === a.ref && moneyCfg) paintPaySection(apptOpen);
         }).catch(() => {});
         return `${head}${skeleton(1)}`;
       }
@@ -11387,9 +11477,437 @@ $('adPay').addEventListener('click', async (e) => {
     if (err.code === 'NO_SAVED_CARD' || err.code === 'HOLD_RELEASED') {
       // Drawn again as it now is, with the reason under it.
       try { const t = await api(`/api/staff/appointment?ref=${encodeURIComponent(a.ref)}`); if (apptOpen?.ref === a.ref) paintTicket(t); } catch { /* the toast says it */ }
-    } else if (apptOpen?.ref === a.ref) $('adPay').innerHTML = ticketPayment(apptOpen);
+    } else if (apptOpen?.ref === a.ref) paintPaySection(apptOpen);
     if ($('tpayNote')) note($('tpayNote'), err.message); else toast(err.message, 'bad');
   }
+});
+
+// ── payment on the ticket (2026-12-04) ────────────────────────────────────
+//
+// GET /api/staff/checkout says how a visit stands with payment, and all the
+// rules with it: what can be paid, how, why not, and who may refund. With
+// the salon's switch off it answers { on: false } and the ticket reads as it
+// did before. Nothing here works out money except adding the tip on screen;
+// the server refuses a total that is not its own.
+let tktPay = null;      // the open ticket's checkout, or null while it is not known
+let payRefund = null;   // { id, step: 'amount' | 'confirm', cents, text, shown }
+let payNote = null;     // { id, text, kind }, said under that payment
+let payBusy = false;
+
+/** How a visit stands with payment; null if it could not be read, and the ticket then offers no payment. */
+async function loadCheckout(ref) {
+  try { return await api(`/api/staff/checkout?ref=${encodeURIComponent(ref)}`); } catch (err) {
+    if (err.message === 'signed out') throw err;
+    return null;
+  }
+}
+async function refreshCheckout(ref) {
+  const co = await loadCheckout(ref).catch(() => null);
+  if (!co || apptOpen?.ref !== ref) return;
+  tktPay = co;
+  if ($('apptDlg').open) paintTicket(apptOpen);
+}
+
+const PAY_STATUS = { charging: ['pending', 'Going through'], paid: ['ok', 'Paid'], failed: ['warn', 'Not taken'],
+  requires_action: ['warn', 'Not taken'], refunded: ['', 'Refunded'], disputed: ['warn', 'Disputed'], dispute_lost: ['warn', 'Dispute lost'] };
+
+/** "Visa •••• 4242", "Cash", "Card, outside the app". */
+function payWay(p) {
+  return p.method === 'card' ? cardLabel(p.card) : p.method === 'cash' ? 'Cash' : 'Card, outside the app';
+}
+
+/** The refund of one payment, as a fee's is made: an amount, then a yes. */
+function payRefundPanel(p) {
+  if (!payRefund || payRefund.id !== p.id) return '';
+  const left = p.totalCents - p.refundedCents;
+  const busy = payBusy ? ' disabled' : '';
+  const byHand = p.method === 'card' ? '' : '<p class="small">Give the money back yourself. This only records it.</p>';
+  if (payRefund.step === 'confirm') {
+    return `<div class="fee-ref"><p><b>Refund ${esc(finMoney(payRefund.cents))}?</b></p>${byHand}
+      <div class="cof-acts"><button type="button" class="btn quiet sm" data-vp="refund-back"${busy}>Back</button>
+        <button type="button" class="btn sm" data-vp="refund-go"${busy}>Refund</button></div></div>`;
+  }
+  return `<div class="fee-ref">${byHand}
+    <label><span>Amount to refund</span><span class="cof-money"><i aria-hidden="true">$</i><input data-vp-amt inputmode="decimal" autocomplete="off" value="${esc(payRefund.text || '')}"></span>
+      <small class="cof-hint">Up to ${esc(finMoney(left))}.</small></label>
+    <div class="cof-acts"><button type="button" class="btn quiet sm" data-vp="refund-cancel">Cancel</button>
+      <button type="button" class="btn sm" data-vp="refund-next">Next</button></div></div>`;
+}
+
+/** One payment, or one try that took nothing. */
+function paymentRow(p, canRefund) {
+  const [cls, label] = PAY_STATUS[p.status] || ['', p.status];
+  const tried = p.status === 'failed' || p.status === 'requires_action';
+  const said = payNote?.id === p.id ? payNote : null;
+  const acts = [];
+  if (p.status === 'charging') acts.push(`<button type="button" class="btn quiet sm" data-vp="check"${payBusy ? ' disabled' : ''}>Check again</button>`);
+  if (canRefund && p.status === 'paid' && p.refundedCents < p.totalCents && payRefund?.id !== p.id) {
+    acts.push('<button type="button" class="btn quiet sm" data-vp="refund">Refund</button>');
+  }
+  const bits = [`<small><span>Services</span> ${esc(finMoney(p.serviceCents))} · <span>Tip</span> ${esc(finMoney(p.tipCents))}</small>`];
+  if (p.keptBy) bits.push(`<small>${p.keptBy === 'salon' ? 'The salon kept it' : 'The stylist kept it'}</small>`);
+  if (p.at) bits.push(`<small data-no-i18n>${esc([p.by, fmtWhen(p.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })].filter(Boolean).join(' · '))}</small>`);
+  if (p.receiptSentAt) bits.push('<small>Receipt emailed</small>');
+  return `<div class="vp${tried ? ' tried' : ''}" data-vp-id="${esc(p.id)}">
+    <div class="vp-top"><span><b>${esc(payWay(p))}</b>${bits.join('')}</span>
+      <span class="vp-amt"><b>${esc(finMoney(p.totalCents))}</b><span class="chip ${cls}">${esc(label)}</span>
+        ${p.refundedCents ? `<small>${esc(finMoney(p.refundedCents))} refunded</small>` : ''}</span></div>
+    ${p.error ? `<p class="vp-why">${esc(p.error)}</p>` : ''}
+    ${p.status === 'charging' ? '<p class="vp-why">Waiting for Stripe’s answer. Do not take another payment until it is known.</p>' : ''}
+    ${said ? `<p class="note ${said.kind}">${esc(said.text)}</p>` : ''}
+    ${payRefundPanel(p)}
+    ${acts.length ? `<div class="vp-acts">${acts.join('')}</div>` : ''}
+  </div>`;
+}
+
+/** The ticket's Payment section: what is owed or paid, and every try. Empty with checkout off and nothing ever paid. */
+function ticketMoney(a) {
+  const co = tktPay?.ref === a.ref ? tktPay : null;
+  if (!co || (!co.on && !co.payments?.length)) return '';
+  const unpaid = !co.payment && co.payments[0]?.status !== 'refunded' && co.payments[0]?.status !== 'dispute_lost';
+  // Why it cannot be paid for is said only where somebody might expect to:
+  // not on a visit still days away, nor on one that was called off.
+  const why = unpaid && co.why && !['TOO_EARLY', 'VISIT_STATUS', 'AWAITING_CARD'].includes(co.why.code) ? `<p class="tkt-hint">${esc(co.why.message)}</p>` : '';
+  const none = unpaid && co.on ? `<div class="vp-none"><div class="tkt-pay"><span>Status</span><span class="chip">Not paid yet</span></div>${why}</div>` : '';
+  return none + co.payments.map((p) => paymentRow(p, co.canRefund)).join('');
+}
+
+/** Payment's whole section: the money, then the card and fee line it always had. */
+function paintPaySection(a) {
+  const money = ticketMoney(a);
+  const st = a.payment?.status;
+  const rest = money && (!st || st === 'not_tracked') ? '' : ticketPayment(a);
+  $('adPay').innerHTML = money + (money && rest ? `<div style="margin-top:10px">${rest}</div>` : rest);
+}
+
+async function payPost(payload) {
+  return api('/api/staff/checkout', { method: 'POST', body: JSON.stringify(payload) });
+}
+/** The ticket and its payments read again, after something changed them. */
+async function reloadTicket(ref) {
+  const [t, co] = await Promise.all([api(`/api/staff/appointment?ref=${encodeURIComponent(ref)}`).catch(() => null), loadCheckout(ref).catch(() => null)]);
+  if (apptOpen?.ref !== ref || !$('apptDlg').open) return;
+  if (co) tktPay = co;
+  paintTicket(t || apptOpen);
+  if ($('personDlg').open && person) reloadPerson();
+  if (page === 'appointments') refreshDiary();
+}
+
+$('adPay').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-vp]');
+  if (!b || b.disabled || !apptOpen || !tktPay || payBusy) return;
+  const a = apptOpen;
+  const p = tktPay.payments.find((x) => x.id === b.closest('[data-vp-id]').dataset.vpId);
+  if (!p) return;
+  const act = b.dataset.vp;
+  const again = () => paintPaySection(a);
+  if (act === 'refund') { payRefund = { id: p.id, step: 'amount', text: '' }; payNote = null; again(); $('adPay').querySelector('[data-vp-amt]')?.focus(); return; }
+  if (act === 'refund-cancel') { payRefund = null; payNote = null; again(); return; }
+  if (act === 'refund-back') { payRefund = { ...payRefund, step: 'amount' }; again(); return; }
+  if (act === 'refund-next') {
+    const text = b.closest('.fee-ref').querySelector('[data-vp-amt]').value;
+    const cents = dollarsToCents(text);
+    const left = p.totalCents - p.refundedCents;
+    const bad = !cents || Number.isNaN(cents) || cents > left;
+    payNote = bad ? { id: p.id, text: `Type an amount from $0.01 to ${finMoney(left)}.`, kind: 'bad' } : null;
+    // What the screen showed as refunded when the amount was chosen goes with
+    // it, so the same refund pressed twice is refused, never made twice.
+    payRefund = bad ? { ...payRefund, text } : { id: p.id, step: 'confirm', cents, text, shown: p.refundedCents };
+    again();
+    return;
+  }
+  payBusy = true;
+  again();
+  try {
+    if (act === 'check') {
+      const r = await payPost({ ref: a.ref, action: 'check' });
+      payNote = r.payment?.status === 'charging' ? { id: p.id, text: 'Still going through. Check again in a minute.', kind: '' } : null;
+    } else if (act === 'refund-go') {
+      await payPost({ ref: a.ref, action: 'refund', payment: p.id, amountCents: payRefund.cents, expectedRefundedCents: payRefund.shown });
+      payRefund = null;
+      payNote = { id: p.id, text: 'Refunded.', kind: 'good' };
+    }
+  } catch (err) {
+    if (err.message === 'signed out') { payBusy = false; return; }
+    payNote = { id: p.id, text: err.code === 'REFUND_DONE' ? 'That refund already went through.' : err.message, kind: err.code === 'REFUND_DONE' ? 'good' : 'bad' };
+    // A lost answer keeps the amount, to press again safely; anything else starts over from what is true now.
+    if (err.status !== 502) payRefund = null;
+  }
+  payBusy = false;
+  await reloadTicket(a.ref);
+});
+
+// ── the checkout window ───────────────────────────────────────────────────
+//
+//   staff   what is owed and how the client is paying
+//   client  the iPad, handed over: the services, a tip, the total, one button
+//   take    cash or a card taken elsewhere: the desk says it has the money
+//   busy    sent, waiting for the answer
+//   result  paid, refused, still going through, or no answer
+//
+// `requestId` is the press. One is made each time a total is shown, so a
+// press sent twice (a double tap, or again after a lost answer) is the same
+// payment to the server.
+let pay = null;   // { co, step, way: 'visit' | 'client' | 'cash' | 'outside_card', keptBy, pick, other, tip, requestId, note, payment, said }
+
+/** The client's hands are on it, or money is moving: nothing but its own buttons closes it. */
+function payLocked() { return Boolean(pay) && (pay.step === 'client' || pay.step === 'busy'); }
+
+/** The tip chosen, in cents: null for nothing chosen yet, NaN for something that is not an amount. */
+function tipCents(pick, co, other) {
+  if (!pick) return null;
+  if (pick === 'none') return 0;
+  if (pick === 'other') return dollarsToCents(other);
+  return co.tipChoices.find((t) => String(t.pct) === pick)?.cents ?? null;
+}
+
+/** What is sent: the total the client was shown, and for a card their yes to it. */
+function payBody(p) {
+  const card = p.co.cards.find((c) => c.card === p.way);
+  return {
+    ref: p.co.ref, action: 'pay', requestId: p.requestId, tipCents: p.tip, totalCents: p.co.serviceCents + p.tip,
+    ...(card ? { method: 'card', card: card.card, last4: card.last4, authorized: true } : { method: p.way, keptBy: p.keptBy }),
+  };
+}
+const payCard = () => pay.co.cards.find((c) => c.card === pay.way);
+const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || '';
+
+function openCheckout(co) {
+  const first = co.methods.card.ok ? co.cards[0].card : null;
+  pay = { co, step: 'staff', way: first, keptBy: null, pick: null, other: '', tip: null, requestId: null, note: null, payment: null };
+  paintPay();
+  openDialog($('payDlg'));
+}
+
+/** The client's screen, with a fresh request for the total now on it. */
+function showClient(noteText = null) {
+  pay.step = 'client';
+  pay.pick = null;
+  pay.other = '';
+  pay.tip = null;
+  pay.note = noteText;
+  pay.requestId = crypto.randomUUID();
+  paintPay();
+}
+
+function payLinesHtml(co, tip = null) {
+  const dash = '<span class="muted">–</span>';
+  return `<div class="pay-lines">${co.lines.map((l) => `<div><span data-no-i18n>${esc(l.name)}</span><b>${l.priceCents == null ? dash : esc(finMoney(l.priceCents))}</b></div>`).join('')}
+    ${tip == null ? '' : `<div><span>Tip</span><b>${esc(finMoney(tip))}</b></div>`}
+    <div class="tot"><span>Total</span><b id="payTot">${co.serviceCents == null ? dash : esc(finMoney(co.serviceCents + (tip || 0)))}</b></div></div>`;
+}
+
+function payStaffHtml() {
+  const { co } = pay;
+  const way = (id, title, sub, ok) => `<label class="pay-way"><input type="radio" name="payWay" value="${id}"${pay.way === id ? ' checked' : ''}${ok ? '' : ' disabled'}>
+    <span>${title}<small>${sub}</small></span></label>`;
+  const cardWhy = co.methods.card.why?.message || '';
+  const hourly = co.lines.some((l) => l.perHour);
+  const kept = pay.way === 'cash' || pay.way === 'outside_card';
+  return `<div class="pay-h"><span><h2 id="payTitle">Checkout</h2><small data-no-i18n>${esc([co.client, co.stylist].filter(Boolean).join(' · '))}</small></span>
+      <button type="button" class="iconbtn lg" data-pay="close" aria-label="Close">${ic('x')}</button></div>
+    ${pay.note ? `<p class="note bad" role="alert">${esc(pay.note)}</p>` : ''}
+    ${payLinesHtml(co)}
+    ${hourly ? '<p class="note">A service here is priced per hour. Check that its price is the final amount before taking payment.</p>' : ''}
+    ${co.canPay ? `<p class="pay-q" id="payQ">How is the client paying?</p>
+    <fieldset class="pay-ways" aria-labelledby="payQ">
+      ${co.cards.map((c) => way(c.card, esc(cardLabel(c)), 'Card on file', co.methods.card.ok)).join('')}
+      ${co.cards.length && co.methods.card.ok ? '' : way('card', 'Card on file', esc(cardWhy), false)}
+      ${way('cash', 'Cash', 'Recorded here, not charged', co.methods.cash.ok)}
+      ${way('outside_card', 'Card, outside the app', 'Taken on another card reader. Recorded here, not charged', co.methods.outside_card.ok)}
+    </fieldset>
+    ${kept ? `<div class="pay-kept"><p class="pay-q">Who is keeping the money?</p><div class="seg" role="group" aria-label="Who is keeping the money?">
+      <button type="button" data-kept="salon" aria-pressed="${pay.keptBy === 'salon'}">The salon</button>
+      <button type="button" data-kept="stylist" aria-pressed="${pay.keptBy === 'stylist'}">The stylist</button></div></div>` : ''}
+    <button type="button" class="btn pay-go" data-pay="show"${pay.way && (!kept || pay.keptBy) ? '' : ' disabled'}>Show the client the total</button>`
+    : `<p class="note bad">${esc(co.why?.message || 'This visit cannot be paid for now.')}</p>
+      ${co.why?.code === 'NOT_PRICED' && canPrice() ? '<button type="button" class="btn pay-go" data-pay="price">Add the prices</button>' : ''}`}`;
+}
+
+function payClientHtml() {
+  const { co } = pay;
+  const tip = tipCents(pay.pick, co, pay.other);
+  const ok = Number.isInteger(tip) && co.serviceCents + tip > 0;
+  const total = finMoney(co.serviceCents + (ok ? tip : 0));
+  const card = payCard();
+  const t = (id, big, small) => `<button type="button" data-tip="${id}" aria-pressed="${pay.pick === id}">${big}${small ? `<small>${small}</small>` : ''}</button>`;
+  const name = firstName(co.client);
+  return `<button type="button" class="pay-back" data-pay="back">Back to staff</button>
+    <div class="pay-c"><h2 id="payTitle">Your visit today</h2>
+    <p class="pay-sub" data-no-i18n>${esc([me.salon.name, name].filter(Boolean).join(' · '))}</p>
+    ${pay.note ? `<p class="note" role="alert">${esc(pay.note)}</p>` : ''}
+    ${payLinesHtml(co, ok ? tip : 0)}
+    <p class="pay-q">Would you like to add a tip?</p>
+    ${co.tipChoices.length ? `<div class="pay-tips">${co.tipChoices.map((x) => t(String(x.pct), `${x.pct}%`, esc(finMoney(x.cents)))).join('')}</div>` : ''}
+    <div class="pay-tips two">${t('other', 'Other amount')}${t('none', 'No tip')}</div>
+    ${pay.pick === 'other' ? `<label class="pay-other"><span>Tip amount</span><span class="cof-money"><i aria-hidden="true">$</i><input id="payOther" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(pay.other)}"></span></label>` : ''}
+    <button type="button" class="btn pay-go" data-pay="${card ? 'pay' : 'take'}"${ok ? '' : ' disabled'}>${
+      !ok ? 'Choose a tip to continue' : card ? `Pay ${esc(total)} with ${esc(cardLabel(card))}` : `Continue with ${esc(total)}`}</button>
+    ${card ? '<p class="pay-fine">Pressing Pay approves this one payment on your card.</p>' : ''}</div>`;
+}
+
+function payTakeHtml() {
+  const total = finMoney(pay.co.serviceCents + pay.tip);
+  return `<div class="pay-h"><span><h2 id="payTitle">${pay.way === 'cash' ? 'Take the cash' : 'Charge the card on your reader'}</h2>
+      <small data-no-i18n>${esc(pay.co.client || '')}</small></span>
+      <button type="button" class="iconbtn lg" data-pay="close" aria-label="Close">${ic('x')}</button></div>
+    ${payLinesHtml(pay.co, pay.tip)}
+    <p class="note">${pay.keptBy === 'salon' ? 'The salon is keeping it.' : 'The stylist is keeping it.'} Record it once you have the money.</p>
+    <button type="button" class="btn pay-go" data-pay="pay">I have ${esc(total)}. Record the payment</button>
+    <button type="button" class="prd-alt" style="display:block;margin:12px auto 0" data-pay="staff">Back</button>`;
+}
+
+function payResultHtml() {
+  const p = pay.payment;
+  const { co } = pay;
+  const end = (label, act, quiet) => `<button type="button" class="btn ${quiet ? 'quiet ' : ''}pay-go" data-pay="${act}"${quiet ? ' style="margin-top:10px"' : ''}>${label}</button>`;
+  if (pay.step === 'busy') {
+    return `<div class="pay-c"><span class="pay-mark wait">${ic('card')}</span><h2 id="payTitle" role="status">${pay.way === 'cash' || pay.way === 'outside_card' ? 'Recording the payment…' : 'Paying…'}</h2>
+      <p class="pay-sub">Please keep this screen open.</p></div>`;
+  }
+  if (pay.said === 'paid') {
+    const name = firstName(co.client);
+    return `<div class="pay-c"><span class="pay-mark">${ic('check')}</span><h2 id="payTitle" role="status">Thank you!</h2>
+      <p class="pay-sub" data-no-i18n>${esc(name)}</p>
+      <p class="pay-sum">${esc(finMoney(p.totalCents))} · ${esc(payWay(p))}</p>
+      <p class="pay-fine" style="margin:0 0 22px">${co.email ? 'Your receipt is on its way to your email.' : 'There is no email on file, so no receipt was sent.'}</p>
+      ${end('Done', 'close')}</div>`;
+  }
+  if (pay.said === 'charging' || pay.said === 'lost') {
+    return `<div class="pay-c"><span class="pay-mark wait">${ic('card')}</span><h2 id="payTitle" role="status">We are still waiting for an answer</h2>
+      <p class="pay-sub">Do not pay again yet. Press Check to see if it went through.</p>
+      ${pay.note ? `<p class="note bad" role="alert">${esc(pay.note)}</p>` : ''}
+      ${end('Check', 'check')}${end('Back to the ticket', 'close', true)}</div>`;
+  }
+  return `<div class="pay-c"><span class="pay-mark no">${ic('x')}</span><h2 id="payTitle" role="status">The payment did not go through</h2>
+      <p class="pay-sub">${esc(p?.error || 'The card was not charged.')}</p>
+      ${end('Choose another way to pay', 'retry')}${end('Back to the ticket', 'close', true)}</div>`;
+}
+
+function paintPay() {
+  const full = pay.step === 'client' || pay.step === 'busy' || pay.step === 'result';
+  $('payDlg').classList.toggle('full', full);
+  $('payIn').innerHTML = pay.step === 'staff' ? payStaffHtml() : pay.step === 'client' ? payClientHtml()
+    : pay.step === 'take' ? payTakeHtml() : payResultHtml();
+}
+/** Redraws keeping the finger's place: the button pressed keeps the focus. */
+function repaintPay(selector) {
+  paintPay();
+  if (selector) $('payIn').querySelector(selector)?.focus();
+}
+
+/**
+ * Sends the payment, or the same one again after an answer that never came
+ * (the server knows the request and answers for the first). Only a refusal
+ * the server says it wrote down goes back for a fresh total.
+ */
+async function sendPay() {
+  pay.step = 'busy';
+  pay.note = null;
+  paintPay();
+  const mine = pay;
+  try {
+    const r = await payPost(payBody(pay));
+    if (pay !== mine) return;
+    pay.payment = r.payment;
+    pay.said = r.ok || r.payment.status === 'paid' ? 'paid' : r.payment.status === 'charging' ? 'charging' : 'refused';
+    pay.step = 'result';
+    paintPay();
+  } catch (err) {
+    if (pay !== mine) return;
+    if (err.message === 'signed out') { pay = null; closeDialog($('payDlg')); return; }
+    // Refused before any money moved: 4xx with a reason. Anything else may
+    // have gone through, so it is asked about and never sent as a new one.
+    if (!(err.status >= 400 && err.status < 500)) { pay.said = 'lost'; pay.step = 'result'; paintPay(); return; }
+    const co = await loadCheckout(pay.co.ref).catch(() => null);
+    if (pay !== mine) return;
+    if (co) pay.co = co;
+    if (co?.payment?.status === 'paid') { pay.payment = co.payment; pay.said = 'paid'; pay.step = 'result'; paintPay(); return; }
+    if (co?.canPay && (err.code === 'TOTAL_CHANGED' || err.code === 'CARD_CHANGED')) { showClient(err.message); return; }
+    pay.step = 'staff';
+    pay.note = err.message;
+    if (!pay.co.methods.card.ok && payCard()) pay.way = null;
+    paintPay();
+  }
+}
+
+/** What became of a payment nobody heard back about. */
+async function checkPay() {
+  if (pay.said === 'lost') return sendPay();
+  pay.step = 'busy';
+  paintPay();
+  const mine = pay;
+  let r = null;
+  try { r = await payPost({ ref: pay.co.ref, action: 'check' }); } catch (err) { if (err.message === 'signed out') return undefined; pay.note = err.message; }
+  if (pay !== mine) return undefined;
+  if (r) {
+    pay.payment = r.payment || pay.payment;
+    const st = pay.payment?.status;
+    pay.said = st === 'paid' ? 'paid' : st === 'charging' ? 'charging' : 'refused';
+    pay.note = st === 'charging' ? 'Still going through. Check again in a minute.' : null;
+  }
+  pay.step = 'result';
+  paintPay();
+  return undefined;
+}
+
+function closePay() {
+  const ref = pay?.co.ref;
+  pay = null;
+  closeDialog($('payDlg'));
+  if (ref) reloadTicket(ref);
+}
+
+$('payIn').addEventListener('click', async (e) => {
+  if (!pay) return;
+  const tip = e.target.closest('[data-tip]');
+  if (tip) { pay.pick = tip.dataset.tip; repaintPay(pay.pick === 'other' ? '#payOther' : `[data-tip="${pay.pick}"]`); return; }
+  const kept = e.target.closest('[data-kept]');
+  if (kept) { pay.keptBy = kept.dataset.kept; repaintPay(`[data-kept="${pay.keptBy}"]`); return; }
+  const b = e.target.closest('button[data-pay]');
+  if (!b || b.disabled) return;
+  const act = b.dataset.pay;
+  if (act === 'close') { closePay(); return; }
+  if (act === 'show') { showClient(); return; }
+  if (act === 'back' || act === 'staff') { pay.step = 'staff'; pay.note = null; paintPay(); return; }
+  if (act === 'price') { pay = null; closeDialog($('payDlg')); priceEdit = apptOpen.ref; svcEdit = null; paintTicket(apptOpen); priceBoxes()[0]?.focus(); return; }
+  if (act === 'check') { checkPay(); return; }
+  if (act === 'take') { pay.tip = tipCents(pay.pick, pay.co, pay.other); pay.step = 'take'; paintPay(); return; }
+  if (act === 'pay') { if (payCard()) pay.tip = tipCents(pay.pick, pay.co, pay.other); sendPay(); return; }
+  if (act === 'retry') {
+    b.disabled = true;
+    const mine = pay;
+    const co = await loadCheckout(pay.co.ref).catch(() => null);
+    if (pay !== mine) return;
+    if (co) pay.co = co;
+    pay.step = 'staff';
+    pay.note = null;
+    paintPay();
+  }
+});
+$('payIn').addEventListener('change', (e) => {
+  if (!pay || e.target.name !== 'payWay') return;
+  pay.way = e.target.value;
+  if (payCard()) pay.keptBy = null;
+  repaintPay(`input[name="payWay"][value="${pay.way}"]`);
+});
+$('payIn').addEventListener('input', (e) => {
+  if (!pay || e.target.id !== 'payOther') return;
+  pay.other = e.target.value;
+  const at = e.target.selectionStart;
+  repaintPay('#payOther');
+  $('payOther').setSelectionRange(at, at);
+});
+// Before the listeners every dialog gets (Esc closes): not while it is locked.
+$('payDlg').addEventListener('cancel', (e) => {
+  if (payLocked()) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (pay) { e.preventDefault(); e.stopImmediatePropagation(); closePay(); }
+}, true);
+$('payDlg').addEventListener('keydown', (e) => { if (e.key === 'Escape' && payLocked()) e.preventDefault(); });
+$('payDlg').addEventListener('close', () => {
+  // A browser that closes on a second Esc whatever the page says.
+  if (payLocked()) $('payDlg').showModal();
+  else if (pay) closePay();
 });
 
 function paintTicket(a) {
@@ -11425,43 +11943,53 @@ function paintTicket(a) {
   if (priceEdit && priceEdit !== a.ref) priceEdit = null;
   $('adLines').innerHTML = ticketLines(a);
   if (svcEdit && svcEdit !== a.ref) svcEdit = null;
-  $('adPriceEd').innerHTML = a.loading || svcEdit === a.ref ? '' : [
+  // Paid, or a payment going through: the server keeps the ticket as it was
+  // paid for, so the buttons it would refuse are not offered.
+  const co = tktPay?.ref === a.ref ? tktPay : null;
+  const paid = Boolean(co?.payment);
+  $('adPriceEd').innerHTML = a.loading || svcEdit === a.ref || paid ? '' : [
     canPrice() && priceEdit !== a.ref
       ? `<button type="button" class="px-pen" data-tp="edit" aria-label="Edit the price" title="Edit the price">${ic('edit')}</button>` : '',
     a.status === 'booked' && priceEdit !== a.ref
       ? `<button type="button" class="btn quiet sm tkt-svcbtn" data-ts="edit" title="Add, remove or change the services on this visit">${ic('plus')}Edit services</button>` : '',
   ].join('');
-  $('adPay').innerHTML = ticketPayment(a);
+  paintPaySection(a);
   const b = (act, label, cls = 'quiet') => `<button type="button" class="btn ${cls} sm" data-ad="${act}">${esc(label)}</button>`;
   if (a.loading) { for (const id of ['adMini', 'adActs']) $(id).innerHTML = ''; $('adDiv').hidden = true; return; }
   // The one main action, at the right end of the small buttons' row: Check
-  // in, then Done once they are in; Reopen for a cancelled visit.
+  // in, then Done once they are in; Reopen for a cancelled visit. With
+  // payment taken in the app, Checkout comes between being in and Done.
   const cta = (act, label, icon) => `<button type="button" class="btn sm tkt-main" data-ad="${act}">${ic(icon)}${esc(label)}</button>`;
+  const due = Boolean(co?.on) && !paid && !co.payments.some((p) => p.status === 'refunded' || p.status === 'dispute_lost');
   const main = a.status === 'booked'
-    ? (a.checkedInAt ? cta('complete', 'Done', 'check') : cta('check_in', 'Check in', 'user-check'))
+    ? (!a.checkedInAt ? cta('check_in', 'Check in', 'user-check')
+      : due ? cta('checkout', 'Checkout', 'card') : cta('complete', 'Done', 'check'))
     : a.status === 'cancelled' ? cta('reopen', 'Reopen', 'calendar') : '';
   const mini = [];
   if (a.status === 'booked') {
-    mini.push(b('no_show', 'No Show'));
     // Cancelling is ordinary: the guest called off and the slot goes back on
     // sale. It is kept well apart from deleting, which leaves nothing.
-    mini.push(b('cancel', 'Cancel Appt.'));
-    mini.push(b('move', 'Move Appt.'));
-    if (a.checkedInAt) mini.push(b('undo_check_in', 'Undo check-in'));
+    if (!paid) { mini.push(b('no_show', 'No Show')); mini.push(b('cancel', 'Cancel Appt.')); mini.push(b('move', 'Move Appt.')); }
+    if (a.checkedInAt && !paid) mini.push(b('undo_check_in', 'Undo check-in'));
+    if (a.checkedInAt && due) mini.push(b('complete', 'Done'));
   }
+  // Marked done first, and paid for after.
+  if (a.status === 'completed' && due && co.canPay) mini.push(b('checkout', 'Checkout'));
   // "Is this a no-show?" (Luis, 2026-12-01), over the buttons that answer it.
   const late = mayBeNoShow(a, Date.now(), diaryNoShowAfter)
     ? '<p class="note bad" style="flex-basis:100%;margin:0 0 6px">Not checked in yet, past the grace minutes. Mark a no-show if they did not come.</p>' : '';
   $('adMini').innerHTML = late + mini.join('') + main;
   $('adDiv').hidden = !mini.length && !main;
   // Last, bottom left, as words: the one action here that cannot be undone.
-  $('adActs').innerHTML = me?.user?.canAdmin ? '<button type="button" class="ad-del" data-ad="delete">Delete Ticket</button>' : '';
+  $('adActs').innerHTML = me?.user?.canAdmin && !paid ? '<button type="button" class="ad-del" data-ad="delete">Delete Ticket</button>' : '';
 }
 $('adClose').onclick = () => closeDialog($('apptDlg'));
 $('apptDlg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-ad]');
   if (!btn || !apptOpen) return;
   const a = apptOpen;
+  // Over the ticket, which is what it comes back to.
+  if (btn.dataset.ad === 'checkout') { if (tktPay?.ref === a.ref) openCheckout(tktPay); return; }
   closeDialog($('apptDlg'));
   // Opened from this client's own profile: closing the ticket is the way back.
   const fromPerson = $('personDlg').open && person && String(person.contact.id) === String(a.contactId);
