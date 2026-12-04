@@ -16,7 +16,8 @@ import { assertClientInChair, chairOf, clientInChairSql, seesAll } from '../../_
 import { query } from '../../_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional } from '../../_lib/google-busy.js';
 import {
-  HOLD_RELEASED_KIND, INVITE_KIND, INVITE_REMINDER_KIND, MESSAGE_KINDS, automationOn, previewHoldReleased, previewInvite,
+  HOLD_RELEASED_KIND, INVITE_KIND, INVITE_REMINDER_KIND, MESSAGE_KINDS, RECEIPT_KIND, automationOn, previewHoldReleased, previewInvite,
+  previewReceipt,
   previewMessage, previewStaffEmail,
 } from '../../_lib/email.js';
 import { inviteText } from '../../_lib/sms-notify.js';
@@ -199,6 +200,18 @@ export async function sentMessage(id, tenant) {
       // which is kept; the others' setup link never is.
       note: kept.stage === 'finish' ? null
         : 'Their setup link is not kept here, because anyone holding it could set up the account. The button stands in for it.',
+    };
+  }
+  // A receipt (Luis, 2026-12-01): from the figures it was sent with, which a
+  // later refund does not change.
+  if (r?.kind === RECEIPT_KIND) {
+    let kept = {};
+    try { kept = JSON.parse(r.body || '{}'); } catch { /* an unreadable row shows empty */ }
+    const out = previewReceipt(kept, tenant);
+    return {
+      kind: r.kind, sentAt: r.sent_at, toName: r.to_name || r.to_email,
+      to: r.to_name ? `${r.to_name} <${r.to_email}>` : r.to_email, ref: r.ref || null, ...out, subject: r.subject || out.subject,
+      status: r.status === 'failed' ? 'failed' : 'sent', error: r.status === 'failed' ? r.error || null : null,
     };
   }
   // The card-on-file "please book again" notice is not an automation, but it

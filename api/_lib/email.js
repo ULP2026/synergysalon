@@ -778,6 +778,78 @@ export function previewHoldReleased(appt, tenant = {}) {
 }
 
 /**
+ * The receipt for a visit paid for at checkout (Luis, 2026-12-01). Prices are
+ * in it whatever CLIENT_PRICES says: that keeps the menu out of booking
+ * emails, and this is what the client has just been charged. Not an
+ * automation and not switchable.
+ *
+ * Written from `facts`, kept on the log row, so it opens again as it was
+ * sent, whatever is refunded later: { name, stylist, at, lines: [{name,
+ * priceCents}], serviceCents, tipCents, paidWith }.
+ */
+export const RECEIPT_KIND = 'receipt';
+
+function receiptMessage(facts, shop) {
+  const money = (c) => `$${(c / 100).toFixed(2)}`;
+  const lines = Array.isArray(facts.lines) ? facts.lines : [];
+  const priced = lines.length > 0 && lines.every((l) => l.priceCents != null);
+  const total = money((facts.serviceCents || 0) + (facts.tipCents || 0));
+  return {
+    subject: `Your receipt from ${shop.name}: ${total}`,
+    content: {
+      heading: 'Thank you for your visit',
+      intro: `Hi ${first(facts.name)}, here is your receipt from ${shop.name}.`,
+      rows: [
+        [lines.length === 1 ? 'Service' : 'Services', lines.map((l) => (priced ? `${l.name} · ${money(l.priceCents)}` : l.name)).join('\n')],
+        // Booked before its services were itemized: only the whole was ever recorded.
+        ...(priced ? [] : [['Services total', money(facts.serviceCents || 0)]]),
+        ...(facts.tipCents ? [['Tip', money(facts.tipCents)]] : []),
+        ['Total paid', total],
+        ['Paid with', facts.paidWith],
+        ['With', facts.stylist],
+        ['Visit', prettyWhen(facts.at, shop.timezone)],
+      ],
+      footnote: shop.phone ? `Questions about this receipt? Call us at ${shop.phone} or reply to this email.` : 'Questions about this receipt? Reply to this email.',
+    },
+  };
+}
+
+/** Sends it and logs it, sent or refused. Throws when the provider refuses; the caller decides what that means. */
+export async function sendReceipt({ to, appointmentId, contactId, facts }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const { subject, content } = receiptMessage(facts, shop);
+  const log = async (status, error = null, providerId = null) => {
+    try {
+      const { rows } = await query(
+        `INSERT INTO message_sends (tenant_id, kind, appointment_id, to_name, to_email, subject, status, error, contact_id, body)
+         VALUES ($1::uuid, $2::text, $3::uuid, $4::text, $5::text, $6::text, $7::text, $8::text, $9::uuid, $10::text)
+         RETURNING id`,
+        [tenant.id, RECEIPT_KIND, appointmentId, facts.name || null, to, subject, status, error ? String(error).slice(0, 500) : null,
+          contactId || null, JSON.stringify(facts)]);
+      await keepProviderId(rows[0]?.id, providerId);
+    } catch (err) {
+      console.warn('message_sends insert failed', RECEIPT_KIND, err.message);
+    }
+  };
+  let out;
+  try {
+    out = await send(shop, to, subject, content);
+  } catch (err) {
+    await log('failed', err.message);
+    throw err;
+  }
+  if (out.sent) await log('sent', null, out.id);
+  return out;
+}
+
+/** The receipt as it was sent, for its window in Email History and on the client's Activity. */
+export function previewReceipt(facts, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const { subject, content } = receiptMessage(facts, shop);
+  return { from: fromFor(shop), replyTo: shop.replyTo || null, subject, html: layout(content, shop), text: plain(content, shop) };
+}
+
+/**
  * A stylist asked to be paid out (2026-11-04): to the salon's inbox (the
  * reply-to set in Settings, else the salon's email), so the owner knows to
  * look in Settings, Money. The app moves no money.

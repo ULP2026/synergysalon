@@ -125,6 +125,7 @@ export const EMAIL_KIND = {
   // Not an automation (card on file): the guest saved a card after their
   // held time was given back.
   hold_released: 'Please book again',
+  receipt: 'Receipt',
 };
 
 /**
@@ -150,6 +151,7 @@ export const AUTOMATION_NAME = {
   win_back: 'Lapsed Client Win-back',
   // Sent by the app on its own, though it is not a switch in Settings.
   hold_released: 'Card Not Saved in Time',
+  receipt: 'Payment Receipt',
   team_invite: 'Team Member Invitation',
   team_invite_reminder: 'Team Member Invitation',
 };

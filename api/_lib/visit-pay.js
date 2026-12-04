@@ -23,7 +23,7 @@
  */
 import { logChanges } from '../staff/_routes/contacts.js';
 import { UNIQUE_VIOLATION, query, transaction } from './db.js';
-import { sendVisitPaymentAlert } from './email.js';
+import { sendReceipt, sendVisitPaymentAlert } from './email.js';
 import { REFUSED_WORDS, UUID, approveRefusal, cancelOpenIntent, definiteRefusal } from './fees.js';
 import { HttpError } from './http.js';
 import { chairHasLoginSql } from './noshow-chairs.js';
@@ -418,6 +418,44 @@ async function nowPaid(paymentId) {
   const p = await paymentById(paymentId);
   await logVisit(p, { id: p.authorized_by, name: p.authorized_by_name }, 'visit_paid',
     `${dollars(total(p))} ${PAID_BY[p.method] || `by card ending ${p.card_last4}`}`);
+  await receipt(p);
+}
+
+/**
+ * The client's receipt, claimed first so it goes once: to the address on
+ * their record, else the one typed for the booking. With neither, or a send
+ * that is refused (logged as Failed on their Activity), the payment stands.
+ */
+async function receipt(p) {
+  try {
+    const { rows: [at] } = await query('SELECT ref FROM appointments WHERE id = $1::uuid', [p.appointment_id]);
+    const tenant = await tenantById(p.tenant_id);
+    const a = await visitFor({ query }, tenant, at.ref);
+    const to = a.contact_email || a.guest_email;
+    if (!to) return;
+    const { rowCount } = await query(
+      'UPDATE visit_payments SET receipt_claimed_at = now(), receipt_email = $2::text WHERE id = $1::uuid AND receipt_claimed_at IS NULL',
+      [p.id, to]);
+    if (!rowCount) return;
+    const brand = p.card_brand ? p.card_brand[0].toUpperCase() + p.card_brand.slice(1) : 'Card';
+    const out = await sendReceipt({
+      to,
+      appointmentId: a.id,
+      contactId: a.contact_id,
+      facts: {
+        name: a.contact_name || a.guest_name,
+        stylist: a.stylist_name,
+        at: a.starts_at,
+        lines: a.bill.map(({ name, priceCents }) => ({ name, priceCents })),
+        serviceCents: p.service_cents,
+        tipCents: p.tip_cents,
+        paidWith: { cash: 'Cash', outside_card: 'Card' }[p.method] || `${brand} ending ${p.card_last4}`,
+      },
+    }, tenant);
+    if (out.sent) await query('UPDATE visit_payments SET receipt_sent_at = now() WHERE id = $1::uuid', [p.id]);
+  } catch (err) {
+    console.error('receipt not sent', p.id, err.message);
+  }
 }
 
 /** A line on the client's Admin activity. */
