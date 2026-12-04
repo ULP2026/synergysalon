@@ -212,6 +212,8 @@ const CHANGE_TITLE = {
   source: 'Source updated',
   visit_price: 'Appointment price changed',
   visit_services: 'Appointment services changed',
+  visit_paid: 'Visit paid',
+  visit_refunded: 'Visit payment refunded',
 };
 const STATUS_WORD = { new: 'New', contacted: 'Contacted', booked: 'Booked', won: 'Client', lost: 'Lost' };
 function changeLine(ch) {
@@ -227,7 +229,7 @@ function changeLine(ch) {
       : `${CHANGE_TITLE[ch.field]} turned ${on ? 'on' : 'off'}`;
     return { title: what, detail: '' };
   }
-  if (ch.field === 'note' || ch.field === 'tag_added' || ch.field === 'tag_removed') {
+  if (['note', 'tag_added', 'tag_removed', 'visit_paid', 'visit_refunded'].includes(ch.field)) {
     return { title: CHANGE_TITLE[ch.field], detail: ch.new_value || ch.old_value || '' };
   }
   if (ch.field === 'notes') return { title: CHANGE_TITLE.notes, detail: '' };

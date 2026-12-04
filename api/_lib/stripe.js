@@ -383,6 +383,45 @@ export function chargeOffSession({ customer, paymentMethod, amountCents, group, 
   }, { idempotencyKey });
 }
 
+/**
+ * A charge to a saved card with the client there and agreeing to it (a visit
+ * at checkout). Their bank asking them to approve it would need a page this
+ * has not got, so that is a refusal, not a payment left half made.
+ */
+export function chargePresent({ customer, paymentMethod, amountCents, group, metadata, idempotencyKey }) {
+  return call('POST', '/payment_intents', {
+    amount: amountCents,
+    currency: 'usd',
+    customer,
+    payment_method: paymentMethod,
+    payment_method_types: ['card'],
+    confirm: true,
+    error_on_requires_action: true,
+    transfer_group: group,
+    metadata,
+  }, { idempotencyKey });
+}
+
+/**
+ * The PaymentIntent made for a visit payment, found by the payment's id in
+ * its metadata, or null: how a charge whose answer was lost is found again.
+ * A listing, not Stripe's search, which runs a minute or more behind.
+ */
+export async function findPaymentIntent({ customer, since, payment }) {
+  let startingAfter;
+  for (let page = 0; page < 10; page += 1) {
+    const res = await call('GET', '/payment_intents', {
+      customer, limit: 100, starting_after: startingAfter,
+      created: { gte: Math.floor(since.getTime() / 1000) - 300 },   // Stripe's clock is not this one
+    });
+    const data = Array.isArray(res?.data) ? res.data : [];
+    const hit = data.find((pi) => pi?.metadata?.payment === payment);
+    if (hit || !res?.has_more || !data.length) return hit || null;
+    startingAfter = data[data.length - 1].id;
+  }
+  throw new StripeError('Too many payments to look through.', { code: 'too_many' });
+}
+
 /** A charge with its balance transaction, for the fee Stripe took. */
 export function getCharge(id) {
   return call('GET', `/charges/${encodeURIComponent(id)}`, { expand: ['balance_transaction'] });

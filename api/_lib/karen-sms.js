@@ -249,8 +249,10 @@ export async function karenReply(tenant, from, text, db = { query }, { ai = kare
     // rules answer (the team's schedule questions exactly).
     out = ai ? await smart(ctx, state || {}, ai) : await route(ctx, state || {});
   } catch (err) {
-    console.error('karen-sms failed', err);
-    out = { say: `Sorry, something went wrong on my end. Please call the salon${tenant.phone ? ` at ${prettyPhone(tenant.phone) || tenant.phone}` : ''}.`, state: {} };
+    // The database holds a paid visit as it is (071): nothing was changed.
+    const paid = err?.code === 'PAID_VISIT';
+    if (!paid) console.error('karen-sms failed', err);
+    out = paid ? { say: `That visit has already been paid for, so I can't change it by text. Please call the salon${tenant.phone ? ` at ${prettyPhone(tenant.phone) || tenant.phone}` : ''}.`, state: {} } : { say: `Sorry, something went wrong on my end. Please call the salon${tenant.phone ? ` at ${prettyPhone(tenant.phone) || tenant.phone}` : ''}.`, state: {} };
   }
   if (key) await saveThread(db, tenant.id, key, out.state || {});
   // The first reply in a conversation names the salon and says how to stop

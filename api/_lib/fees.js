@@ -419,7 +419,7 @@ export function approveRefusal(err) {
   if (definiteRefusal(err)) return true;
   return err instanceof StripeError && err.type !== 'idempotency_error' && [401, 403, 429].includes(err.status);
 }
-const REFUSED_WORDS = {
+export const REFUSED_WORDS = {
   401: "Stripe did not accept the app's access, so nothing was charged. Check the Stripe connection, then use Try again.",
   403: 'Stripe did not allow this charge, so nothing was charged. Check the Stripe connection, then use Try again.',
   429: 'Stripe was busy and did not charge the card. Use Try again in a minute.',
@@ -446,7 +446,7 @@ export function definiteRefusal(err) {
  * processing is money that moved, and cancelling is not how to undo it.
  * Never throws: a cancel that fails is logged and the retry or waive goes on.
  */
-async function cancelOpenIntent(piId) {
+export async function cancelOpenIntent(piId) {
   // stripeReady, not cardFeesOn: letting an old payment go is safe whenever
   // a key can reach Stripe, even with card fees switched off since.
   if (!piId || !stripeReady()) return;

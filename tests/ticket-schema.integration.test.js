@@ -62,7 +62,7 @@ test('a paid visit is held as it is until it is refunded', { skip }, async () =>
     const a = await visit(f, 'nina', [6000, 4000]);
     const { rows: [p] } = await insert(f, a, 'paid');
     const set = (sql, params = []) => f.db.query(`UPDATE appointments SET ${sql} WHERE id = $1::uuid`, [a.id, ...params]);
-    const held = (q) => assert.rejects(q, (e) => e.code === 'SYPAI' && /Refund it first/.test(e.message));
+    const held = (q) => assert.rejects(q, (e) => e.code === 'SYPAI' && /paid for/.test(e.message));
     await held(set("status = 'cancelled'"));
     await held(set("status = 'no_show'"));
     await held(set('price_cents = 1'));

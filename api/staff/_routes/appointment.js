@@ -41,10 +41,14 @@ import {
 } from '../../_lib/http.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { visitLines, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
+import { assertUnpaid, clearForDelete, paymentView, paymentsFor } from '../../_lib/visit-pay.js';
 import { logChanges } from './contacts.js';
 
 /** Same bar as deleting a contact: this removes history outright. */
 const CAN_DELETE = ['owner', 'admin', 'manager'];
+
+/** Asked first, so a database before 071 is not asked about payments it cannot have. */
+const hasPayments = (db) => hasColumn('visit_payments', 'appointment_id', db);
 
 /**
  * One visit as a ticket: who, with whom, when, every service on it with its
@@ -57,9 +61,9 @@ const CAN_DELETE = ['owner', 'admin', 'manager'];
  * Nothing is filled in that the database does not hold. A visit booked
  * before its services were itemized (migration 031) shows its first service
  * and the visit total, and says it is not itemized, rather than putting the
- * whole price against one line. Payments are not recorded anywhere yet, so
- * the ticket lists no transactions; what it can say is whether the visit has
- * a card on file and any no-show or late-cancel fee on it (fees.js).
+ * whole price against one line. `transactions` is every payment taken or
+ * tried at checkout (visit-pay.js), newest first; `payment` is whether the
+ * visit has a card on file and any no-show or late-cancel fee on it (fees.js).
  */
 export async function ticketFor(tenant, ref, db = null) {
   const { rows } = await (db ? db.query.bind(db) : query)(
@@ -92,6 +96,8 @@ export async function ticketFor(tenant, ref, db = null) {
   const { rows: [fee] } = await hasColumn('fee_charges', 'appointment_id', db)
     ? await q('SELECT id, kind, amount_cents, status, error FROM fee_charges WHERE appointment_id = $1::uuid', [r.appt_id])
     : { rows: [] };
+
+  const paid = await hasPayments(db) ? await paymentsFor(r.appt_id, { query: q }) : [];
 
   const starts = DateTime.fromJSDate(new Date(r.starts_at)).setZone(tenant.timezone);
   // Every service of the visit: itemized when it was booked with its lines
@@ -139,7 +145,7 @@ export async function ticketFor(tenant, ref, db = null) {
     // booked, or the hold has run out (even before it is released).
     holdUntil: r.status === 'booked' && r.hold_until && !r.card_pm_id && new Date(r.hold_until).getTime() > Date.now()
       ? r.hold_until : null,
-    transactions: [],
+    transactions: paid.map(paymentView),
   };
 }
 
@@ -246,6 +252,7 @@ export async function applyAppointmentAction(tenant, user, ref, action, { via = 
         if (await hasFee(client, appt.id)) {
           throw new HttpError(409, 'This visit has a no-show fee on it; waive or settle it first', 'HAS_FEE');
         }
+        if (await hasPayments(client)) await clearForDelete(client, appt.id);
         // Its copy in the stylist's Google Calendar goes first: the record
         // of which event it became is deleted along with it.
         await removeGoogleCopies(appt, appt.service_name);
@@ -322,6 +329,7 @@ export async function setVisitPrice(tenant, user, ref, body) {
     );
     const appt = rows[0];
     if (!appt) throw new HttpError(404, 'No appointment with that reference.');
+    if (await hasPayments(client)) await assertUnpaid(client, appt.id);
     const saved = Array.isArray(appt.lines) && appt.lines.length ? appt.lines : null;
     const name = (l) => String(l?.name || 'Service');
 
@@ -494,6 +502,7 @@ export async function setVisitServices(tenant, user, ref, body) {
         ? 'That appointment is cancelled. Reopen it before changing its services.'
         : 'That visit is closed, so its services stay as they were.');
     }
+    if (await hasPayments(client)) await assertUnpaid(client, current.id);
     const saved = Array.isArray(current.lines) && current.lines.length ? current.lines : null;
     const before = (saved || [{ slug: current.service_slug, name: current.service_name }]);
     if (before.map((l) => l.slug).join(',') === slugs.join(',')) return { changed: false };

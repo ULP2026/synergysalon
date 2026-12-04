@@ -857,6 +857,23 @@ export function sendFeePaidAlert({ ref, client, stylist, kind, amountCents, code
   });
 }
 
+/** A card charged for a visit in a way the app cannot place: only a person can put it right, in Stripe. */
+export function sendVisitPaymentAlert({ ref, client, stylist, amountCents, why }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  const to = shop.replyTo;
+  if (!to) return Promise.resolve({ skipped: true });
+  return send(shop, to, `A visit's payment needs a look: ${client || 'a client'}`, {
+    heading: 'A card payment needs checking in Stripe',
+    intro: why,
+    rows: [
+      ['Client', client || 'Not on file'],
+      ['Stylist', stylist || 'Not on file'],
+      ['Amount', '$' + (Number(amountCents || 0) / 100).toFixed(2)],
+      ['Booking', ref],
+    ],
+  });
+}
+
 /**
  * A fee's share (the stylist's, the salon's or the rent) whose send got no
  * answer, and which Stripe now shows with other figures than the app sent,

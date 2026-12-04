@@ -7,6 +7,8 @@
  */
 import pg from 'pg';
 
+import { HttpError } from './http.js';
+
 const { Pool } = pg;
 
 /** Postgres error code for a violated exclusion constraint (the slot is taken). */
@@ -81,6 +83,10 @@ export async function transaction(fn) {
     } catch {
       // the connection is already gone; the original error is the useful one
     }
+    // The database refusing to change a paid visit (071, guard_paid_visit):
+    // said as a person can read it to whoever asked, Karen and the guest's
+    // own page included, instead of as a fault.
+    if (err?.code === 'SYPAI') throw new HttpError(409, err.message, 'PAID_VISIT');
     throw err;
   } finally {
     client.release();

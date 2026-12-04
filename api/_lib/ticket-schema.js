@@ -83,7 +83,7 @@ BEGIN
       OR NEW.stylist_id IS DISTINCT FROM OLD.stylist_id
       OR now_is IS DISTINCT FROM was)
      AND EXISTS (SELECT 1 FROM visit_payments p WHERE p.appointment_id = NEW.id AND p.status IN ('charging','paid','disputed')) THEN
-    RAISE EXCEPTION USING ERRCODE = 'SYPAI', MESSAGE = 'This visit has been paid for. Refund it first.';
+    RAISE EXCEPTION USING ERRCODE = 'SYPAI', MESSAGE = 'This visit has been paid for, so it cannot be changed unless the payment is refunded.';
   END IF;
   RETURN NEW;
 END $guard$`,
