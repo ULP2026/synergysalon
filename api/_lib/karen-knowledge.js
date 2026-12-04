@@ -13,7 +13,7 @@ import { CLIENT_PRICES, ONLINE_BOOKING, REMINDER_LEAD_HOURS } from './config.js'
 
 export const APP_GUIDE = `HOW THE SYNERGY APP WORKS
 
-The menu: Home, Appt. Book, Clients, Settings, and the "Call Karen" button (this chat).
+The menu: Home, Appt. Book, Clients, Settings, and the "Ask Karen" button (this chat).
 
 Who sees what: only the salon owner (role Owner or Admin) sees everyone's calendar, appointments and clients, the Team, Money and Automations. Everybody else, stylists included, sees only their own chair: their own appointments on Appt. Book and Home, the clients booked with them (or added by them), and their own account; they book only into their own chair. A team member with no chair sees no appointments.
 
