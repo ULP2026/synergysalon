@@ -201,7 +201,7 @@ export async function ownsContact(db, appointmentId) {
  * booking was typed, so a stranger's card never sits on the client's record
  * in Stripe either.
  */
-async function customerFor(db, tenant, contact, { own = true, appointment = null } = {}) {
+export async function customerFor(db, tenant, contact, { own = true, appointment = null } = {}) {
   if (!own) {
     const made = await createCustomer({
       name: appointment.guest_name, email: appointment.guest_email, phone: appointment.guest_phone,

@@ -95,7 +95,7 @@ async function visitFor(db, tenant, ref, { lock = false } = {}) {
             s.name AS stylist_name, s.pay_type, s.stylist_pct, s.rent_cents, s.rent_period,
             to_char(s.rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on, ${chairHasLoginSql('s')} AS has_login,
             c.name AS contact_name, c.email AS contact_email, c.stripe_customer_id,
-            c.card_pm_id AS client_pm_id, c.card_brand AS client_brand, c.card_last4 AS client_last4,
+            c.card_on_file IS NOT FALSE AS client_card_on, c.card_pm_id AS client_pm_id, c.card_brand AS client_brand, c.card_last4 AS client_last4,
             (c.card_exp_year, c.card_exp_month) >= (EXTRACT(YEAR FROM now())::int, EXTRACT(MONTH FROM now())::int) AS client_card_good,
             (SELECT array_agg(h.slug) FROM services h WHERE h.tenant_id = a.tenant_id AND to_jsonb(h) ->> 'price_unit' = 'hour') AS hourly
        FROM appointments a
@@ -131,7 +131,8 @@ async function visitFor(db, tenant, ref, { lock = false } = {}) {
   if (a.card_pm_id && a.card_customer_id) {
     a.cards.push({ card: 'visit', pm: a.card_pm_id, customer: a.card_customer_id, brand: a.card_brand, last4: a.card_last4 });
   }
-  if (a.client_pm_id && a.stripe_customer_id && a.client_card_good && a.client_pm_id !== a.card_pm_id) {
+  // Card on file switched off on the profile means it is not to be used.
+  if (a.client_pm_id && a.client_card_on && a.stripe_customer_id && a.client_card_good && a.client_pm_id !== a.card_pm_id) {
     a.cards.push({ card: 'client', pm: a.client_pm_id, customer: a.stripe_customer_id, brand: a.client_brand, last4: a.client_last4 });
   }
   return a;

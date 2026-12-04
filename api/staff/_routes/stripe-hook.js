@@ -43,6 +43,7 @@
  * fee whose charge Stripe had not yet priced when it said it succeeded.
  */
 import { confirmCheckoutSession, confirmSetupIntent } from '../../_lib/card-hold.js';
+import { isClientCard, onClientCard } from '../../_lib/client-card.js';
 import { pool } from '../../_lib/db.js';
 import { alertFeeFailed, feeForIntent } from '../../_lib/fees.js';
 import { json } from '../../_lib/http.js';
@@ -138,10 +139,12 @@ async function dispatch(db, event) {
     case 'checkout.session.completed': {
       if (obj?.mode !== 'setup') return 'ignored';
       const tenant = await salonOf(obj);
+      if (tenant && isClientCard(obj)) return onClientCard(tenant, event.type, obj);
       return tenant ? confirmCheckoutSession(db, tenant, obj.id) : 'ignored';
     }
     case 'setup_intent.succeeded': {
       const tenant = await salonOf(obj);
+      if (tenant && isClientCard(obj)) return onClientCard(tenant, event.type, obj);
       return tenant ? confirmSetupIntent(db, tenant, obj.id) : 'ignored';
     }
     // A bank that wants the client to approve an off-session charge fails it

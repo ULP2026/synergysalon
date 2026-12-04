@@ -26,6 +26,7 @@ import {
   HttpError, handler, json, optionalPhone, readJson, requireId, requireString,
 } from '../../_lib/http.js';
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
+import { canSaveCard, confirmClientCard, savedCardView, startClientCard } from '../../_lib/client-card.js';
 import { messageClient, textBlock } from '../../_lib/client-message.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { visitLinesSql, visitNameSql } from '../../_lib/visit.js';
@@ -209,6 +210,7 @@ const CHANGE_TITLE = {
   email_ok: 'Email follow-ups',
   sms_ok: 'Text messages',
   card_on_file: 'Card on file',
+  card_saved: 'Card saved',
   source: 'Source updated',
   visit_price: 'Appointment price changed',
   visit_services: 'Appointment services changed',
@@ -229,7 +231,7 @@ function changeLine(ch) {
       : `${CHANGE_TITLE[ch.field]} turned ${on ? 'on' : 'off'}`;
     return { title: what, detail: '' };
   }
-  if (['note', 'tag_added', 'tag_removed', 'visit_paid', 'visit_refunded'].includes(ch.field)) {
+  if (['note', 'tag_added', 'tag_removed', 'card_saved', 'visit_paid', 'visit_refunded'].includes(ch.field)) {
     return { title: CHANGE_TITLE[ch.field], detail: ch.new_value || ch.old_value || '' };
   }
   if (ch.field === 'notes') return { title: CHANGE_TITLE.notes, detail: '' };
@@ -330,6 +332,9 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
             to_jsonb(contacts) ->> 'sms_consent_phone' AS sms_consent_phone,
             (SELECT to_jsonb(t) ->> 'karen_phone' FROM tenants t WHERE t.id = contacts.tenant_id) AS karen_phone,
             to_jsonb(contacts) -> 'card_on_file' AS card_on_file,
+            to_jsonb(contacts) ->> 'card_pm_id' AS card_pm_id, to_jsonb(contacts) ->> 'card_brand' AS card_brand,
+            to_jsonb(contacts) ->> 'card_last4' AS card_last4, (to_jsonb(contacts) ->> 'card_exp_month')::int AS card_exp_month,
+            (to_jsonb(contacts) ->> 'card_exp_year')::int AS card_exp_year,
             to_jsonb(contacts) -> 'tags' AS tags,
             created_by, (SELECT u.name FROM staff_users u WHERE u.id = contacts.created_by) AS created_by_name
        FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid`,
@@ -578,6 +583,9 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
         : { email: c.email_ok !== false, sms: c.sms_ok !== false },
       // null until migration 032 has run, for the same reason.
       cardOnFile: c.card_on_file == null ? null : c.card_on_file === true,
+      // The card itself, if the app has one, and whether one can be saved here (client-card.js).
+      savedCard: savedCardView(c),
+      canSaveCard: canSaveCard(),
       // The team's tags for them (041), or null before it has run.
       tags: Array.isArray(c.tags) ? c.tags : null,
       // When they agreed to appointment texts (sms-opt-in or START), or null:
@@ -1045,6 +1053,8 @@ export default handler({
     if (body.op === 'note') return json(res, 200, await addNote(tenant.id, user, body));
     if (body.op === 'prefs') return json(res, 200, await setPrefs(tenant.id, body, null, user));
     if (body.op === 'card') return json(res, 200, await setCard(tenant.id, body, null, user));
+    if (body.op === 'card-setup') return json(res, 200, await startClientCard(req, tenant, user, body.id));
+    if (body.op === 'card-confirm') return json(res, 200, await confirmClientCard(tenant, body.id, body.session));
     if (body.op === 'tags') return json(res, 200, await setTags(tenant.id, body, null, user));
     // A text or an email written on their profile (2026-10-31).
     if (body.op === 'message') {
