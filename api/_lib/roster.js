@@ -21,6 +21,7 @@
 import { isAgency } from './auth.js';
 import { HttpError } from './http.js';
 import { chairHasLoginSql, stylistLoginSql } from './noshow-chairs.js';
+import { moveToChair } from './pay-arrangement.js';
 import { withoutOwnPrices } from './timing.js';
 
 /** The switches in the team dialog are the service categories: Skin was
@@ -158,7 +159,8 @@ export async function syncStylist(client, tenantId, user, { services, hours, tit
   const ids = await serviceIdsFor(client, tenantId, kinds, services?.items, user.id);
   // The agency's logins are never bookable (isAgency), whatever is switched
   // on; read from the row, since not every caller passes the email.
-  const { rows: [who] } = await client.query('SELECT email FROM staff_users WHERE id = $1::uuid', [user.id]);
+  const { rows: [who] } = await client.query(
+    "SELECT email, to_jsonb(u) -> 'pay_arrangement' AS kept_pay FROM staff_users u WHERE id = $1::uuid", [user.id]);
   // A kind switched on, or a service of their own that is on: either puts
   // them on the booking page.
   const takesAppointments = !isAgency(who) && (kinds.length > 0 || ids.length > 0);
@@ -197,6 +199,8 @@ export async function syncStylist(client, tenantId, user, { services, hours, tit
   }
 
   await keepNoShowFee(client, stylist.id, services);
+  // The pay the owner chose while adding them, until now without a chair to be on.
+  if (who?.kept_pay) await moveToChair(client, tenantId, user.id, who.kept_pay, stylist.id);
 
   // Services: replace wholesale. Working out the difference would save two
   // statements and cost the certainty that the table says what the switches say.

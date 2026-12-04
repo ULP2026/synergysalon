@@ -21,6 +21,7 @@ import { randomBytes, createHash } from 'node:crypto';
 
 import { query, transaction } from '../../_lib/db.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
+import { keepForChair, readArrangement } from '../../_lib/pay-arrangement.js';
 import {
   hoursFor, listStandalone, readHours, syncStandalone, syncStylist,
 } from '../../_lib/roster.js';
@@ -375,6 +376,11 @@ export default handler({
         throw new HttpError(403, 'Only an owner can make someone else an owner.');
       }
       assertStylistPhone(role, phoneFrom(body.phone));
+      // How they are paid, chosen here (Luis, 2026-12-03): commission with a %,
+      // or booth rent, weekly unless said. Left out, Money asks for it later.
+      const pay = body.pay == null ? null
+        : readArrangement(body.pay?.payType === 'booth_renter' ? { rentPeriod: 'week', ...body.pay } : body.pay);
+      if (pay && role !== 'stylist') throw new HttpError(400, 'Only a stylist is paid by commission or booth rent.');
 
       const { rows: exists } = await query(
         'SELECT id FROM staff_users WHERE tenant_id = $1 AND lower(email) = $2',
@@ -415,6 +421,7 @@ export default handler({
         await query('UPDATE staff_users SET services = $2::jsonb WHERE id = $1',
           [rows[0].id, JSON.stringify(services)]);
       }
+      if (pay) await keepForChair({ query }, rows[0].id, pay, tenant.timezone || 'UTC');
       // The team is the list. Switching a service on is what makes somebody
       // bookable, so the booking side is brought into line in the same breath
       // rather than left for a separate screen nobody knows to visit.

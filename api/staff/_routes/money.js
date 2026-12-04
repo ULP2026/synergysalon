@@ -14,7 +14,9 @@
  *          with nowhere to send a code is never offered, and `reason` says
  *          why. A client outside the person's book is 404.
  *   PATCH  owner and admins only (canManageTeam): exactly one of {policy},
- *          {paySettings} or {stylist: slug, arrangement}. Hiding a control
+ *          {paySettings}, {stylist: slug, arrangement}, or {staff: id,
+ *          arrangement} for a stylist added with their pay chosen who has no
+ *          chair yet (`pendingPay` in GET, owner and admins). Hiding a control
  *          never kept anybody out of the API, so the server is the gate.
  *          Switching the policy ON is refused (409) while card charges are
  *          off: createBooking skips every covered stylist without Stripe,
@@ -51,15 +53,12 @@ import { NOSHOW_CHAIRS_SQL } from '../../_lib/noshow-chairs.js';
 import {
   EMPTY_POLICY, arrangementFrom, paySettingsFrom, paySettingsPatch, policyFrom, policyPatch,
 } from '../../_lib/noshow-policy.js';
-import { accrueRent, ledgerDue, salonToday } from '../../_lib/rent.js';
+import { STYLIST_ROW, keepForChair, readArrangement, saveArrangement } from '../../_lib/pay-arrangement.js';
+import { accrueRent, ledgerDue } from '../../_lib/rent.js';
 import { assertClientInChair, chairOf, seesAll } from '../../_lib/scope.js';
 import { refundFee, resendFee } from '../../_lib/settlement.js';
 import { cardFeesOn } from '../../_lib/stripe.js';
 import { tenantForUser } from '../../_lib/tenant.js';
-
-const STYLIST_ROW = `s.id, s.tenant_id, s.slug, s.name, s.pay_type, s.stylist_pct, s.rent_cents, s.rent_period,
-       to_char(s.rent_starts_on, 'YYYY-MM-DD') AS rent_starts_on,
-       to_char(s.rent_accrues_from, 'YYYY-MM-DD') AS rent_accrues_from`;
 
 async function stored(tenant) {
   // With each chair's own fee and whether it has a login (noshow-chairs.js),
@@ -94,18 +93,13 @@ function arrangementOf(row) {
   return null;
 }
 
-/**
- * The day rent may accrue from after this save. A renter's day moves to
- * today whenever the rent itself changes or renting starts again; saving the
- * same arrangement keeps it. Without this, a start date typed in the past
- * would bill every period since, and a renter back from commission would be
- * billed for the commission months.
- */
-function accruesFromAfter(row, a, today) {
-  if (a.payType !== 'booth_renter') return null;
-  const same = row.pay_type === 'booth_renter' && row.rent_accrues_from
-    && row.rent_cents === a.rentCents && row.rent_period === a.rentPeriod && row.rent_starts_on === a.rentStartsOn;
-  return same ? row.rent_accrues_from : today;
+/** Pay chosen while adding a stylist, waiting for their chair (pay-arrangement.js). */
+async function pendingPay(tenant) {
+  const { rows } = await query(
+    `SELECT u.id, u.name, to_jsonb(u) -> 'pay_arrangement' AS kept FROM staff_users u
+      WHERE u.tenant_id = $1::uuid AND u.status = 'active' AND jsonb_typeof(to_jsonb(u) -> 'pay_arrangement') = 'object'
+      ORDER BY u.name`, [tenant.id]);
+  return rows.map((r) => ({ staffId: r.id, name: r.name, arrangement: arrangementFrom(r.kept) })).filter((r) => r.arrangement);
 }
 
 /**
@@ -182,6 +176,7 @@ export default handler({
         slug: r.slug, name: r.name, arrangement: arrangementOf(r), hasStripeAccount: Boolean(r.has_account),
         rentDueCents: dues[r.id].rentCents, platformDueCents: dues[r.id].platformCents,
       })),
+      ...(canManageTeam(user) ? { pendingPay: await pendingPay(tenant) } : {}),
     });
   },
 
@@ -216,7 +211,7 @@ export default handler({
     const tenant = await tenantForUser(user);
     // One part per save: a body carrying two would save the first and drop
     // the second without a word.
-    const parts = ['policy', 'paySettings', 'stylist'].filter((k) => body?.[k] !== undefined);
+    const parts = ['policy', 'paySettings', 'stylist', 'staff'].filter((k) => body?.[k] !== undefined);
     if (parts.length === 0) throw new HttpError(400, 'Nothing to save.');
     if (parts.length > 1) throw new HttpError(400, 'Save one thing at a time: the policy, the pay settings or one stylist.');
     await ensureSchema();
@@ -261,37 +256,25 @@ export default handler({
       return json(res, 200, { ok: true, paySettings: merged });
     }
 
-    const slug = String(body.stylist || '');
-    const a = body.arrangement === null ? null : arrangementFrom(body.arrangement);
-    if (body.arrangement !== null && !a) {
-      throw new HttpError(400, 'Check the pay arrangement: a percentage from 0 to 100, or rent with an amount, a period and a start date.');
-    }
+    const a = readArrangement(body.arrangement, { clear: true });
     const timeZone = tenant.timezone || 'UTC';
     await transaction(async (db) => {
-      const { rows: [s] } = await db.query(
-        `SELECT ${STYLIST_ROW} FROM stylists s WHERE s.tenant_id = $1::uuid AND s.slug = $2::text FOR UPDATE`,
-        [tenant.id, slug],
-      );
-      if (!s) throw new HttpError(404, 'No such stylist.');
-      // Periods already begun are owed at the rent in force when they began,
-      // so accrue them from the stored row before it changes. Holding the row
-      // also keeps a GET from accruing at the new rent mid-save.
-      const now = new Date();
-      if (s.pay_type === 'booth_renter') await accrueRent(db, s, now, { timeZone });
-      if (!a) {
-        await db.query(
-          `UPDATE stylists SET pay_type = NULL, stylist_pct = NULL, rent_cents = NULL, rent_period = NULL,
-                  rent_starts_on = NULL, rent_accrues_from = NULL WHERE id = $1::uuid`,
-          [s.id],
-        );
+      if (parts[0] === 'staff') {
+        const who = UUID.test(String(body.staff)) ? (await db.query(
+          "SELECT id, name FROM staff_users WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = 'active' AND role = 'stylist' FOR UPDATE",
+          [body.staff, tenant.id])).rows[0] : null;
+        if (!who) throw new HttpError(404, 'No such stylist.');
+        const { rows } = await db.query('SELECT 1 FROM stylists WHERE staff_user_id = $1::uuid', [who.id]);
+        if (rows.length) throw new HttpError(409, `${who.name} has a chair now. Change their pay under Stylist pay.`, 'HAS_CHAIR');
+        await keepForChair(db, who.id, a, timeZone);
         return;
       }
-      await db.query(
-        `UPDATE stylists SET pay_type = $2::text, stylist_pct = $3::numeric, rent_cents = $4::int,
-                rent_period = $5::text, rent_starts_on = $6::date, rent_accrues_from = $7::date WHERE id = $1::uuid`,
-        [s.id, a.payType, a.stylistPct ?? null, a.rentCents ?? null, a.rentPeriod ?? null, a.rentStartsOn ?? null,
-          accruesFromAfter(s, a, salonToday(now, timeZone))],
+      const { rows: [s] } = await db.query(
+        `SELECT ${STYLIST_ROW} FROM stylists s WHERE s.tenant_id = $1::uuid AND s.slug = $2::text FOR UPDATE`,
+        [tenant.id, String(body.stylist || '')],
       );
+      if (!s) throw new HttpError(404, 'No such stylist.');
+      await saveArrangement(db, s, a, { timeZone });
     });
     return json(res, 200, { ok: true, arrangement: a });
   },
