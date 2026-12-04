@@ -337,6 +337,9 @@ export function createSetupCheckout({
     customer,
     currency: 'usd',
     payment_method_types: ['card'],
+    // Stripe's own wallet adds a bank choice ('$5 back') to a card-only page;
+    // the guest is asked for a card, and a card is what the fee is charged to.
+    wallet_options: { link: { display: 'never' } },
     success_url: successUrl,
     cancel_url: cancelUrl,
     expires_at: expiresAt,
