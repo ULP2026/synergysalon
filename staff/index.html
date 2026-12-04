@@ -2147,6 +2147,7 @@
   .ps-split { align-items: start; grid-template-columns: 56px minmax(0, 1fr) auto; }
   .ps-split span b, .ps-split span small { white-space: normal; overflow-wrap: anywhere; }
   .sp-form { margin: 10px 0 12px; }
+  .sp-form label:first-child { flex-basis: 100%; }
   .ps-foot { margin: 8px 2px 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
   .ps-empty { padding: 16px 12px; font-size: var(--fs-sm); color: var(--muted); text-align: center; }
   @media (max-width: 420px) { .ps-row { grid-template-columns: 70px minmax(0, 1fr) auto; gap: 8px; padding: 9px 10px; } }
@@ -2968,6 +2969,7 @@
   .pay-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
   .pay-form label { margin: 0; flex: 1 1 140px; min-width: 0; }
   .pay-form select, .pay-form input { width: 100%; }
+  .pay-form .cof-money { margin: 0; }
   .pay-form .btn { flex: none; }
   .pay-form:not([data-type="commission"]) .pay-c, .pay-form:not([data-type="booth_renter"]) .pay-b { display: none; }
   .pay-row .note { margin: 8px 0 0; }
@@ -6369,12 +6371,122 @@ const I18N_ES = {
   // Sign in
   'Staff sign in': 'Acceso del equipo', 'Use the email and password the salon gave you.': 'Usa el correo y la contraseña que te dio el salón.',
   'Password': 'Contraseña', 'Sign in': 'Iniciar sesión', 'Request access': 'Solicitar acceso', 'New to the team?': '¿Nuevo en el equipo?',
+  // Checkout, pay and Payroll from paid visits
+  'Checkout': 'Cobrar visita',
+  'Your visit today': 'Tu visita de hoy',
+  'Not paid yet': 'Aún sin pagar',
+  'Not taken': 'No cobrado',
+  'Going through': 'En proceso',
+  'Dispute lost': 'Disputa perdida',
+  'Receipt emailed': 'Recibo enviado por correo',
+  'How is the client paying?': '¿Cómo paga el cliente?',
+  'Cash': 'Efectivo',
+  'Card, outside the app': 'Tarjeta, fuera de la app',
+  'Recorded here, not charged': 'Se registra aquí, no se cobra',
+  'Taken on another card reader. Recorded here, not charged': 'Cobrado en otro lector de tarjetas. Se registra aquí, no se cobra',
+  'Who is keeping the money?': '¿Quién se queda con el dinero?',
+  'The salon is keeping it.': 'Se lo queda el salón.',
+  'The stylist is keeping it.': 'Se lo queda la estilista.',
+  'The salon kept it': 'Se lo quedó el salón',
+  'The stylist kept it': 'Se lo quedó la estilista',
+  'Show the client the total': 'Mostrar el total al cliente',
+  'Back to staff': 'Volver al equipo',
+  'Back to the ticket': 'Volver al ticket',
+  'Add the prices': 'Agregar los precios',
+  'Would you like to add a tip?': '¿Quieres agregar una propina?',
+  'Tip': 'Propina',
+  'Tip amount': 'Monto de la propina',
+  'No tip': 'Sin propina',
+  'Other amount': 'Otro monto',
+  'Choose a tip to continue': 'Elige una propina para continuar',
+  'Pressing Pay approves this one payment on your card.': 'Al pulsar Pagar apruebas solo este pago en tu tarjeta.',
+  'Paying…': 'Cobrando…',
+  'Recording the payment…': 'Registrando el pago…',
+  'Please keep this screen open.': 'Deja esta pantalla abierta, por favor.',
+  'Take the cash': 'Recibe el efectivo',
+  'The salon is keeping it. Record it once you have the money.': 'Se lo queda el salón. Regístralo cuando tengas el dinero.',
+  'The stylist is keeping it. Record it once you have the money.': 'Se lo queda la estilista. Regístralo cuando tengas el dinero.',
+  'Charge the card on your reader': 'Cobra la tarjeta en tu lector',
+  'Thank you!': '¡Gracias!',
+  'Your receipt is on its way to your email.': 'Tu recibo va en camino a tu correo.',
+  'There is no email on file, so no receipt was sent.': 'No hay correo registrado, así que no se envió recibo.',
+  'The payment did not go through': 'El pago no se realizó',
+  'The card was not charged.': 'No se cobró la tarjeta.',
+  'Choose another way to pay': 'Elegir otra forma de pago',
+  'We are still waiting for an answer': 'Aún esperamos una respuesta',
+  'Waiting for Stripe’s answer. Do not take another payment until it is known.': 'Esperando la respuesta de Stripe. No cobres otra vez hasta saberla.',
+  'Do not pay again yet. Press Check to see if it went through.': 'No pagues otra vez todavía. Pulsa Revisar para ver si se cobró.',
+  'Check': 'Revisar',
+  'Check again': 'Revisar otra vez',
+  'Still going through. Check again in a minute.': 'Sigue en proceso. Revisa otra vez en un minuto.',
+  'This visit cannot be paid for now.': 'Esta visita no se puede pagar ahora.',
+  'A service here is priced per hour. Check that its price is the final amount before taking payment.': 'Un servicio aquí se cobra por hora. Revisa que su precio sea el monto final antes de cobrar.',
+  'Give the money back yourself. This only records it.': 'Devuelve tú el dinero. Esto solo lo registra.',
+  'Disputed: not counted until the bank decides': 'En disputa: no cuenta hasta que decida el banco',
+  'Save a card': 'Guardar una tarjeta',
+  'Save the client’s card': 'Guardar la tarjeta del cliente',
+  'Replace the card': 'Cambiar la tarjeta',
+  'No card was saved.': 'No se guardó ninguna tarjeta.',
+  'The client types their card on Stripe’s page, on this screen. It is kept for paying at the salon and is not charged now.': 'El cliente escribe su tarjeta en la página de Stripe, en esta pantalla. Se guarda para pagar en el salón y no se cobra ahora.',
+  'How are they paid?': '¿Cómo se le paga?',
+  'Commission (a share of each service)': 'Comisión (una parte de cada servicio)',
+  'Booth rent (they pay the salon weekly)': 'Renta de silla (paga al salón cada semana)',
+  'Decide later': 'Decidir después',
+  'Their share of each service (%)': 'Su parte de cada servicio (%)',
+  'Rent each week': 'Renta por semana',
+  'Choose how they are paid, or Decide later.': 'Elige cómo se le paga, o Decidir después.',
+  'Type the weekly rent in dollars.': 'Escribe la renta semanal en dólares.',
+  'Type their share as a percentage from 0 to 100.': 'Escribe su parte como un porcentaje de 0 a 100.',
+  'Setting up': 'En preparación',
+  'Chosen when they were invited. It starts once they offer a service.': 'Elegido al invitarle. Empieza cuando ofrezca un servicio.',
+  'Payment cannot be taken for their visits until this is set in Settings, Money, Stylist pay.': 'No se pueden cobrar sus visitas hasta elegirlo en Configuración, Dinero, Pago de estilistas.',
+  'Staff pay': 'Pago del equipo',
+  'Add pay for team members without a chair. They cash it out here themselves.': 'Agrega pago para quienes no tienen silla. Ellos mismos lo cobran aquí.',
+  'Who': 'Quién',
+  'What for': 'Por qué',
+  'Front desk, this week': 'Recepción, esta semana',
+  'Add pay': 'Agregar pago',
+  'Take back': 'Quitar',
+  'Taken back': 'Quitado',
+  'Taken back.': 'Quitado.',
+  'Pay added by the salon': 'Pago agregado por el salón',
+  'Type the amount in dollars, like 50 or 50.25.': 'Escribe el monto en dólares, como 50 o 50.25.',
+  'Your share of what was paid': 'Tu parte de lo pagado',
+  'Owed to the salon': 'Pendiente con el salón',
+  'What it is made of': 'De qué se compone',
+  'Nothing yet. Each visit shows here once it is paid for.': 'Nada todavía. Cada visita aparece aquí cuando se paga.',
+  'Payment Receipt': 'Recibo de pago',
+  'This visit has been paid for.': 'Esta visita ya está pagada.',
+  'A card payment for this visit is still going through. Check it before taking another.': 'Un pago con tarjeta de esta visita sigue en proceso. Revísalo antes de cobrar otro.',
+  'This visit\'s payment is being disputed with the client\'s bank.': 'El pago de esta visita está en disputa con el banco del cliente.',
+  'Taking payment in the app is not switched on.': 'Cobrar en la app no está activado.',
+  'This visit is cancelled. Reopen it to take payment.': 'Esta visita está cancelada. Ábrela de nuevo para cobrar.',
+  'This visit is marked a no-show. Mark it done if the client came.': 'Esta visita está marcada como ausencia. Márcala como hecha si el cliente vino.',
+  'Payment can be taken from the day of the visit.': 'Se puede cobrar desde el día de la visita.',
+  'Give every service on the ticket a price first.': 'Ponle primero un precio a cada servicio del ticket.',
+  'Card charges are not switched on yet.': 'Los cobros con tarjeta aún no están activados.',
+  'There is no card saved for this client.': 'No hay tarjeta guardada para este cliente.',
+  'Your card was declined.': 'Tu tarjeta fue rechazada.',
 };
 const DAY3_ES = { Mon: 'lun', Tue: 'mar', Wed: 'mié', Thu: 'jue', Fri: 'vie', Sat: 'sáb', Sun: 'dom' };
 const MON3_ES = { Jan: 'ene', Feb: 'feb', Mar: 'mar', Apr: 'abr', May: 'may', Jun: 'jun', Jul: 'jul', Aug: 'ago', Sep: 'sep', Oct: 'oct', Nov: 'nov', Dec: 'dic' };
 const DAYS_ES = { Monday: 'lunes', Tuesday: 'martes', Wednesday: 'miércoles', Thursday: 'jueves', Friday: 'viernes', Saturday: 'sábado', Sunday: 'domingo' };
 const MONTHS_ES = { January: 'enero', February: 'febrero', March: 'marzo', April: 'abril', May: 'mayo', June: 'junio', July: 'julio', August: 'agosto', September: 'septiembre', October: 'octubre', November: 'noviembre', December: 'diciembre' };
 const I18N_ES_RX = [
+  // Checkout, pay and Payroll from paid visits
+  [/^Pay (\$[\d,.]+) with (.+)$/, 'Pagar $1 con $2'],
+  [/^Continue with (\$[\d,.]+)$/, 'Continuar con $1'],
+  [/^I have (\$[\d,.]+)\. Record the payment$/, 'Tengo $1. Registrar el pago'],
+  [/^Card saved: (.+)\.$/, 'Tarjeta guardada: $1.'],
+  [/^(\$[\d,.]+) refunded$/, '$1 reembolsado'],
+  [/^Type an amount from \$0\.01 to (\$[\d,.]+)\.$/, 'Escribe un monto de $0.01 a $1.'],
+  [/^(\d+) card payments? (?:is|are) still settling and will be added here soon\.$/, (m, n) => `${n} ${n === '1' ? 'pago con tarjeta' : 'pagos con tarjeta'} por liquidar; se agregará aquí pronto.`],
+  [/^(\d+) card payments? still settling$/, (m, n) => `${n} ${n === '1' ? 'pago con tarjeta' : 'pagos con tarjeta'} por liquidar`],
+  [/^(\$[\d,.]+) added for (.+)\.$/, '$1 agregado para $2.'],
+  [/^(.+) \((\$[\d,.]+) to cash out\)$/, '$1 ($2 por cobrar)'],
+  [/^(.+) has no login in the app yet, so payment cannot be taken for them here\.$/, '$1 aún no tiene cuenta en la app, así que aquí no se puede cobrar por sus visitas.'],
+  [/^Set how (.+) is paid first: Settings, Money, Stylist pay\.$/, 'Elige primero cómo se le paga a $1: Configuración, Dinero, Pago de estilistas.'],
+  [/^Services \$[\d,.]+(?: · .+)?$/, (m) => m.replace('Services', 'Servicios').replace('Tip', 'Propina').replace('Refunded', 'Reembolsado').replace('Card fee', 'Tarifa de tarjeta').replace('Salon', 'Salón').replace('Rent', 'Renta').replace('You kept the cash', 'Te quedaste el efectivo').replace('You kept the payment', 'Te quedaste el pago')],
   [/^(\d+) selected$/, '$1 seleccionados'],
   [/^Good morning, (.+)$/, 'Buenos días, $1'], [/^Good afternoon, (.+)$/, 'Buenas tardes, $1'], [/^Good evening, (.+)$/, 'Buenas noches, $1'],
   [/^Good morning$/, 'Buenos días'], [/^Good afternoon$/, 'Buenas tardes'], [/^Good evening$/, 'Buenas noches'],
@@ -6402,8 +6514,8 @@ const I18N_ES_RX = [
   [/^Text from (.+)$/, 'Texto de $1'],
   [/^Appointment texts from Karen's number: confirmations, reminders, moves and cancellations\. Agreed to texts on (.+)\.$/,
     'Textos de citas desde el número de Karen: confirmaciones, recordatorios, cambios y cancelaciones. Aceptó recibir textos el $1.'],
-  [/^From each visit’s price as booked, or its service’s price\. The app doesn’t record payments yet, so this is what visits were worth, not money received\. Cancelled visits and no-shows are left out(?:; (\d+) visits? (?:has|have) no price yet and count as \$0)?\.$/,
-    (m, n) => `Del precio de cada visita al reservarse, o del precio de su servicio. La app aún no registra pagos, así que esto es lo que valieron las visitas, no el dinero recibido. No se cuentan las visitas canceladas ni las ausencias${n ? `; ${n} ${n === '1' ? 'visita no tiene' : 'visitas no tienen'} precio aún y cuentan como $0` : ''}.`],
+  [/^From each visit’s price as booked, or its service’s price, so this is what visits were worth, not money received\. Cancelled visits and no-shows are left out(?:; (\d+) visits? (?:has|have) no price yet and count as \$0)?\.$/,
+    (m, n) => `Del precio de cada visita al reservarse, o del precio de su servicio: es lo que valieron las visitas, no el dinero recibido. No se cuentan las visitas canceladas ni las ausencias${n ? `; ${n} ${n === '1' ? 'visita no tiene' : 'visitas no tienen'} precio aún y cuentan como $0` : ''}.`],
   [/^(\d+) still to come(?: in this period)?$/, '$1 por venir'], [/^(\d+) unpriced$/, '$1 sin precio'],
   // How long ago, and dates the server writes in English.
   [/^just now$/, 'justo ahora'], [/^upcoming$/, 'próximamente'],
@@ -9105,7 +9217,7 @@ async function renderFinance() {
           <span class="fin-v strong" data-l="Earned">${esc(finMoney(s.earnedCents))}${s.unpriced ? `<small>${s.unpriced} unpriced</small>` : ''}</span>
           <span class="fin-v" data-l="Booked ahead">${esc(finMoney(s.aheadCents))}${s.aheadUnpriced ? `<small>${s.aheadUnpriced} unpriced</small>` : ''}</span>
         </div>`).join('')}</div>` : f.own && f.stylists.length ? '' : '<div class="au-empty">No visits in this period.</div>'}
-      <p class="fin-note">${ic('info')}<span>From each visit’s price as booked, or its service’s price. The app doesn’t record payments yet, so this is what visits were worth, not money received. Cancelled visits and no-shows are left out${t.unpriced + t.aheadUnpriced ? `; ${t.unpriced + t.aheadUnpriced} visit${t.unpriced + t.aheadUnpriced === 1 ? ' has' : 's have'} no price yet and count as $0` : ''}.</span></p>`;
+      <p class="fin-note">${ic('info')}<span>From each visit’s price as booked, or its service’s price, so this is what visits were worth, not money received. Cancelled visits and no-shows are left out${t.unpriced + t.aheadUnpriced ? `; ${t.unpriced + t.aheadUnpriced} visit${t.unpriced + t.aheadUnpriced === 1 ? ' has' : 's have'} no price yet and count as $0` : ''}.</span></p>`;
   } catch (err) {
     $('finBody').innerHTML = emptyState({ icon: 'info', title: 'Couldn’t load Finance', text: err.message });
   }
@@ -12086,7 +12198,7 @@ function paintTicket(a) {
   // in, then Done once they are in; Reopen for a cancelled visit. With
   // payment taken in the app, Checkout comes between being in and Done.
   const cta = (act, label, icon) => `<button type="button" class="btn sm tkt-main" data-ad="${act}">${ic(icon)}${esc(label)}</button>`;
-  const due = Boolean(co?.on) && !paid && !co.payments.some((p) => p.status === 'refunded' || p.status === 'dispute_lost');
+  const due = Boolean(co?.on) && !paid && co.why?.code !== 'NO_LOGIN' && !co.payments.some((p) => p.status === 'refunded' || p.status === 'dispute_lost');
   const main = a.status === 'booked'
     ? (!a.checkedInAt ? cta('check_in', 'Check in', 'user-check')
       : due ? cta('checkout', 'Checkout', 'card') : cta('complete', 'Done', 'check'))
@@ -12099,15 +12211,15 @@ function paintTicket(a) {
     if (a.checkedInAt && !paid) mini.push(b('undo_check_in', 'Undo check-in'));
     if (a.checkedInAt && due) mini.push(b('complete', 'Done'));
   }
-  // Marked done first, and paid for after.
-  if (a.status === 'completed' && due && co.canPay) mini.push(b('checkout', 'Checkout'));
+  // Marked done first and paid for after, or refunded to take the right amount.
+  if (co?.canPay && (a.status === 'completed' || (a.checkedInAt && !due))) mini.push(b('checkout', 'Checkout'));
   // "Is this a no-show?" (Luis, 2026-12-01), over the buttons that answer it.
   const late = mayBeNoShow(a, Date.now(), diaryNoShowAfter)
     ? '<p class="note bad" style="flex-basis:100%;margin:0 0 6px">Not checked in yet, past the grace minutes. Mark a no-show if they did not come.</p>' : '';
   $('adMini').innerHTML = late + mini.join('') + main;
   $('adDiv').hidden = !mini.length && !main;
   // Last, bottom left, as words: the one action here that cannot be undone.
-  $('adActs').innerHTML = me?.user?.canAdmin && !paid ? '<button type="button" class="ad-del" data-ad="delete">Delete Ticket</button>' : '';
+  $('adActs').innerHTML = me?.user?.canAdmin && !paid && !co?.payments.some((p) => p.status !== 'failed') ? '<button type="button" class="ad-del" data-ad="delete">Delete Ticket</button>' : '';
 }
 $('adClose').onclick = () => closeDialog($('apptDlg'));
 $('apptDlg').addEventListener('click', (e) => {

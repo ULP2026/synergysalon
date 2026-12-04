@@ -39,6 +39,21 @@ const payFor = (f, a, o = {}) => call(f.cookie.owner, 'POST', 'checkout', {
   ref: a.ref, action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, ...o,
 });
 
+test("opening Payroll asks Stripe for a fee its notice never brought", { skip }, async () => {
+  const f = await setup('led0');
+  const s = bank();
+  try {
+    s.feeLate = true;
+    await payFor(f, await visit(f));
+    let g = await get(f, 'nina');
+    assert.deepEqual([g.balance.availableCents, g.balance.settling], [0, 1]);
+    s.feeArrives();
+    await f.db.query("UPDATE visit_payments SET authorized_at = now() - interval '5 minutes' WHERE tenant_id = $1::uuid", [f.t.id]);
+    g = await get(f, 'nina');
+    assert.deepEqual([g.balance.availableCents, g.balance.settling, g.earnings.rows.length], [6622, 0, 1]);
+  } finally { await cleanup('led0'); }
+});
+
 test('only paid visits count, from $0, and a cash out takes from them once', { skip }, async () => {
   const f = await setup('led1');
   const s = bank();

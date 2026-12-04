@@ -24,7 +24,7 @@
 import { logChanges } from '../staff/_routes/contacts.js';
 import { UNIQUE_VIOLATION, query, transaction } from './db.js';
 import { sendReceipt, sendVisitPaymentAlert } from './email.js';
-import { REFUSED_WORDS, UUID, approveRefusal, cancelOpenIntent, definiteRefusal } from './fees.js';
+import { REFUSED_WORDS, UUID, approveRefusal, cancelOpenIntent, decidingChairIds, definiteRefusal } from './fees.js';
 import { HttpError } from './http.js';
 import { chairHasLoginSql } from './noshow-chairs.js';
 import { arrangementFrom } from './noshow-policy.js';
@@ -397,6 +397,17 @@ async function catchUp(rows, { now = false } = {}) {
     if (p.status === 'charging' || (p.method === 'card' && p.status === 'paid' && p.stripe_fee_cents == null)) any = (await lookUp(p)) || any;
   }
   return any;
+}
+
+/** Opening Payroll asks too, about what is still settling in the person's chairs: a notice from Stripe can be missed. */
+export async function catchUpChairs(user) {
+  const { rows } = await query(
+    `SELECT * FROM visit_payments
+      WHERE tenant_id = $1::uuid AND stylist_id = ANY($2::uuid[]) AND method = 'card'
+        AND status IN ('charging', 'paid') AND stripe_fee_cents IS NULL
+      ORDER BY authorized_at LIMIT 10`,
+    [user.tenant_id, await decidingChairIds({ query }, user)]);
+  await catchUp(rows);
 }
 
 /** "Check": what became of the visit's payment, asked of Stripe now. */

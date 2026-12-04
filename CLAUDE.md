@@ -624,6 +624,43 @@ the real popup with a "test mode" badge, and adds `x-booking-preview` to its
 `/api/` calls, which the server accepts in place of `ONLINE_BOOKING`. Bookings
 made that way are real: name them ZZ and remove them.
 
+**Ticket payments** (branch `ticket-payments`, built 2026-12-03 to 12-04,
+on top of card on file, not live). Payment for a visit is taken on its
+ticket: Checkout, the client's tip, the saved card or a record of cash or
+an outside card, a receipt, refunds, and a balance from paid visits only.
+**Off until `TICKET_CHECKOUT=on`** (`ticketCheckoutOn()`, visit-money.js);
+off, every screen and answer is as before, and a payment already taken
+still shows. Charging a card also needs `cardFeesOn()`.
+- `visit-pay.js` takes, checks and refunds a payment (`/api/staff/checkout`).
+  The row is written as `charging` before Stripe is called; the same
+  `requestId` is the same payment; one live payment a visit (a partial
+  unique index). The browser sends the total it showed and the server
+  refuses a different one. A lost answer is looked up, never charged
+  again. A paid visit is held as it is by a trigger (`ticket-schema.js`):
+  no cancel, move, reprice or delete until refunded, and a visit that ever
+  had a payment is never deleted.
+- `visit-share.js` is the money rules, pure and in whole cents: commission
+  or booth rent, Stripe's fee from the stylist's service share, tips all
+  theirs, a refund off the service first. `recordShare` (visit-money.js)
+  writes only the difference from what is written, so running it twice
+  writes nothing. Check figures, $100 + $20 tip with a $3.78 fee: 50%
+  commission leaves the stylist $66.22; a renter owing $60, $56.22.
+- A card payment counts once Stripe states its fee (`charge.updated`);
+  until then Payroll says it is settling. Opening the ticket or Payroll
+  asks Stripe itself, in case that notice was missed.
+- Nobody without a login can be paid for, nor anyone with no pay chosen
+  (Stylist pay, or while adding them; there is no default).
+  No-show fees are not in this balance: each is already split by its own
+  Stripe transfers.
+- Console: `#payDlg` (checkout; while it is the client's screen Escape
+  does nothing), `paintPaySection` on the ticket, Save a card on the
+  profile (`client-card.js`), Staff pay in Payroll. The names there start
+  `vp` or `pay-mid`, because `payBusy`, `payNote` and `.pay-c` were already
+  Stylist pay's, and a second `let` stops the whole console loading
+  (`tests/ticket-pay-ui.test.js` parses the script for that).
+- Cash Out uses Stripe Connect transfers, so it has been run only against
+  the stand-in, not Stripe's test mode.
+
 **Card on file** (branch `card-on-file`, built 2026-11-23 to 11-25, not
 live). A salon's no-show policy (`tenants.noshow_policy`, migration 065)
 covers some or all of its stylists; a booking with a covered stylist is

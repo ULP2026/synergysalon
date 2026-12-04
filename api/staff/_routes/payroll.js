@@ -48,6 +48,7 @@ import {
 } from '../../_lib/stripe.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { addStaffPay, balanceRows, ledgerBalance, staffPay, ticketCheckoutOn, undoStaffPay } from '../../_lib/visit-money.js';
+import { catchUpChairs } from '../../_lib/visit-pay.js';
 
 const MIN_CENTS = 100;            // $1: below that a bank transfer is not worth making
 const MAX_CENTS = 5000000;        // $50,000 in one go; a typo guard, not a policy
@@ -324,6 +325,7 @@ export default handler({
   async GET(req, res) {
     const user = await requireStaff(req);
     await settleStuck(user);
+    if (ticketCheckoutOn()) await catchUpChairs(user);
     const { acct } = await storedAccount(user);
     const [balance, stripe, mine, earnings] = await Promise.all([
       balanceOf(user), stripeOf(acct), history(user, false), earningsOf(user),
