@@ -4444,7 +4444,7 @@
          here from beside each page's title on request, 2026-10-30, in the
          place the person chip had). On a phone she still floats in the
          bottom-right corner. -->
-    <button type="button" class="btn karen-cta" id="karenBtn" title="Call Karen, the booking assistant">
+    <button type="button" class="btn karen-cta" id="karenBtn" title="Ask Karen, the booking assistant">
       <!-- Her picture is still until the pointer is on the button, then she
            waves (asked for 2026-10-30): the clip sits over the picture and
            shows only while it plays. -->
@@ -4452,7 +4452,7 @@
       <!-- Her number under the name (asked for 2026-10-30), the one clients
            call or text; paintKarenNumber() fills it, and it stays empty
            until a number is connected in Settings, Karen AI. -->
-      <span class="kc-txt"><span>Call Karen</span><small id="karenBtnNum" hidden></small></span>
+      <span class="kc-txt"><span>Ask Karen</span><small id="karenBtnNum" hidden></small></span>
     </button>
   </header>
 
@@ -5835,7 +5835,7 @@ const LOCALE = LANG === 'es' ? 'es-US' : 'en-US';
 const I18N_ES = {
   // The menu and the pages
   'Dashboard': 'Panel', 'Home': 'Inicio', 'Appt. Book': 'Agenda', 'Clients': 'Clientes', 'Settings': 'Configuración',
-  'Call Karen': 'Llamar a Karen', 'Call Karen, the booking assistant': 'Llamar a Karen, la asistente de citas',
+  'Ask Karen': 'Pregúntale a Karen', 'Ask Karen, the booking assistant': 'Pregúntale a Karen, la asistente de citas',
   'Synergy Salon, go to Dashboard': 'Synergy Salon, ir al Panel',
   'Check people in and keep the day on track.': 'Registra la llegada de los clientes y lleva el día al día.',
   'Everyone who has booked or asked about a visit.': 'Todos los que han reservado o preguntado por una visita.',
@@ -16915,7 +16915,7 @@ function paintKarenNumber() {
   const n = me?.salon?.karenPhone || '';
   $('karenBtnNum').textContent = n;
   $('karenBtnNum').hidden = !n;
-  $('karenBtn').title = n ? `Call Karen, the booking assistant · ${n}` : 'Call Karen, the booking assistant';
+  $('karenBtn').title = n ? `Ask Karen, the booking assistant · ${n}` : 'Ask Karen, the booking assistant';
   // The chat window's line under her name leads with the same number.
   $('karenStatus').textContent = n ? `${n} · Booking Assistant · Online` : 'Booking Assistant · Online';
 }
