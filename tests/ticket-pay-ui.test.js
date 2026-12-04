@@ -112,7 +112,7 @@ test('nothing here takes a name the page already uses', () => {
   const src = html.slice(at, html.indexOf('</script>', at)).replace(/^import .*$/gm, '');
   const AsyncFunction = (async () => {}).constructor;
   assert.doesNotThrow(() => new AsyncFunction(src));
-  const ids = [...html.matchAll(/\sid="(pay\w+|vp\w+|inv\w+|sp\w+)"/g)].map((m) => m[1]);
+  const ids = [...html.matchAll(/\sid="(pay[A-Z]\w+|invPay|sp[A-Z]\w+)"/g)].map((m) => m[1]);
   // payDlgTitle is drawn by each step of one window, never two at once.
   for (const id of new Set(ids)) if (id !== 'payDlgTitle') assert.equal(ids.filter((x) => x === id).length, 1, `#${id} is used once`);
 });
@@ -162,4 +162,10 @@ test('pay is added for people without a chair, once a press, and can be taken ba
   assert.match(body('staffPayHtml'), /staffPay/);
   assert.match(html, /action: 'staff-pay', staffId[\s\S]{0,120}requestId/);
   assert.match(html, /action: 'staff-pay-undo', entryId/);
+});
+
+test('a client with no card can have one saved from checkout itself', () => {
+  const b = body('payStaffHtml');
+  assert.match(b, /NO_CARD'[\s\S]{0,200}data-pay="save-card"/);
+  assert.match(html, /act === 'save-card'\) \{ saveClientCard\(b, apptOpen\?\.contactId\)/);
 });

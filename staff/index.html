@@ -3042,6 +3042,8 @@
   .pay-back:focus-visible { outline: 2px solid var(--focus); border-radius: 6px; }
   .pay-mid h2 { margin: 0 0 4px !important; font-size: clamp(1.5rem, 4vw, 2.1rem); text-align: center; }
   .pay-mid > .pay-sub { margin: 0 0 20px; text-align: center; color: var(--muted); overflow-wrap: anywhere; }
+  .pay-logo { display: block; height: 46px; width: auto; margin: 0 auto 18px; }
+  :root[data-theme="dark"] .pay-logo { filter: brightness(0) invert(1); }
   .pay-mid .pay-lines { font-size: 1.05rem; }
   .pay-mid .pay-lines .tot { font-size: 1.5rem; }
   .pay-mid .pay-q { font-size: 1.1rem; text-align: center; margin: 0 0 12px; }
@@ -11837,6 +11839,7 @@ function payStaffHtml() {
     <fieldset class="pay-ways" aria-labelledby="payQ">
       ${co.cards.map((c) => way(c.card, esc(cardLabel(c)), 'Card on file', co.methods.card.ok)).join('')}
       ${co.cards.length && co.methods.card.ok ? '' : way('card', 'Card on file', esc(cardWhy), false)}
+      ${co.methods.card.why?.code === 'NO_CARD' && apptOpen?.contactId ? `<button type="button" class="btn quiet sm" style="justify-self:start" data-pay="save-card">${ic('card')}Save the client’s card</button>` : ''}
       ${way('cash', 'Cash', 'Recorded here, not charged', co.methods.cash.ok)}
       ${way('outside_card', 'Card, outside the app', 'Taken on another card reader. Recorded here, not charged', co.methods.outside_card.ok)}
     </fieldset>
@@ -11857,8 +11860,8 @@ function payClientHtml() {
   const t = (id, big, small) => `<button type="button" data-tip="${id}" aria-pressed="${pay.pick === id}">${big}${small ? `<small>${small}</small>` : ''}</button>`;
   const name = firstName(co.client);
   return `<button type="button" class="pay-back" data-pay="back">Back to staff</button>
-    <div class="pay-mid"><h2 id="payDlgTitle">Your visit today</h2>
-    <p class="pay-sub" data-no-i18n>${esc([me.salon.name, name].filter(Boolean).join(' · '))}</p>
+    <div class="pay-mid"><img class="pay-logo" src="/assets/7c1e4b2a-9d3f-4e61-b8a5-2f0c6d9e1a73.png" alt="${esc(me.salon.name)}"><h2 id="payDlgTitle">Your visit today</h2>
+    <p class="pay-sub" data-no-i18n>${esc([name, co.stylist].filter(Boolean).join(' · '))}</p>
     ${pay.note ? `<p class="note" role="alert">${esc(pay.note)}</p>` : ''}
     ${payLinesHtml(co, ok ? tip : 0)}
     <p class="pay-q">Would you like to add a tip?</p>
@@ -11890,9 +11893,7 @@ function payResultHtml() {
       <p class="pay-sub">Please keep this screen open.</p></div>`;
   }
   if (pay.said === 'paid') {
-    const name = firstName(co.client);
-    return `<div class="pay-mid"><span class="pay-mark">${ic('check')}</span><h2 id="payDlgTitle" role="status">Thank you!</h2>
-      <p class="pay-sub" data-no-i18n>${esc(name)}</p>
+    return `<div class="pay-mid"><span class="pay-mark">${ic('check')}</span><h2 id="payDlgTitle" role="status" style="margin-bottom:12px !important">Thank you!</h2>
       <p class="pay-sum">${esc(finMoney(p.totalCents))} · ${esc(payWay(p))}</p>
       <p class="pay-fine" style="margin:0 0 22px">${co.email ? 'Your receipt is on its way to your email.' : 'There is no email on file, so no receipt was sent.'}</p>
       ${end('Done', 'close')}</div>`;
@@ -11992,6 +11993,7 @@ $('payIn').addEventListener('click', async (e) => {
   if (!b || b.disabled) return;
   const act = b.dataset.pay;
   if (act === 'close') { closePay(); return; }
+  if (act === 'save-card') { saveClientCard(b, apptOpen?.contactId); return; }
   if (act === 'show') { showClient(); return; }
   if (act === 'back' || act === 'staff') { pay.step = 'staff'; pay.note = null; paintPay(); return; }
   if (act === 'price') { pay = null; closeDialog($('payDlg')); priceEdit = apptOpen.ref; svcEdit = null; paintTicket(apptOpen); priceBoxes()[0]?.focus(); return; }
@@ -14144,12 +14146,11 @@ for (const col of [$('pxLeft'), $('pxRight')]) {
 }
 
 /** Stripe's own page for this client's card. It comes back to /clients, where backFromCard() picks it up. */
-async function saveClientCard(btn) {
-  const c = person?.contact;
-  if (!c || btn.disabled) return;
+async function saveClientCard(btn, id = person?.contact.id) {
+  if (!id || btn.disabled) return;
   btn.disabled = true;
   try {
-    const { url } = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id: c.id, op: 'card-setup' }) });
+    const { url } = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id, op: 'card-setup' }) });
     location.assign(url);
   } catch (err) { btn.disabled = false; fail(err); }
 }
