@@ -111,6 +111,27 @@ test('/pricing is its own page, with no price typed in it', () => {
   assert.match(read('sitemap.xml'), /https:\/\/synergysalon\.com\/pricing</);
 });
 
+// The header was a plain bar of its own, so the page looked like another site
+// (RJ, 2026-12-04). It is a copy of the home page's, because the home page is a
+// bundle and this page is not: when one changes, this fails until both do.
+test('/pricing has the home page\'s header: its strip, menus, phone menu and soonest opening', () => {
+  const html = read('pricing.html');
+  const { tpl, head } = page('hair-color-valrico');
+  const links = (s) => [...s.matchAll(/<a [^>]*?href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
+    .map((m) => [m[1].replace(/^#/, '/#'), m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()]);
+  for (const [from, to] of [['<div class="util-bar">', '</nav>'], ['<div class="drawer', '<p class="drawer-meta">']]) {
+    const part = (s) => s.slice(s.indexOf(from), s.indexOf(to, s.indexOf(from)));
+    assert.ok(links(part(html)).length > 2, from);
+    assert.deepEqual(links(part(html)), links(part(tpl)), from);
+  }
+  assert.ok(html.includes('<a class="nav-link" href="/pricing" aria-current="page">Pricing</a>'));
+  const photo = page('index').tpl.match(/<img class="hero-bg" src="([^"]+)"/)[1];
+  assert.ok(html.includes(`<img class="hero-bg" src="${photo}"`), 'the home page\'s photo');
+  const soonest = (s) => s.match(/<script id="ss-earliest">[\s\S]*?<\/script>/)[0];
+  assert.equal(soonest(html), soonest(head));
+  assert.ok(!/\{\{|sc-camel|header class="site"/.test(html), 'nothing left of the old bar or the design tool');
+});
+
 test('the app\'s own booking page shows the same starting price', () => {
   const html = read('shop/index.html');
   assert.ok(!/s\.price\b|service\.price\b/.test(html), 'not the menu\'s old price');

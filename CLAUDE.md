@@ -2873,6 +2873,14 @@ must stay that way: anything committed here is served publicly.
   said "Consultation first. Always."). Both are in the template: a new
   export undoes them.
 
+- **/pricing has the home page's header** (asked for 2026-12-04; its own
+  plain bar looked like another site). `pricing.html` is not a bundle, so the
+  header, menus, phone menu and the CSS they use are a copy in it
+  (`<style id="ss-header">`, `.p-price`), with a small script for the menus.
+  Change the header on the home page and change it there too:
+  `tests/starting-price-ui.test.js` compares the links, photo and
+  `ss-earliest`.
+
 - **Online booking is live again (2026-11-06, asked for).** The
   `ss-booking-paused` block is gone from all nine pages and
   `ONLINE_BOOKING = true`, so every "Book" opens the real survey and the
