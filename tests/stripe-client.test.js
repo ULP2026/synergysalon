@@ -43,6 +43,7 @@ test('createSetupCheckout is a card-only setup session that shows the consent te
     assert.equal(c.params.mode, 'setup');
     assert.equal(c.params.currency, 'usd');
     assert.deepEqual(c.params.payment_method_types, ['card']);
+    assert.deepEqual(c.params.wallet_options, { link: { display: 'never' } }, 'no bank or Link choice beside the card');
     assert.equal(c.params.custom_text.submit.message, 'ZZ consent');
     assert.equal(c.params.expires_at, 1700000000);
     assert.deepEqual(c.params.setup_intent_data.metadata, { appointment: 'a1' });
