@@ -32,16 +32,16 @@ const CO = { on: true, ref: 'R1', serviceCents: 10000, cards: [{ card: 'visit', 
   payment: null, payments: [], canRefund: true, canEditTicket: true, tipChoices: [{ pct: 15, cents: 1500 }, { pct: 20, cents: 2000 }, { pct: 25, cents: 2500 }] };
 
 test('with checkout off the ticket says nothing new', () => {
-  const { ticketMoney } = lift(['ticketMoney', 'paymentRow', 'payRefundPanel', 'payWay'], 'let tktPay = null; let payRefund = null; let payNote = null; let payBusy = false;');
+  const { ticketMoney } = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'], 'let tktPay = null; let vpRefund = null; let vpNote = null; let vpBusy = false;');
   assert.equal(ticketMoney({ ref: 'R1' }), '');
-  const off = lift(['ticketMoney', 'paymentRow', 'payRefundPanel', 'payWay'],
-    'let tktPay = { on: false, ref: "R1" }; let payRefund = null; let payNote = null; let payBusy = false;');
+  const off = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'],
+    'let tktPay = { on: false, ref: "R1" }; let vpRefund = null; let vpNote = null; let vpBusy = false;');
   assert.equal(off.ticketMoney({ ref: 'R1' }), '');
 });
 
 test('the Payment section says what was paid, how, the tip, and who may refund it', () => {
-  const at = (co) => lift(['ticketMoney', 'paymentRow', 'payRefundPanel', 'payWay'],
-    `${STATUS} let tktPay = ${JSON.stringify(co)}; let payRefund = null; let payNote = null; let payBusy = false;`).ticketMoney({ ref: 'R1', status: 'booked' });
+  const at = (co) => lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'],
+    `${STATUS} let tktPay = ${JSON.stringify(co)}; let vpRefund = null; let vpNote = null; let vpBusy = false;`).ticketMoney({ ref: 'R1', status: 'booked' });
   assert.match(at(CO), /Not paid yet/);
   const paid = at({ ...CO, payment: PAID, payments: [PAID], canPay: false });
   for (const x of ['$120.00', '$100.00', '$20.00', 'Visa 4242', 'Paid', 'data-vp="refund"']) assert.ok(paid.includes(x), x);
@@ -103,4 +103,63 @@ test('an answer that never came is asked for again with the same request, never 
 test('the client cannot close the checkout by accident while it is theirs', () => {
   assert.match(body('payLocked'), /client|busy/);
   assert.match(html, /\$\('payDlg'\)\.addEventListener\('cancel', [\s\S]{0,200}payLocked\(\)[\s\S]{0,120}stopImmediatePropagation/);
+});
+
+test('nothing here takes a name the page already uses', () => {
+  // A second `let payBusy` (Stylist pay has one) stops the whole console from
+  // loading, and no other test here would notice: parse all of it.
+  const at = html.indexOf('<script type="module">') + 22;
+  const src = html.slice(at, html.indexOf('</script>', at)).replace(/^import .*$/gm, '');
+  const AsyncFunction = (async () => {}).constructor;
+  assert.doesNotThrow(() => new AsyncFunction(src));
+  const ids = [...html.matchAll(/\sid="(pay\w+|vp\w+|inv\w+|sp\w+)"/g)].map((m) => m[1]);
+  // payDlgTitle is drawn by each step of one window, never two at once.
+  for (const id of new Set(ids)) if (id !== 'payDlgTitle') assert.equal(ids.filter((x) => x === id).length, 1, `#${id} is used once`);
+});
+
+test('a stylist is added with how they are paid, or a plain "decide later"', () => {
+  const { invitePay } = lift(['dollarsToCents', 'invitePay']);
+  assert.deepEqual(invitePay({ role: 'front_desk', type: 'commission', pct: '50' }), { pay: null });
+  assert.match(invitePay({ role: 'stylist', type: '' }).error, /how they are paid/);
+  assert.deepEqual(invitePay({ role: 'stylist', type: 'later' }), { pay: null });
+  assert.deepEqual(invitePay({ role: 'stylist', type: 'commission', pct: '50' }), { pay: { payType: 'commission', stylistPct: 50 } });
+  assert.equal(invitePay({ role: 'stylist', type: 'commission', pct: '' }).field, 'payPct');
+  assert.equal(invitePay({ role: 'stylist', type: 'commission', pct: '150' }).field, 'payPct');
+  assert.deepEqual(invitePay({ role: 'stylist', type: 'booth_renter', rent: '200', start: '2026-12-07' }),
+    { pay: { payType: 'booth_renter', rentCents: 20000, rentStartsOn: '2026-12-07' } });
+  assert.equal(invitePay({ role: 'stylist', type: 'booth_renter', rent: '', start: '2026-12-07' }).field, 'payRent');
+  assert.equal(invitePay({ role: 'stylist', type: 'booth_renter', rent: '200', start: '' }).field, 'payStart');
+  assert.match(html, /action: 'create', name, phone, email, role: el\.role\.value, avatar: charAvatar\(name\), \.\.\.\(how\.pay \? \{ pay: how\.pay \} : \{\}\)/);
+});
+
+test('pay chosen for somebody with no chair yet is shown and saved by their login', () => {
+  assert.match(body('paintPayCard'), /pendingPay/);
+  assert.match(html, /row\.dataset\.staff \? \{ staff: row\.dataset\.staff, arrangement/);
+});
+
+test('each visit behind a balance shows where the money went, to the cent', () => {
+  const { shareLine, signedMoney } = lift(['shareLine', 'signedMoney']);
+  assert.equal(signedMoney(4500), '$45.00');
+  assert.equal(signedMoney(-4000), '− $40.00');
+  const r = { kind: 'visit', method: 'card', keptBy: null, serviceCents: 10000, tipCents: 2000, refundedCents: 0,
+    stripeFeeCents: 378, salonCents: 5000, rentCents: 0, cents: 6622 };
+  assert.equal(shareLine(r), 'Services $100.00 · Tip $20.00 · Card fee − $3.78 · Salon − $50.00');
+  assert.equal(shareLine({ ...r, method: 'cash', keptBy: 'stylist', stripeFeeCents: 0, tipCents: 0, salonCents: 4500, refundedCents: 1000 }),
+    'Services $100.00 · Refunded − $10.00 · Salon − $45.00 · You kept the cash');
+  assert.equal(shareLine({ kind: 'staff_pay', cents: 100 }), '');
+});
+
+test('a card is saved from a profile on Stripe\'s page, and read back on return', () => {
+  assert.match(body('saveClientCard'), /op: 'card-setup'/);
+  assert.match(body('saveClientCard'), /location\.assign\(url\)/);
+  assert.match(body('backFromCard'), /op: 'card-confirm'/);
+  // The address is cleaned before anything is asked, so a reload cannot repeat it.
+  const b = body('backFromCard');
+  assert.ok(b.indexOf('history.replaceState') < b.indexOf("'card-confirm'"));
+});
+
+test('pay is added for people without a chair, once a press, and can be taken back', () => {
+  assert.match(body('staffPayHtml'), /staffPay/);
+  assert.match(html, /action: 'staff-pay', staffId[\s\S]{0,120}requestId/);
+  assert.match(html, /action: 'staff-pay-undo', entryId/);
 });

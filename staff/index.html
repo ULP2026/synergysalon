@@ -1652,6 +1652,8 @@
   .px-form label { margin: 0; }
   .px-form .note { margin: 0; }
   .px-form-acts { display: flex; justify-content: flex-end; gap: 8px; }
+  .px-card { display: flex; align-items: baseline; gap: 10px; margin: 10px 0; font-size: var(--fs-sm); }
+  .px-card small { color: var(--muted); font-size: var(--fs-xs); }
   .px-hint { margin: 10px 0 0; font-size: var(--fs-xs); color: var(--muted); }
   .px-pref { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
   .px-pref + .px-pref { border-top: 1px solid var(--hair); padding-top: 10px; margin-top: 4px; }
@@ -2142,6 +2144,9 @@
   .ps-row span small { display: block; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ps-row > b { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
   .ps-row > b.none { font-weight: 400; color: var(--faint); font-size: var(--fs-xs); }
+  .ps-split { align-items: start; grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .ps-split span b, .ps-split span small { white-space: normal; overflow-wrap: anywhere; }
+  .sp-form { margin: 10px 0 12px; }
   .ps-foot { margin: 8px 2px 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
   .ps-empty { padding: 16px 12px; font-size: var(--fs-sm); color: var(--muted); text-align: center; }
   @media (max-width: 420px) { .ps-row { grid-template-columns: 70px minmax(0, 1fr) auto; gap: 8px; padding: 9px 10px; } }
@@ -3031,15 +3036,15 @@
   .pay-in .note { margin: 0 0 14px; }
   dialog.pay.full { width: 100vw; height: 100vh; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
   dialog.pay.full .pay-in { display: flex; flex-direction: column; padding: max(20px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); }
-  .pay-c { width: min(640px, 100%); margin: auto; }
+  .pay-mid { width: min(640px, 100%); margin: auto; }
   .pay-back { align-self: flex-start; flex: none; padding: 8px 4px; border: 0; background: none; color: var(--muted); font: inherit;
               font-size: var(--fs-sm); cursor: pointer; }
   .pay-back:focus-visible { outline: 2px solid var(--focus); border-radius: 6px; }
-  .pay-c h2 { margin: 0 0 4px !important; font-size: clamp(1.5rem, 4vw, 2.1rem); text-align: center; }
-  .pay-c > .pay-sub { margin: 0 0 20px; text-align: center; color: var(--muted); overflow-wrap: anywhere; }
-  .pay-c .pay-lines { font-size: 1.05rem; }
-  .pay-c .pay-lines .tot { font-size: 1.5rem; }
-  .pay-c .pay-q { font-size: 1.1rem; text-align: center; margin: 0 0 12px; }
+  .pay-mid h2 { margin: 0 0 4px !important; font-size: clamp(1.5rem, 4vw, 2.1rem); text-align: center; }
+  .pay-mid > .pay-sub { margin: 0 0 20px; text-align: center; color: var(--muted); overflow-wrap: anywhere; }
+  .pay-mid .pay-lines { font-size: 1.05rem; }
+  .pay-mid .pay-lines .tot { font-size: 1.5rem; }
+  .pay-mid .pay-q { font-size: 1.1rem; text-align: center; margin: 0 0 12px; }
   .pay-tips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
   .pay-tips.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 18px; }
   .pay-tips button { display: grid; align-content: center; gap: 2px; min-height: 76px; padding: 8px; border: 1px solid var(--line-2); border-radius: 16px;
@@ -3052,7 +3057,7 @@
   .pay-other { margin: 0 0 18px; }
   .pay-other input { height: 58px; font-size: 1.5rem; font-weight: 650; padding-left: 36px !important; }
   .pay-other .cof-money > i { font-size: 1.3rem; left: 14px; }
-  .pay-c .pay-go { height: 64px; font-size: 1.2rem; white-space: normal; line-height: 1.2; }
+  .pay-mid .pay-go { height: 64px; font-size: 1.2rem; white-space: normal; line-height: 1.2; }
   .pay-fine { margin: 12px 0 0; text-align: center; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; }
   .pay-mark { display: grid; place-items: center; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%;
               background: color-mix(in srgb, var(--ok) 16%, var(--card)); color: var(--ok); }
@@ -5586,6 +5591,22 @@
         <option value="admin">Admin</option>
         <option value="owner">Owner</option>
       </select></label>
+    <!-- Booth rent or commission, chosen as they are added (Luis, 2026-12-03). -->
+    <div class="inv-pay" id="invPay">
+      <label><span>How are they paid?</span>
+        <select name="payType">
+          <option value="">Choose one</option>
+          <option value="commission">Commission (a share of each service)</option>
+          <option value="booth_renter">Booth rent (they pay the salon weekly)</option>
+          <option value="later">Decide later</option>
+        </select></label>
+      <label data-inv="commission" hidden><span>Their share of each service (%)</span><input name="payPct" inputmode="decimal" autocomplete="off" placeholder="50"></label>
+      <div class="two" data-inv="booth_renter" hidden>
+        <label><span>Rent each week</span><span class="cof-money"><i aria-hidden="true">$</i><input name="payRent" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+        <label><span>Starting</span><input type="date" name="payStart"></label>
+      </div>
+      <p class="small muted" data-inv="later" hidden>Payment cannot be taken for their visits until this is set in Settings, Money, Stylist pay.</p>
+    </div>
     <div class="ad-acts">
       <button type="button" class="btn quiet" id="invNewCancel">Cancel</button>
       <button type="submit" class="btn" id="invNewSend"><svg class="ic"><use href="#i-send"/></svg>Send Invitation</button>
@@ -5676,7 +5697,7 @@
 <!-- Checkout (ticket payments, 2026-12-04): the desk picks how the client is
      paying, then hands over the iPad for the client to choose a tip and press
      Pay. One window, redrawn per step by paintPay(). -->
-<dialog id="payDlg" class="pay" aria-labelledby="payTitle"><div class="pay-in" id="payIn"></div></dialog>
+<dialog id="payDlg" class="pay" aria-labelledby="payDlgTitle"><div class="pay-in" id="payIn"></div></dialog>
 
 <!-- Move an appointment to another day, time or stylist (2026-11-02): the
      way to move one that works everywhere, beside dragging it on the day. -->
@@ -7885,6 +7906,8 @@ function paintPayroll() {
         <span class="pr-amt" id="prAmt">${esc(finMoney(b.availableCents))}</span>
         <span class="pr-lbl">Earned Income</span>
         ${b.pendingCents ? `<span class="pr-held">${esc(finMoney(b.pendingCents))} on its way</span>` : ''}
+        ${b.settling ? `<span class="pr-held">${b.settling === 1 ? '1 card payment still settling' : `${b.settling} card payments still settling`}</span>` : ''}
+        ${b.owedCents ? `<span class="pr-held">${esc(finMoney(b.owedCents))} owed to the salon</span>` : ''}
       </div>
       <button type="button" class="btn pr-go" id="prCashOut">${ic('dollar')}Cash Out</button>
     </div>
@@ -7896,7 +7919,44 @@ function paintPayroll() {
        ${p.canDecide && !st.configured ? '<p class="pr-stripe"><span class="chip">Not switched on</span><span>Add the salon’s Stripe secret key in Vercel (STRIPE_SECRET_KEY) to switch payouts on.</span></p>' : ''}`}
     ${p.team ? `<h3 class="pr-h">Team payouts</h3>${p.team.length
       ? `<div class="co-list">${p.team.map((r) => prRow(r, true)).join('')}</div>`
-      : '<p class="muted small co-empty">Nobody has cashed out yet.</p>'}` : ''}`;
+      : '<p class="muted small co-empty">Nobody has cashed out yet.</p>'}` : ''}
+    ${p.staffPay ? staffPayHtml(p.staffPay) : ''}`;
+}
+
+/**
+ * Pay the owner adds for somebody without a chair (Luis, 2026-12-01: the
+ * front desk is paid from the app too), who cashes it out as a stylist does.
+ * A chair's own pay only ever comes from its paid visits.
+ */
+let spBusy = false;
+let spNote = null;
+function staffPayHtml(d) {
+  if (!d.people.length && !d.entries.length) return '';
+  return `<h3 class="pr-h">Staff pay</h3>
+    <p class="asub">Add pay for team members without a chair. They cash it out here themselves.</p>
+    ${d.people.length ? `<form class="pay-form sp-form" id="spForm" novalidate>
+      <label><span>Who</span><select id="spWho">${d.people.map((x) => `<option value="${esc(x.id)}">${esc(`${x.name} (${finMoney(x.balanceCents)} to cash out)`)}</option>`).join('')}</select></label>
+      <label><span>Amount</span><span class="cof-money"><i aria-hidden="true">$</i><input id="spAmt" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+      <label><span>What for</span><input id="spFor" maxlength="300" autocomplete="off" placeholder="Front desk, this week"></label>
+      <button type="submit" class="btn sm" id="spAdd"${spBusy ? ' disabled' : ''}>Add pay</button></form>` : ''}
+    ${spNote ? `<p class="note ${spNote.kind}" role="alert">${esc(spNote.text)}</p>` : ''}
+    ${d.entries.length ? `<div class="co-list">${d.entries.map((x) => `<div class="co-row"><span class="co-what"><b>${esc(finMoney(x.amountCents))}</b>
+      <small>${esc([x.name, x.note, fmtWhen(x.at, { month: 'short', day: 'numeric' }), x.by ? `by ${x.by}` : ''].filter(Boolean).join(' · '))}</small></span>
+      <span class="co-acts">${x.undone ? '<span class="chip">Taken back</span>' : `<button type="button" class="btn quiet sm" data-sp-undo="${esc(x.id)}"${spBusy ? ' disabled' : ''}>Take back</button>`}</span></div>`).join('')}</div>` : ''}`;
+}
+async function staffPayPost(body, done) {
+  if (spBusy) return;
+  spBusy = true;
+  spNote = null;
+  try {
+    const r = await api('/api/staff/payroll', { method: 'POST', body: JSON.stringify(body) });
+    payroll.staffPay = r.staffPay;
+    spNote = { text: done, kind: 'good' };
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    spNote = { text: err.message, kind: 'bad' };
+  } finally { spBusy = false; }
+  paintPayroll();
 }
 
 /**
@@ -7905,8 +7965,38 @@ function paintPayroll() {
  * service with its date, client and earnings. Every figure is the server's
  * (balanceOf and earningsOf share one rule); nothing is added up here.
  */
+/** "− $40.00": a minus a person reads as one. */
+function signedMoney(c) { return c < 0 ? `− ${finMoney(-c)}` : finMoney(c); }
+/** Where one paid visit's money went, in the order it was taken out (visit-share.js). */
+function shareLine(r) {
+  if (r.kind !== 'visit') return '';
+  const less = (label, c) => (c ? `${label} − ${finMoney(c)}` : '');
+  return [`Services ${finMoney(r.serviceCents)}`, r.tipCents ? `Tip ${finMoney(r.tipCents)}` : '', less('Refunded', r.refundedCents),
+    less('Card fee', r.stripeFeeCents), less('Salon', r.salonCents), less('Rent', r.rentCents),
+    r.keptBy === 'stylist' ? `You kept the ${r.method === 'cash' ? 'cash' : 'payment'}` : ''].filter(Boolean).join(' · ');
+}
+/** The same window with payment taken in the app: what the visits that were paid for left them. */
+function ledgerSummary(b, e) {
+  const line = (label, text, cls = '') => `<div class="${cls}"><span>${esc(label)}</span><b>${esc(text)}</b></div>`;
+  const row = (r) => `<div class="ps-row ps-split" role="listitem">
+      <time datetime="${esc(r.at)}">${esc(fmtWhen(r.at, { month: 'short', day: 'numeric' }))}</time>
+      <span><b>${esc(r.service)}</b>${r.client ? `<small>${esc(r.client)}</small>` : ''}${r.kind === 'visit' ? `<small>${esc(shareLine(r))}</small>` : '<small>Pay added by the salon</small>'}
+        ${r.status === 'disputed' ? '<small>Disputed: not counted until the bank decides</small>' : ''}</span>
+      <b>${esc(signedMoney(r.cents))}</b></div>`;
+  return `<div class="ps-tot">
+      ${line('Your share of what was paid', signedMoney(b.earnedCents))}
+      ${b.paidCents ? line('Already paid out', signedMoney(-b.paidCents)) : ''}
+      ${b.pendingCents ? line('On its way to your bank', signedMoney(-b.pendingCents)) : ''}
+      ${line('Ready to cash out', finMoney(b.availableCents), 'ps-net')}
+      ${b.owedCents ? line('Owed to the salon', finMoney(b.owedCents)) : ''}
+    </div>
+    ${b.settling ? `<p class="ps-foot">${b.settling === 1 ? '1 card payment is' : `${b.settling} card payments are`} still settling and will be added here soon.</p>` : ''}
+    <div class="ps-h"><h3>What it is made of</h3></div>
+    <div class="ps-list" role="list">${e.rows.length ? e.rows.map(row).join('') : '<p class="ps-empty">Nothing yet. Each visit shows here once it is paid for.</p>'}</div>`;
+}
 function cashSummary(b, e) {
   if (!e) return '';
+  if (payroll?.ledger) return ledgerSummary(b, e);
   const n = e.count;
   const line = (label, cents, cls = '') => `<div class="${cls}"><span>${esc(label)}</span><b>${esc(cents)}</b></div>`;
   const tot = `<div class="ps-tot">
@@ -8093,6 +8183,15 @@ function dollarBurst() {
 
 $('cashCard').addEventListener('click', async (e) => {
   if (e.target.closest('#prCashOut')) { openCashOut(); return; }
+  const undo = e.target.closest('[data-sp-undo]');
+  if (undo) {
+    const x = payroll.staffPay.entries.find((y) => y.id === undo.dataset.spUndo);
+    if (x && confirm(`Take back ${finMoney(x.amountCents)} from ${x.name}? If they already cashed it out, it comes off their next pay.`)) {
+      undo.disabled = true;
+      staffPayPost({ action: 'staff-pay-undo', entryId: x.id }, 'Taken back.');
+    }
+    return;
+  }
   const link = e.target.closest('[data-pr]');
   if (link) { payrollLink(link.dataset.pr, link); return; }
   const b = e.target.closest('[data-co]');
@@ -8111,6 +8210,30 @@ $('cashMeOut').onclick = () => {
   if (go.dataset.do === 'all') cashOut(null, go, $('cashDlgNote'));
 };
 $('cashPartial').onclick = openPartial;
+// The press, kept until it is answered: pressed again after a lost answer, it
+// is the same pay to the server and is added once.
+let spRequest = null;
+$('cashCard').addEventListener('submit', async (e) => {
+  if (e.target.id !== 'spForm') return;
+  e.preventDefault();
+  if (spBusy) return;
+  const staffId = $('spWho').value;
+  const amountCents = dollarsToCents($('spAmt').value);
+  const why = $('spFor').value.trim();
+  const who = payroll.staffPay.people.find((x) => x.id === staffId);
+  if (!amountCents || Number.isNaN(amountCents)) {
+    toast('Type the amount in dollars, like 50 or 50.25.', 'bad');
+    $('spAmt').focus();
+    return;
+  }
+  if (!confirm(`Add ${finMoney(amountCents)} to ${who.name}’s pay?`)) return;
+  const key = [staffId, amountCents, why].join('|');
+  if (spRequest?.key !== key) spRequest = { key, id: crypto.randomUUID() };
+  $('spAdd').disabled = true;
+  await staffPayPost({ action: 'staff-pay', staffId, amountCents, note: why, requestId: spRequest.id }, `${finMoney(amountCents)} added for ${who.name}.`);
+  if (spNote?.kind === 'good') spRequest = null;
+  else if ($('spAmt')) { $('spWho').value = staffId; $('spAmt').value = centsText(amountCents); $('spFor').value = why; }
+});
 for (const x of document.querySelectorAll('[data-pr-close]')) x.onclick = () => closeDialog(x.closest('dialog'));
 document.querySelector('[data-pr-back]').onclick = () => { closeDialog($('cashPartDlg')); openCashOut(); };
 $('cashPartRange').oninput = (e) => { $('cashPartAmt').value = e.target.value; };
@@ -8530,15 +8653,15 @@ function payRow(s) {
   const a = s.arrangement || {};
   const type = a.payType || '';
   const busy = payBusy.has(s.slug);
-  return `<div class="pay-row" data-pay="${esc(s.slug)}">
+  return `<div class="pay-row" data-pay="${esc(s.slug)}"${s.staffId ? ` data-staff="${esc(s.staffId)}"` : ''}>
     <div class="pay-top">
       <b class="pay-name">${esc(s.name)}</b>
-      <span class="pay-st"><small>Stripe</small>${s.hasStripeAccount ? '<span class="chip ok">Connected</span>' : '<span class="chip">Not connected</span>'}</span>
+      ${s.staffId ? '<span class="chip invited">Setting up</span>' : `<span class="pay-st"><small>Stripe</small>${s.hasStripeAccount ? '<span class="chip ok">Connected</span>' : '<span class="chip">Not connected</span>'}</span>`}
     </div>
-    <div class="pay-figs">
+    ${s.staffId ? '<p class="small muted" style="margin:6px 0 10px">Chosen when they were invited. It starts once they offer a service.</p>' : `<div class="pay-figs">
       <span><em>Rent owed</em>${esc(finMoney(s.rentDueCents || 0))}</span>
       <span><em>Owed to the platform</em>${esc(finMoney(s.platformDueCents || 0))}</span>
-    </div>
+    </div>`}
     <div class="pay-form" data-type="${esc(type)}">
       <label><span>Pay</span><select data-pay-type>
         <option value=""${type ? '' : ' selected'}>Not set</option>
@@ -8565,7 +8688,7 @@ function paintPayCard() {
   const ps = c.paySettings || {};
   host.innerHTML = `<h2 class="ahead" id="payTitle">${ic('users-plus')}Stylist pay</h2>
     <p class="asub">How each stylist is paid decides how a fee is split: a commission share, or booth rent the salon takes from their share.</p>
-    <div class="pay-list">${(c.stylists || []).map(payRow).join('') || '<p class="small muted">No stylists yet.</p>'}</div>
+    <div class="pay-list">${[...(c.stylists || []), ...(c.pendingPay || []).map((x) => ({ ...x, slug: `staff-${x.staffId}` }))].map(payRow).join('') || '<p class="small muted">No stylists yet.</p>'}</div>
     <div class="pay-set">
       <label><span>Who pays a dispute fee</span><select id="payDispute">
         ${[['salon', 'The salon'], ['stylist', 'The stylist'], ['platform', 'The platform']].map(([k, l]) =>
@@ -8636,7 +8759,8 @@ $('payCard').addEventListener('click', async (e) => {
   payBusy.add(slug);
   save.disabled = true;
   try {
-    await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ stylist: slug, arrangement: out.arrangement }) });
+    await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify(
+      row.dataset.staff ? { staff: row.dataset.staff, arrangement: out.arrangement } : { stylist: slug, arrangement: out.arrangement }) });
     // The rent owed may have moved with it: read the figures again.
     payBusy.delete(slug);
     moneyCfg = await api('/api/staff/money');
@@ -11158,8 +11282,8 @@ async function openTicket(ref, seed = null) {
   priceEdit = null;
   svcEdit = null;
   tktPay = null;
-  payRefund = null;
-  payNote = null;
+  vpRefund = null;
+  vpNote = null;
   paintTicket(seed || { ref, guestName: '', status: 'booked', loading: true });
   openDialog($('apptDlg'));
   if (dgDemo && seed) return;
@@ -11490,9 +11614,9 @@ $('adPay').addEventListener('click', async (e) => {
 // did before. Nothing here works out money except adding the tip on screen;
 // the server refuses a total that is not its own.
 let tktPay = null;      // the open ticket's checkout, or null while it is not known
-let payRefund = null;   // { id, step: 'amount' | 'confirm', cents, text, shown }
-let payNote = null;     // { id, text, kind }, said under that payment
-let payBusy = false;
+let vpRefund = null;   // { id, step: 'amount' | 'confirm', cents, text, shown }
+let vpNote = null;     // { id, text, kind }, said under that payment
+let vpBusy = false;
 
 /** How a visit stands with payment; null if it could not be read, and the ticket then offers no payment. */
 async function loadCheckout(ref) {
@@ -11517,18 +11641,18 @@ function payWay(p) {
 }
 
 /** The refund of one payment, as a fee's is made: an amount, then a yes. */
-function payRefundPanel(p) {
-  if (!payRefund || payRefund.id !== p.id) return '';
+function vpRefundPanel(p) {
+  if (!vpRefund || vpRefund.id !== p.id) return '';
   const left = p.totalCents - p.refundedCents;
-  const busy = payBusy ? ' disabled' : '';
+  const busy = vpBusy ? ' disabled' : '';
   const byHand = p.method === 'card' ? '' : '<p class="small">Give the money back yourself. This only records it.</p>';
-  if (payRefund.step === 'confirm') {
-    return `<div class="fee-ref"><p><b>Refund ${esc(finMoney(payRefund.cents))}?</b></p>${byHand}
+  if (vpRefund.step === 'confirm') {
+    return `<div class="fee-ref"><p><b>Refund ${esc(finMoney(vpRefund.cents))}?</b></p>${byHand}
       <div class="cof-acts"><button type="button" class="btn quiet sm" data-vp="refund-back"${busy}>Back</button>
         <button type="button" class="btn sm" data-vp="refund-go"${busy}>Refund</button></div></div>`;
   }
   return `<div class="fee-ref">${byHand}
-    <label><span>Amount to refund</span><span class="cof-money"><i aria-hidden="true">$</i><input data-vp-amt inputmode="decimal" autocomplete="off" value="${esc(payRefund.text || '')}"></span>
+    <label><span>Amount to refund</span><span class="cof-money"><i aria-hidden="true">$</i><input data-vp-amt inputmode="decimal" autocomplete="off" value="${esc(vpRefund.text || '')}"></span>
       <small class="cof-hint">Up to ${esc(finMoney(left))}.</small></label>
     <div class="cof-acts"><button type="button" class="btn quiet sm" data-vp="refund-cancel">Cancel</button>
       <button type="button" class="btn sm" data-vp="refund-next">Next</button></div></div>`;
@@ -11538,10 +11662,10 @@ function payRefundPanel(p) {
 function paymentRow(p, canRefund) {
   const [cls, label] = PAY_STATUS[p.status] || ['', p.status];
   const tried = p.status === 'failed' || p.status === 'requires_action';
-  const said = payNote?.id === p.id ? payNote : null;
+  const said = vpNote?.id === p.id ? vpNote : null;
   const acts = [];
-  if (p.status === 'charging') acts.push(`<button type="button" class="btn quiet sm" data-vp="check"${payBusy ? ' disabled' : ''}>Check again</button>`);
-  if (canRefund && p.status === 'paid' && p.refundedCents < p.totalCents && payRefund?.id !== p.id) {
+  if (p.status === 'charging') acts.push(`<button type="button" class="btn quiet sm" data-vp="check"${vpBusy ? ' disabled' : ''}>Check again</button>`);
+  if (canRefund && p.status === 'paid' && p.refundedCents < p.totalCents && vpRefund?.id !== p.id) {
     acts.push('<button type="button" class="btn quiet sm" data-vp="refund">Refund</button>');
   }
   const bits = [`<small><span>Services</span> ${esc(finMoney(p.serviceCents))} · <span>Tip</span> ${esc(finMoney(p.tipCents))}</small>`];
@@ -11555,7 +11679,7 @@ function paymentRow(p, canRefund) {
     ${p.error ? `<p class="vp-why">${esc(p.error)}</p>` : ''}
     ${p.status === 'charging' ? '<p class="vp-why">Waiting for Stripe’s answer. Do not take another payment until it is known.</p>' : ''}
     ${said ? `<p class="note ${said.kind}">${esc(said.text)}</p>` : ''}
-    ${payRefundPanel(p)}
+    ${vpRefundPanel(p)}
     ${acts.length ? `<div class="vp-acts">${acts.join('')}</div>` : ''}
   </div>`;
 }
@@ -11595,45 +11719,45 @@ async function reloadTicket(ref) {
 
 $('adPay').addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-vp]');
-  if (!b || b.disabled || !apptOpen || !tktPay || payBusy) return;
+  if (!b || b.disabled || !apptOpen || !tktPay || vpBusy) return;
   const a = apptOpen;
   const p = tktPay.payments.find((x) => x.id === b.closest('[data-vp-id]').dataset.vpId);
   if (!p) return;
   const act = b.dataset.vp;
   const again = () => paintPaySection(a);
-  if (act === 'refund') { payRefund = { id: p.id, step: 'amount', text: '' }; payNote = null; again(); $('adPay').querySelector('[data-vp-amt]')?.focus(); return; }
-  if (act === 'refund-cancel') { payRefund = null; payNote = null; again(); return; }
-  if (act === 'refund-back') { payRefund = { ...payRefund, step: 'amount' }; again(); return; }
+  if (act === 'refund') { vpRefund = { id: p.id, step: 'amount', text: '' }; vpNote = null; again(); $('adPay').querySelector('[data-vp-amt]')?.focus(); return; }
+  if (act === 'refund-cancel') { vpRefund = null; vpNote = null; again(); return; }
+  if (act === 'refund-back') { vpRefund = { ...vpRefund, step: 'amount' }; again(); return; }
   if (act === 'refund-next') {
     const text = b.closest('.fee-ref').querySelector('[data-vp-amt]').value;
     const cents = dollarsToCents(text);
     const left = p.totalCents - p.refundedCents;
     const bad = !cents || Number.isNaN(cents) || cents > left;
-    payNote = bad ? { id: p.id, text: `Type an amount from $0.01 to ${finMoney(left)}.`, kind: 'bad' } : null;
+    vpNote = bad ? { id: p.id, text: `Type an amount from $0.01 to ${finMoney(left)}.`, kind: 'bad' } : null;
     // What the screen showed as refunded when the amount was chosen goes with
     // it, so the same refund pressed twice is refused, never made twice.
-    payRefund = bad ? { ...payRefund, text } : { id: p.id, step: 'confirm', cents, text, shown: p.refundedCents };
+    vpRefund = bad ? { ...vpRefund, text } : { id: p.id, step: 'confirm', cents, text, shown: p.refundedCents };
     again();
     return;
   }
-  payBusy = true;
+  vpBusy = true;
   again();
   try {
     if (act === 'check') {
       const r = await payPost({ ref: a.ref, action: 'check' });
-      payNote = r.payment?.status === 'charging' ? { id: p.id, text: 'Still going through. Check again in a minute.', kind: '' } : null;
+      vpNote = r.payment?.status === 'charging' ? { id: p.id, text: 'Still going through. Check again in a minute.', kind: '' } : null;
     } else if (act === 'refund-go') {
-      await payPost({ ref: a.ref, action: 'refund', payment: p.id, amountCents: payRefund.cents, expectedRefundedCents: payRefund.shown });
-      payRefund = null;
-      payNote = { id: p.id, text: 'Refunded.', kind: 'good' };
+      await payPost({ ref: a.ref, action: 'refund', payment: p.id, amountCents: vpRefund.cents, expectedRefundedCents: vpRefund.shown });
+      vpRefund = null;
+      vpNote = { id: p.id, text: 'Refunded.', kind: 'good' };
     }
   } catch (err) {
-    if (err.message === 'signed out') { payBusy = false; return; }
-    payNote = { id: p.id, text: err.code === 'REFUND_DONE' ? 'That refund already went through.' : err.message, kind: err.code === 'REFUND_DONE' ? 'good' : 'bad' };
+    if (err.message === 'signed out') { vpBusy = false; return; }
+    vpNote = { id: p.id, text: err.code === 'REFUND_DONE' ? 'That refund already went through.' : err.message, kind: err.code === 'REFUND_DONE' ? 'good' : 'bad' };
     // A lost answer keeps the amount, to press again safely; anything else starts over from what is true now.
-    if (err.status !== 502) payRefund = null;
+    if (err.status !== 502) vpRefund = null;
   }
-  payBusy = false;
+  vpBusy = false;
   await reloadTicket(a.ref);
 });
 
@@ -11704,7 +11828,7 @@ function payStaffHtml() {
   const cardWhy = co.methods.card.why?.message || '';
   const hourly = co.lines.some((l) => l.perHour);
   const kept = pay.way === 'cash' || pay.way === 'outside_card';
-  return `<div class="pay-h"><span><h2 id="payTitle">Checkout</h2><small data-no-i18n>${esc([co.client, co.stylist].filter(Boolean).join(' · '))}</small></span>
+  return `<div class="pay-h"><span><h2 id="payDlgTitle">Checkout</h2><small data-no-i18n>${esc([co.client, co.stylist].filter(Boolean).join(' · '))}</small></span>
       <button type="button" class="iconbtn lg" data-pay="close" aria-label="Close">${ic('x')}</button></div>
     ${pay.note ? `<p class="note bad" role="alert">${esc(pay.note)}</p>` : ''}
     ${payLinesHtml(co)}
@@ -11733,7 +11857,7 @@ function payClientHtml() {
   const t = (id, big, small) => `<button type="button" data-tip="${id}" aria-pressed="${pay.pick === id}">${big}${small ? `<small>${small}</small>` : ''}</button>`;
   const name = firstName(co.client);
   return `<button type="button" class="pay-back" data-pay="back">Back to staff</button>
-    <div class="pay-c"><h2 id="payTitle">Your visit today</h2>
+    <div class="pay-mid"><h2 id="payDlgTitle">Your visit today</h2>
     <p class="pay-sub" data-no-i18n>${esc([me.salon.name, name].filter(Boolean).join(' · '))}</p>
     ${pay.note ? `<p class="note" role="alert">${esc(pay.note)}</p>` : ''}
     ${payLinesHtml(co, ok ? tip : 0)}
@@ -11748,7 +11872,7 @@ function payClientHtml() {
 
 function payTakeHtml() {
   const total = finMoney(pay.co.serviceCents + pay.tip);
-  return `<div class="pay-h"><span><h2 id="payTitle">${pay.way === 'cash' ? 'Take the cash' : 'Charge the card on your reader'}</h2>
+  return `<div class="pay-h"><span><h2 id="payDlgTitle">${pay.way === 'cash' ? 'Take the cash' : 'Charge the card on your reader'}</h2>
       <small data-no-i18n>${esc(pay.co.client || '')}</small></span>
       <button type="button" class="iconbtn lg" data-pay="close" aria-label="Close">${ic('x')}</button></div>
     ${payLinesHtml(pay.co, pay.tip)}
@@ -11762,24 +11886,24 @@ function payResultHtml() {
   const { co } = pay;
   const end = (label, act, quiet) => `<button type="button" class="btn ${quiet ? 'quiet ' : ''}pay-go" data-pay="${act}"${quiet ? ' style="margin-top:10px"' : ''}>${label}</button>`;
   if (pay.step === 'busy') {
-    return `<div class="pay-c"><span class="pay-mark wait">${ic('card')}</span><h2 id="payTitle" role="status">${pay.way === 'cash' || pay.way === 'outside_card' ? 'Recording the payment…' : 'Paying…'}</h2>
+    return `<div class="pay-mid"><span class="pay-mark wait">${ic('card')}</span><h2 id="payDlgTitle" role="status">${pay.way === 'cash' || pay.way === 'outside_card' ? 'Recording the payment…' : 'Paying…'}</h2>
       <p class="pay-sub">Please keep this screen open.</p></div>`;
   }
   if (pay.said === 'paid') {
     const name = firstName(co.client);
-    return `<div class="pay-c"><span class="pay-mark">${ic('check')}</span><h2 id="payTitle" role="status">Thank you!</h2>
+    return `<div class="pay-mid"><span class="pay-mark">${ic('check')}</span><h2 id="payDlgTitle" role="status">Thank you!</h2>
       <p class="pay-sub" data-no-i18n>${esc(name)}</p>
       <p class="pay-sum">${esc(finMoney(p.totalCents))} · ${esc(payWay(p))}</p>
       <p class="pay-fine" style="margin:0 0 22px">${co.email ? 'Your receipt is on its way to your email.' : 'There is no email on file, so no receipt was sent.'}</p>
       ${end('Done', 'close')}</div>`;
   }
   if (pay.said === 'charging' || pay.said === 'lost') {
-    return `<div class="pay-c"><span class="pay-mark wait">${ic('card')}</span><h2 id="payTitle" role="status">We are still waiting for an answer</h2>
+    return `<div class="pay-mid"><span class="pay-mark wait">${ic('card')}</span><h2 id="payDlgTitle" role="status">We are still waiting for an answer</h2>
       <p class="pay-sub">Do not pay again yet. Press Check to see if it went through.</p>
       ${pay.note ? `<p class="note bad" role="alert">${esc(pay.note)}</p>` : ''}
       ${end('Check', 'check')}${end('Back to the ticket', 'close', true)}</div>`;
   }
-  return `<div class="pay-c"><span class="pay-mark no">${ic('x')}</span><h2 id="payTitle" role="status">The payment did not go through</h2>
+  return `<div class="pay-mid"><span class="pay-mark no">${ic('x')}</span><h2 id="payDlgTitle" role="status">The payment did not go through</h2>
       <p class="pay-sub">${esc(p?.error || 'The card was not charged.')}</p>
       ${end('Choose another way to pay', 'retry')}${end('Back to the ticket', 'close', true)}</div>`;
 }
@@ -13709,6 +13833,9 @@ function renderPerson() {
         <button type="button" class="switch" role="switch" data-card aria-labelledby="pxCardLbl"
           aria-checked="${c.cardOnFile === true}" ${c.cardOnFile == null ? 'disabled' : ''}><span></span></button></div>
       ${c.cardOnFile == null ? '<p class="px-hint">This switches on once the database update for it has run.</p>' : ''}
+      ${c.savedCard ? `<p class="px-card"><b>${esc(cardLabel(c.savedCard))}</b>${c.savedCard.expMonth ? `<small>Expires ${esc(`${String(c.savedCard.expMonth).padStart(2, '0')}/${String(c.savedCard.expYear).slice(-2)}`)}</small>` : ''}</p>` : ''}
+      ${c.canSaveCard ? `<button type="button" class="btn quiet sm" data-save-card>${ic('card')}${c.savedCard ? 'Replace the card' : 'Save a card'}</button>
+        <p class="px-hint">The client types their card on Stripe’s page, on this screen. It is kept for paying at the salon and is not charged now.</p>` : ''}
     </section>
     <section class="px-sec">
       <h3>Contact preferences</h3>
@@ -13994,6 +14121,8 @@ $('pxLeft').onclick = (e) => {
   if (e.target.closest('[data-px-cancel]')) { pxEditing = null; renderPerson(); return; }
   const t = e.target.closest('[data-ticket]');
   if (t) { openTicket(t.dataset.ticket); return; }
+  const keep = e.target.closest('button[data-save-card]');
+  if (keep) { saveClientCard(keep); return; }
   const card = e.target.closest('button[data-card]');
   if (card) { setCardOnFile(card); return; }
   const sw = e.target.closest('button[data-pref]');
@@ -14012,6 +14141,33 @@ for (const col of [$('pxLeft'), $('pxRight')]) {
     const t = e.target.closest?.('[data-ticket]');
     if (t && e.target === t) { e.preventDefault(); openTicket(t.dataset.ticket); }
   });
+}
+
+/** Stripe's own page for this client's card. It comes back to /clients, where backFromCard() picks it up. */
+async function saveClientCard(btn) {
+  const c = person?.contact;
+  if (!c || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const { url } = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id: c.id, op: 'card-setup' }) });
+    location.assign(url);
+  } catch (err) { btn.disabled = false; fail(err); }
+}
+/** Back from that page (?client=&card=saved&cs= or card=cancelled): their profile again, and what happened. */
+async function backFromCard() {
+  const q = new URLSearchParams(location.search);
+  const id = q.get('client');
+  const how = q.get('card');
+  if (!id || !how) return;
+  const cs = q.get('cs');
+  // First, so a reload of this page asks nothing twice.
+  history.replaceState({ page }, '', location.pathname);
+  if (how !== 'saved') { openPerson(id); toast('No card was saved.'); return; }
+  try {
+    const r = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id, op: 'card-confirm', session: cs }) });
+    toast(r.ok ? `Card saved: ${cardLabel(r.card)}.` : 'No card was saved.', r.ok ? 'good' : 'bad');
+  } catch (err) { fail(err); }
+  openPerson(id);
 }
 
 /** Card on file, saved as soon as it is flipped, like the preferences. */
@@ -17848,10 +18004,35 @@ $('inviteDlg').addEventListener('close', () => {
 });
 
 // ── Inviting somebody (2026-11-04) ────────────────────────────────────────
+/** How a new stylist is paid, from what was typed: { pay } (null to leave it), or { error, field }. */
+function invitePay({ role, type, pct, rent, start }) {
+  if (role !== 'stylist' || type === 'later') return { pay: null };
+  if (type === 'commission') {
+    const t = String(pct || '').trim();
+    const n = /^\d{1,3}(?:\.\d{1,2})?$/.test(t) ? Number(t) : NaN;
+    if (!(n >= 0 && n <= 100)) return { error: 'Type their share as a percentage from 0 to 100.', field: 'payPct' };
+    return { pay: { payType: 'commission', stylistPct: n } };
+  }
+  if (type === 'booth_renter') {
+    const rentCents = dollarsToCents(rent);
+    if (!rentCents || Number.isNaN(rentCents)) return { error: 'Type the weekly rent in dollars.', field: 'payRent' };
+    if (!start) return { error: 'Choose the day the rent starts.', field: 'payStart' };
+    return { pay: { payType: 'booth_renter', rentCents, rentStartsOn: start } };
+  }
+  return { error: 'Choose how they are paid, or Decide later.', field: 'payType' };
+}
+function paintInvitePay() {
+  const el = $('invNewForm').elements;
+  $('invPay').hidden = el.role.value !== 'stylist';
+  for (const x of $('invPay').querySelectorAll('[data-inv]')) x.hidden = x.dataset.inv !== el.payType.value;
+}
+$('invNewForm').elements.role.addEventListener('change', paintInvitePay);
+$('invNewForm').elements.payType.addEventListener('change', paintInvitePay);
 function openInviteNew() {
   const f = $('invNewForm');
   f.reset();
   f.elements.role.value = 'stylist';
+  paintInvitePay();
   f.elements.role.querySelector('[value=owner]').disabled = !me?.user?.canManageTeam;
   note($('invNewNote'), '');
   for (const el of f.querySelectorAll('[aria-invalid]')) el.removeAttribute('aria-invalid');
@@ -17876,13 +18057,15 @@ $('invNewForm').onsubmit = async (e) => {
   // by it, so it is asked of everybody invited.
   if (phone.replace(/\D/g, '').length < 10) return bad(el.phone, 'Add their mobile number, with the area code. Karen texts them the welcome there.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return bad(el.email, 'Add their email address. Karen emails them the welcome there.');
+  const how = invitePay({ role: el.role.value, type: el.payType.value, pct: el.payPct.value, rent: el.payRent.value, start: el.payStart.value });
+  if (how.error) return bad(el[how.field], how.error);
   const btn = $('invNewSend');
   btn.disabled = true;
   btn.classList.add('busy');
   try {
     const made = await api('/api/staff/team', {
       method: 'POST',
-      body: JSON.stringify({ action: 'create', name, phone, email, role: el.role.value, avatar: charAvatar(name) }),
+      body: JSON.stringify({ action: 'create', name, phone, email, role: el.role.value, avatar: charAvatar(name), ...(how.pay ? { pay: how.pay } : {}) }),
     });
     closeDialog($('invNewDlg'));
     const role = el.role.value;
@@ -20601,6 +20784,7 @@ async function start(landing) {
   const salonWhy = new URLSearchParams(location.search).get('why') || '';
   if (salonBack && target === 'settings') setTab = 'payment';
   go(target, { push: false });
+  if (target === 'clients') backFromCard();
   if (fromStripe === 'return') toast('Welcome back! Checking your Stripe account…');
   if (fromStripe === 'refresh') setTimeout(() => payrollLink('connect'), 400);
   if (salonBack === 'connected') toast('Stripe is connected! The salon\'s account is linked.', 'good');
