@@ -75,6 +75,11 @@ test('starting prices: off, then the lowest online price, per hour where set, on
     await chair(a, 'zz-two', p2, [cut]);
     await chair(a, 'zz-three', p3, [cut]);
     await chair(b, 'zz-four', q1, [cutB]);
+    // The lowest price of all, on a chair whose login is switched off: no
+    // prices for a stylist without a working login (Luis via Chief, 2026-12-02).
+    const gone = await person(a, 'zz-prices-5@example.com', 'stylist', { items: { 'womens-cut': { on: true, price: 20 } } }, on);
+    await db.query("UPDATE staff_users SET status = 'disabled' WHERE id = $1", [gone.id]);
+    await chair(a, 'zz-gone', gone, [cut]);
     const feed = async (slug) => {
       const r = await call(services, 'GET', { url: `/api/services?salon=${slug}` });
       assert.equal(r.status, 200);
@@ -103,7 +108,7 @@ test('starting prices: off, then the lowest online price, per hour where set, on
 
     f = await feed('zz-prices-a');
     assert.equal(f.salon.showPrices, true);
-    assert.equal(f.of['womens-cut'].startingAt, 52.5, 'the lower of the two who can be booked, not the third');
+    assert.equal(f.of['womens-cut'].startingAt, 52.5, 'the lowest of those with a login who can be booked');
     assert.equal(f.of['womens-cut'].priceUnit, 'visit');
     assert.equal(f.of['corrective-color'].startingAt, 95);
     assert.equal(f.of['corrective-color'].priceUnit, 'hour');

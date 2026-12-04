@@ -10,7 +10,8 @@
  */
 import { query } from './db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional } from './google-busy.js';
-import { ownPrice } from './timing.js';
+import { chairHasLoginSql } from './noshow-chairs.js';
+import { ownPrice, withoutOwnPrices } from './timing.js';
 
 /**
  * Service slug -> dollars. `rows` are one per stylist and service they
@@ -37,13 +38,16 @@ export const priceUnit = (v) => (v === 'hour' ? 'hour' : 'visit');
 /**
  * One salon's starting prices, service slug -> dollars. Who counts as
  * bookable online is the rule the booking survey uses (services.js), and
- * each stylist's figures are read as a booking reads them (availability.js).
+ * each stylist's figures are read as a booking reads them (availability.js):
+ * a chair with no login is booked at the menu's price, so a price typed for
+ * it is never the starting price either.
  */
 export async function salonStartingPrices(tenant) {
   const { rows } = await query(
     `SELECT v.slug, v.name, v.category, v.price_cents,
             COALESCE(to_jsonb(u) -> 'services', to_jsonb(s) -> 'service_details', '{}'::jsonb) AS details,
-            (${GOOGLE_CONNECTED_SQL} OR s.slug = ANY($2::text[])) AS bookable
+            (${GOOGLE_CONNECTED_SQL} OR s.slug = ANY($2::text[])) AS bookable,
+            ${chairHasLoginSql('s')} AS has_login
        FROM stylist_services ss
        JOIN stylists s ON s.id = ss.stylist_id AND s.active
        JOIN services v ON v.id = ss.service_id AND v.active
@@ -51,5 +55,5 @@ export async function salonStartingPrices(tenant) {
       WHERE s.tenant_id = $1`,
     [tenant.id, googleOptional(tenant)],
   );
-  return startingPrices(rows.map((r) => ({ service: r, details: r.details, bookable: r.bookable })));
+  return startingPrices(rows.map((r) => ({ service: r, details: r.has_login ? r.details : withoutOwnPrices(r.details), bookable: r.bookable })));
 }
