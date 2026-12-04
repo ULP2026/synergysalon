@@ -30,9 +30,16 @@
  * no-show, the price booked else the service's; unpriced visits add
  * nothing), less every cash out that is paid, processing or still a manual
  * request. It is what the salon asked to show as "Earned Income".
+ *
+ * With TICKET_CHECKOUT on (Luis, 2026-12-01) the balance is visit-money.js's
+ * instead: the person's share of the visits that were paid for, from $0 at
+ * go-live, and pay the owner adds for somebody without a chair:
+ *   POST {action: 'staff-pay', staffId, amountCents, note, requestId}
+ *   POST {action: 'staff-pay-undo', entryId}   (the owner and admins)
  */
 import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { query, transaction } from '../../_lib/db.js';
+import { decidingChairIds } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import { chairOf, seesAll } from '../../_lib/scope.js';
 import {
@@ -40,6 +47,7 @@ import {
   payoutsOn,
 } from '../../_lib/stripe.js';
 import { tenantForUser } from '../../_lib/tenant.js';
+import { addStaffPay, balanceRows, ledgerBalance, staffPay, ticketCheckoutOn, undoStaffPay } from '../../_lib/visit-money.js';
 
 const MIN_CENTS = 100;            // $1: below that a bank transfer is not worth making
 const MAX_CENTS = 5000000;        // $50,000 in one go; a typo guard, not a policy
@@ -58,6 +66,10 @@ const EARNINGS_SHOWN = 1000;      // the newest; the totals always count every o
 
 /** Earned, less what is paid out or on its way. `db` may be a transaction's client. */
 export async function balanceOf(user, db = null) {
+  if (ticketCheckoutOn()) {
+    const { stylistId, ...balance } = await ledgerBalance(user, db);
+    return balance;
+  }
   const q = db ? db.query.bind(db) : query;
   const chair = await chairOf(user, db);
   const ids = chair ? chair.ids : [];
@@ -89,6 +101,7 @@ export async function balanceOf(user, db = null) {
  * as the balance counts it; it is never given a guessed price.
  */
 export async function earningsOf(user) {
+  if (ticketCheckoutOn()) return balanceRows(user);
   const chair = await chairOf(user);
   const ids = chair ? chair.ids : [];
   if (!ids.length) return { count: 0, unpriced: 0, totalCents: 0, rows: [] };
@@ -202,6 +215,11 @@ async function cashOut(user, tenant, body) {
   const partial = body.amount !== undefined && body.amount !== null && body.amount !== '';
   const row = await transaction(async (db) => {
     await db.query('SELECT id FROM staff_users WHERE id = $1::uuid FOR UPDATE', [user.id]);
+    const ledger = ticketCheckoutOn();
+    // The chair holds the balance, and an owner's chair (matched by first
+    // name) can be another login's too: its cash outs take turns as well.
+    const chairs = ledger ? await decidingChairIds(db, user) : [];
+    if (chairs.length) await db.query('SELECT id FROM stylists WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [chairs]);
     const bal = await balanceOf(user, db);
     const cents = partial ? Math.round(Number(body.amount) * 100) : bal.availableCents;
     if (!Number.isFinite(cents) || cents <= 0) throw new HttpError(400, 'Type the amount in dollars, like 50 or 50.25.');
@@ -215,6 +233,9 @@ async function cashOut(user, tenant, body) {
        VALUES ($1::uuid, $2::uuid, $3::text, $4::int, $5::text, 'processing') RETURNING id`,
       [tenant.id, user.id, user.name || user.email, cents, partial ? 'Partial cashout' : 'Cash out'],
     );
+    if (ledger) {
+      await db.query('UPDATE cashout_requests SET from_ledger = true, stylist_id = $2::uuid WHERE id = $1::uuid', [rows[0].id, chairs[0] || null]);
+    }
     return { id: rows[0].id, cents };
   });
 
@@ -318,6 +339,7 @@ export default handler({
       // requests left from before Stripe.
       team: owner ? await history(user, true) : null,
       canDecide: owner,
+      ...(ticketCheckoutOn() ? { ledger: true, staffPay: owner ? await staffPay(await tenantForUser(user)) : null } : {}),
     });
   },
 
@@ -357,6 +379,13 @@ export default handler({
     }
 
     if (action === 'cashout') return json(res, 200, await cashOut(user, tenant, body));
+
+    if (action === 'staff-pay' || action === 'staff-pay-undo') {
+      if (!ticketCheckoutOn()) throw new HttpError(409, 'Adding pay is not switched on yet.', 'CHECKOUT_OFF');
+      if (action === 'staff-pay') await addStaffPay(tenant, user, body);
+      else await undoStaffPay(tenant, user, body.entryId);
+      return json(res, 200, { ok: true, staffPay: await staffPay(tenant) });
+    }
 
     throw new HttpError(400, 'Unknown payroll action.');
   },

@@ -37,6 +37,7 @@ import {
 import { priceUnit, salonStartingPrices } from '../../_lib/starting-price.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { visitLinesSql, visitNameSql } from '../../_lib/visit.js';
+import { ticketCheckoutOn } from '../../_lib/visit-money.js';
 
 /**
  * The same people who run Settings. Owner-only left the salon's own manager
@@ -556,6 +557,8 @@ export async function cashouts(tenant, user) {
 }
 
 async function requestCashout(req, tenant, user, body) {
+  // A request settled by hand would not come off a balance of paid visits.
+  if (ticketCheckoutOn()) throw new HttpError(409, 'Cash out from Settings, Money.', 'USE_CASHOUT');
   const amount = Math.round(Number(body.amount) * 100);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 10000000) {
     throw new HttpError(400, 'Type the amount in dollars, like 250 or 250.50.');
