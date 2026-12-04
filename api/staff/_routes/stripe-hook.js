@@ -49,6 +49,7 @@ import { json } from '../../_lib/http.js';
 import { onDispute, onRefund, settleFee, settleFromCharge } from '../../_lib/settlement.js';
 import { StripeError, cardFeesOn, getEvent, verifyWebhook } from '../../_lib/stripe.js';
 import { tenantById } from '../../_lib/tenant.js';
+import { onVisitPaymentEvent } from '../../_lib/visit-pay-events.js';
 
 /**
  * The body as received: `{ raw }` from the stream, else from what the
@@ -130,6 +131,9 @@ async function markFee(db, pi, status) {
 
 async function dispatch(db, event) {
   const obj = event.data?.object;
+  // A payment taken at checkout, or null: then it is a no-show fee's, or nobody's.
+  const visit = await onVisitPaymentEvent(event.type, obj);
+  if (visit) return visit;
   switch (event.type) {
     case 'checkout.session.completed': {
       if (obj?.mode !== 'setup') return 'ignored';
