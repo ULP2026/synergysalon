@@ -633,6 +633,9 @@ END $$`,
   // so asking again returns it instead of making another.
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_email text`,
   `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_phone text`,
+  // 072: the name on the saved card, read from Stripe the first time the
+  // profile shows it ('' when the card has none).
+  `ALTER TABLE contacts ADD COLUMN IF NOT EXISTS card_name text`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_url text`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checkout_expires_at timestamptz`,
   // 069: the attempt of a fee whose failure the salon was told about, so the

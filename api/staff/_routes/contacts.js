@@ -28,6 +28,7 @@ import {
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
 import { messageClient, textBlock } from '../../_lib/client-message.js';
 import { tenantForUser } from '../../_lib/tenant.js';
+import { StripeError, detachPaymentMethod, getPaymentMethod, stripeReady } from '../../_lib/stripe.js';
 import { visitLinesSql, visitNameSql } from '../../_lib/visit.js';
 
 const STATUSES = ['new', 'contacted', 'booked', 'won', 'lost'];
@@ -209,6 +210,7 @@ const CHANGE_TITLE = {
   email_ok: 'Email follow-ups',
   sms_ok: 'Text messages',
   card_on_file: 'Card on file',
+  card_removed: 'Card removed',
   source: 'Source updated',
   visit_price: 'Appointment price changed',
   visit_services: 'Appointment services changed',
@@ -230,6 +232,7 @@ function changeLine(ch) {
   if (ch.field === 'note' || ch.field === 'tag_added' || ch.field === 'tag_removed') {
     return { title: CHANGE_TITLE[ch.field], detail: ch.new_value || ch.old_value || '' };
   }
+  if (ch.field === 'card_removed') return { title: CHANGE_TITLE.card_removed, detail: ch.old_value || '' };
   if (ch.field === 'notes') return { title: CHANGE_TITLE.notes, detail: '' };
   return { title: CHANGE_TITLE[ch.field] || 'Details updated', detail: `${show(ch.old_value)} → ${show(ch.new_value)}` };
 }
@@ -328,6 +331,12 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
             to_jsonb(contacts) ->> 'sms_consent_phone' AS sms_consent_phone,
             (SELECT to_jsonb(t) ->> 'karen_phone' FROM tenants t WHERE t.id = contacts.tenant_id) AS karen_phone,
             to_jsonb(contacts) -> 'card_on_file' AS card_on_file,
+            to_jsonb(contacts) ->> 'card_pm_id' AS card_pm_id,
+            to_jsonb(contacts) ->> 'card_brand' AS card_brand,
+            to_jsonb(contacts) ->> 'card_last4' AS card_last4,
+            (to_jsonb(contacts) ->> 'card_exp_month')::int AS card_exp_month,
+            (to_jsonb(contacts) ->> 'card_exp_year')::int AS card_exp_year,
+            to_jsonb(contacts) ->> 'card_name' AS card_name,
             to_jsonb(contacts) -> 'tags' AS tags,
             created_by, (SELECT u.name FROM staff_users u WHERE u.id = contacts.created_by) AS created_by_name
        FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid`,
@@ -576,6 +585,12 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
         : { email: c.email_ok !== false, sms: c.sms_ok !== false },
       // null until migration 032 has run, for the same reason.
       cardOnFile: c.card_on_file == null ? null : c.card_on_file === true,
+      // The card saved through Stripe, as the Payments card shows it: brand,
+      // last 4, expiry and the name on it. Never the number, which the app
+      // never has. name is null until Stripe has been asked (cardName).
+      card: c.card_pm_id
+        ? { brand: c.card_brand, last4: c.card_last4, expMonth: c.card_exp_month, expYear: c.card_exp_year, name: c.card_name }
+        : null,
       // The team's tags for them (041), or null before it has run.
       tags: Array.isArray(c.tags) ? c.tags : null,
       // When they agreed to appointment texts (sms-opt-in or START), or null:
@@ -687,6 +702,94 @@ export async function setCard(tenantId, body, db = null, user = null) {
   if (!rows[0]) throw new HttpError(404, 'That client no longer exists.');
   await logChanges(q, tenantId, id, user, [{ field: 'card_on_file', old: rows[0].was, new: rows[0].card_on_file }]);
   return { id, cardOnFile: rows[0].card_on_file };
+}
+
+const CARD_BRANDS = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover',
+  diners: 'Diners Club', jcb: 'JCB', unionpay: 'UnionPay' };
+/** "Visa •••• 4242", as the console writes it, for the Admin history. */
+function cardText(brand, last4) {
+  const b = String(brand || '').toLowerCase();
+  const name = CARD_BRANDS[b] || (b ? b[0].toUpperCase() + b.slice(1) : 'Card');
+  return last4 ? `${name} •••• ${last4}` : name;
+}
+
+/**
+ * The name on a saved card, asked of Stripe the first time the profile shows
+ * it and kept ('' when the card has none), so Stripe is asked once. A card
+ * saved before 072 has none stored. Never in the way of the profile: if
+ * Stripe does not answer in time the card shows without a name.
+ */
+async function fillCardName(tenantId, contactId, card) {
+  if (!card || card.name != null || !stripeReady()) {
+    if (card) card.name = card.name || null;
+    return;
+  }
+  const { rows } = await query(
+    'SELECT card_pm_id FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid', [contactId, tenantId]);
+  const pmId = rows[0]?.card_pm_id;
+  if (!pmId) return;
+  try {
+    const pm = await Promise.race([
+      getPaymentMethod(pmId),
+      new Promise((_, no) => { setTimeout(() => no(new Error('Stripe took too long')), 4000).unref?.(); }),
+    ]);
+    const name = String(pm?.billing_details?.name || '').trim().slice(0, 120);
+    await query('UPDATE contacts SET card_name = $3::text WHERE id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id = $4::text',
+      [contactId, tenantId, name, pmId]);
+    card.name = name || null;
+  } catch (err) {
+    console.warn('card name not read from Stripe', err.message);
+    card.name = null;
+  }
+}
+
+/**
+ * Remove card (2026-12-05): the saved card is taken off its customer in
+ * Stripe first, so it can never be charged again, and only then cleared here,
+ * from the client and from their visits still to come. Past visits keep
+ * theirs: a fee there is already being decided, and a detached card simply
+ * fails to charge. If Stripe refuses, nothing changes here and the team is
+ * told; a card Stripe no longer has attached is removed here all the same.
+ */
+export async function removeCard(tenantId, body, db = null, user = null) {
+  const id = requireString(body.id, 'Contact', { max: 64 });
+  if (!UUID.test(id)) throw new HttpError(400, 'Client is not valid.');
+  const q = db ? db.query.bind(db) : query;
+  const { rows: [c] } = await q(
+    `SELECT to_jsonb(contacts) ->> 'card_pm_id' AS pm, to_jsonb(contacts) ->> 'card_brand' AS brand,
+            to_jsonb(contacts) ->> 'card_last4' AS last4
+       FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid`, [id, tenantId]);
+  if (!c) throw new HttpError(404, 'That client no longer exists.');
+  if (!c.pm) throw new HttpError(409, 'There is no saved card to remove.', 'NO_CARD');
+  if (stripeReady()) {
+    try {
+      await detachPaymentMethod(c.pm);
+    } catch (err) {
+      const gone = err instanceof StripeError
+        && (err.code === 'resource_missing' || /not attached/i.test(err.message || ''));
+      if (!gone) {
+        throw new HttpError(502, `Stripe did not remove the card (${err.message}). Nothing changed. Please try again.`, 'STRIPE_REFUSED');
+      }
+    }
+  }
+  const run = async (tx) => {
+    const { rows } = await tx.query(
+      `UPDATE contacts
+          SET card_pm_id = NULL, card_brand = NULL, card_last4 = NULL, card_exp_month = NULL, card_exp_year = NULL,
+              card_name = NULL, card_saved_at = NULL, card_email = NULL, card_phone = NULL,
+              card_on_file = false, updated_at = now()
+        WHERE id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id = $3::text
+        RETURNING id`, [id, tenantId, c.pm]);
+    if (!rows.length) return;
+    await tx.query(
+      `UPDATE appointments
+          SET card_pm_id = NULL, card_brand = NULL, card_last4 = NULL, card_customer_id = NULL, updated_at = now()
+        WHERE contact_id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id = $3::text
+          AND status = 'booked' AND starts_at > now()`, [id, tenantId, c.pm]);
+    await logChanges(tx.query.bind(tx), tenantId, id, user, [{ field: 'card_removed', old: cardText(c.brand, c.last4), new: null }]);
+  };
+  if (db) await run(db); else await transaction(run);
+  return { id, card: null, cardOnFile: false };
 }
 
 /** Longest tag, and most tags on one client: labels, not notes. */
@@ -872,6 +975,7 @@ export default handler({
       if (isId) await assertClientInChair(user, id, chair);
       const detail = isId ? await contactDetail(tenant.id, id, null, chairIds(chair)) : null;
       if (!detail) throw new HttpError(404, 'No such client.');
+      await fillCardName(tenant.id, id, detail.contact.card);
       return json(res, 200, detail);
     }
 
@@ -1043,6 +1147,7 @@ export default handler({
     if (body.op === 'note') return json(res, 200, await addNote(tenant.id, user, body));
     if (body.op === 'prefs') return json(res, 200, await setPrefs(tenant.id, body, null, user));
     if (body.op === 'card') return json(res, 200, await setCard(tenant.id, body, null, user));
+    if (body.op === 'removeCard') return json(res, 200, await removeCard(tenant.id, body, null, user));
     if (body.op === 'tags') return json(res, 200, await setTags(tenant.id, body, null, user));
     // A text or an email written on their profile (2026-10-31).
     if (body.op === 'message') {

@@ -1658,6 +1658,16 @@
   .px-pref b { display: block; font-size: var(--fs-sm); font-weight: 600; }
   .px-pref small { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
   .px-pref .switch:disabled { opacity: .45; cursor: not-allowed; }
+  /* The saved card under Card on file (2026-12-05): brand and last 4, expiry,
+     the name on it, and Remove card under them. */
+  .px-savedcard { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--hair); border-radius: 12px; }
+  .px-savedcard .psc-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+  .px-savedcard .psc-row .ic { width: 18px; height: 18px; color: var(--periwinkle); flex: none; }
+  .px-savedcard .psc-row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .px-savedcard .psc-row small { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .px-savedcard .psc-name { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); }
+  .px-savedcard .psc-name span { color: var(--ink); font-weight: 500; }
+  .px-savedcard .btn { margin-top: 10px; }
 
   .cstylists .clabel { flex: none; margin-right: 4px; font-size: var(--fs-xs); font-weight: 650; letter-spacing: .04em;
                        text-transform: uppercase; color: var(--muted); }
@@ -6074,7 +6084,8 @@ const I18N_ES = {
   // A client's profile
   'Book appointment': 'Reservar cita', 'Contact details': 'Datos de contacto', 'Source': 'Origen', 'Added': 'Agregado', 'Created': 'Creado', 'Select': 'Seleccionar', 'Select all': 'Seleccionar todo', 'Export': 'Exportar', 'Import': 'Importar', 'Delete': 'Eliminar', 'None selected': 'Ninguno seleccionado', 'Import clients and leads': 'Importar clientes y prospectos', 'Choose a CSV file': 'Elige un archivo CSV', 'or drop it here': 'o suéltalo aquí', 'Download a template': 'Descargar una plantilla', 'Choose another file': 'Elegir otro archivo', 'Leads': 'Prospectos',
   'Visits': 'Visitas', 'Last visit': 'Última visita', 'Tags and status': 'Etiquetas y estado', 'Payments': 'Pagos',
-  'Card on file': 'Tarjeta registrada', 'Contact preferences': 'Preferencias de contacto', 'Text messages': 'Mensajes de texto',
+  'Card on file': 'Tarjeta registrada', 'Remove card': 'Quitar tarjeta', 'Name on card': 'Nombre en la tarjeta',
+  'Contact preferences': 'Preferencias de contacto', 'Text messages': 'Mensajes de texto',
   'Add note': 'Agregar nota', 'No notes yet.': 'Aún no hay notas.', 'Delete client': 'Eliminar cliente',
   'Activity': 'Actividad', 'Appointments': 'Citas', 'SMS': 'SMS', 'Automations': 'Automatizaciones', 'Forms': 'Formularios',
   'Text': 'Texto', 'Send': 'Enviar', 'Subject': 'Asunto', 'Write a message…': 'Escribe un mensaje…',
@@ -13180,6 +13191,7 @@ function renderPerson() {
         <span><b id="pxCardLbl">Card on file</b><small>The salon holds a card for them: a no-show can be charged the fee, and a visit is paid through their stylist.</small></span>
         <button type="button" class="switch" role="switch" data-card aria-labelledby="pxCardLbl"
           aria-checked="${c.cardOnFile === true}" ${c.cardOnFile == null ? 'disabled' : ''}><span></span></button></div>
+      ${pxCardHtml(c.card)}
       ${c.cardOnFile == null ? '<p class="px-hint">This switches on once the database update for it has run.</p>' : ''}
     </section>
     <section class="px-sec">
@@ -13468,6 +13480,8 @@ $('pxLeft').onclick = (e) => {
   if (t) { openTicket(t.dataset.ticket); return; }
   const card = e.target.closest('button[data-card]');
   if (card) { setCardOnFile(card); return; }
+  const rm = e.target.closest('button[data-card-remove]');
+  if (rm) { removeSavedCard(rm); return; }
   const sw = e.target.closest('button[data-pref]');
   if (sw) { setPref(sw); return; }
   if (!e.target.closest('#pxDelete')) return;
@@ -13484,6 +13498,47 @@ for (const col of [$('pxLeft'), $('pxRight')]) {
     const t = e.target.closest?.('[data-ticket]');
     if (t && e.target === t) { e.preventDefault(); openTicket(t.dataset.ticket); }
   });
+}
+
+/**
+ * The card saved through Stripe, under Card on file (2026-12-05): brand and
+ * last 4, expiry, the name on it, and Remove card. Nothing when none is saved.
+ */
+function pxCardHtml(card) {
+  if (!card) return '';
+  const exp = card.expMonth && card.expYear
+    ? `Exp ${String(card.expMonth).padStart(2, '0')}/${String(card.expYear).slice(-2)}` : '';
+  return `<div class="px-savedcard">
+        <p class="psc-row">${ic('card')}<b>${esc(cardLabel(card))}</b>${exp ? `<small>${esc(exp)}</small>` : ''}</p>
+        ${card.name ? `<p class="psc-name">Name on card: <span data-no-i18n>${esc(card.name)}</span></p>` : ''}
+        <button type="button" class="btn danger sm" data-card-remove>${ic('trash')}Remove card</button>
+      </div>`;
+}
+
+/**
+ * Remove card: asks first, then the server takes it out of Stripe and off
+ * the client and their visits to come. Nothing changes if Stripe refuses.
+ */
+async function removeSavedCard(btn) {
+  const c = person?.contact;
+  if (!c?.card || btn.disabled) return;
+  if (!confirm(`Remove ${cardLabel(c.card)} from ${c.name}?
+
+It is taken out of Stripe and can no longer be charged, including for a no-show. To keep a card on file they would need to save one again.`)) return;
+  btn.disabled = true;
+  try {
+    const r = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id: c.id, op: 'removeCard' }) });
+    c.card = r.card;
+    c.cardOnFile = r.cardOnFile;
+    paintHeaderChips();
+    toast(`Card removed for ${c.name}.`);
+    renderPerson();
+    refreshActivity();
+    if (page === 'clients') loadContacts();
+  } catch (err) {
+    btn.disabled = false;
+    fail(err);
+  }
 }
 
 /** Card on file, saved as soon as it is flipped, like the preferences. */

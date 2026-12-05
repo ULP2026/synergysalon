@@ -434,3 +434,25 @@ test('"No-show?" shows only on a booked visit not checked in, once the grace min
   assert.match(body('renderDiary'), /may be no-show/);
   assert.match(body('renderWeekGrid'), /mayBeNoShow\(a, Date\.now\(\)/);
 });
+
+// The profile's Payments card (RJ for Luis, 2026-12-05): the saved card, the
+// name on it, and Remove card under it, which asks first and is said in
+// Spanish too.
+test('Payments shows the saved card and its name, with Remove card under it', () => {
+  const { pxCardHtml } = lift(['pxCardHtml'], `
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+    const ic = () => '';
+    ${body('cardLabel')}
+    const CARD_BRANDS = { visa: 'Visa' };`);
+  const out = pxCardHtml({ brand: 'visa', last4: '4242', expMonth: 8, expYear: 2030, name: 'Luis Lara' });
+  assert.match(out, /Visa •••• 4242/);
+  assert.match(out, /Exp 08\/30/);
+  assert.match(out, /Luis Lara/);
+  assert.match(out, /data-card-remove/);
+  assert.match(out, /Remove card/);
+  assert.equal(pxCardHtml(null), '', 'nothing when no card is saved');
+  assert.doesNotMatch(pxCardHtml({ brand: 'visa', last4: '4242', expMonth: 8, expYear: 2030, name: null }), /null/);
+  assert.match(body('removeSavedCard'), /confirm\(/, 'it asks first');
+  assert.match(body('removeSavedCard'), /op: 'removeCard'/);
+  for (const en of ['Remove card', 'Name on card']) assert.ok(dict.I18N_ES[en], `${en} has Spanish`);
+});
