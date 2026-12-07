@@ -2,7 +2,8 @@
  * A paid visit on the books (visit-money.js): each person's balance and the
  * rent withheld are written from visitShare as differences, so recording the
  * same thing twice writes nothing, and Luis's own figures come out to the
- * cent ($100 of services, a $20 tip, Stripe's fee $3.78).
+ * cent ($100 of services, a $20 tip, Stripe's fee $3.78, shared as Luis set
+ * out on 2026-12-05: $2.20 on the stylist's part, $1.58 on the salon's).
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -34,7 +35,7 @@ const record = (id, kind = 'visit') => transaction((c) => recordShare(c, id, kin
 const now = (f, id, sql) => f.db.query(`UPDATE visit_payments SET ${sql} WHERE id = $1::uuid`, [id]);
 const bal = (f, name) => ledgerBalance(f.users[name]);
 
-test("Luis's figures: $66.22 at 50%, and $56.22 with $60 of rent withheld", { skip }, async () => {
+test("Luis's figures: $67.80 at 50%, and $56.22 with $60 of rent withheld", { skip }, async () => {
   const f = await setup('money1');
   try {
     await arrange(f, 'rosa', PAY.rosa);
@@ -42,10 +43,10 @@ test("Luis's figures: $66.22 at 50%, and $56.22 with $60 of rent withheld", { sk
     const b = await paid(f, 'rosa');
     await record(a); await record(a);
     await record(b); await record(b);
-    assert.deepEqual((await written(f, a)).entries, [['visit', 6622]], 'once, however often it is recorded');
+    assert.deepEqual((await written(f, a)).entries, [['visit', 6780]], 'once, however often it is recorded');
     const r = await written(f, b);
     assert.deepEqual([r.entries, r.rentHeld, r.p.rent_held_cents], [[['visit', 5622]], 6000, 6000]);
-    assert.equal((await bal(f, 'nina')).availableCents, 6622);
+    assert.equal((await bal(f, 'nina')).availableCents, 6780);
     assert.equal((await bal(f, 'rosa')).availableCents, 5622);
     // The rent is paid: the next visit is the renter's whole.
     const c = await paid(f, 'rosa');
@@ -61,11 +62,12 @@ test('rent one visit cannot cover is carried to the next', { skip }, async () =>
     const a = await paid(f, 'rosa', { service: 4000, tip: 1000 });
     await record(a);
     let w = await written(f, a);
-    assert.deepEqual([w.rentHeld, w.balance], [3622, 1000], 'the tip is never used for rent');
+    // Luis, 2026-12-05: rent comes out of the service share first, then the tip.
+    assert.deepEqual([w.rentHeld, w.balance], [4000 - 378 + 1000, 0], 'the tip covers rent once the share is used up');
     const b = await paid(f, 'rosa', { service: 4000, tip: 0 });
     await record(b);
     w = await written(f, b);
-    assert.deepEqual([w.rentHeld, w.balance], [2378, 4000 - 378 - 2378]);
+    assert.deepEqual([w.rentHeld, w.balance], [6000 - 4622, 4000 - 378 - 1378]);
   } finally { await cleanup('money2'); }
 });
 
@@ -78,15 +80,15 @@ test('a refund, a dispute and its end each write only what changed', { skip }, a
     await now(f, a, 'refunded_cents = 6000');
     await record(a, 'refund');
     let w = await written(f, a);
-    // $40 of service left, the $3.78 fee out of it, the rest to rent, the tip theirs.
-    assert.deepEqual([w.entries, w.rentHeld], [[['visit', 5622], ['refund', 2000 - 5622]], 3622]);
+    // $40 of service left, the $3.78 fee out of it, the rest and then the tip to rent.
+    assert.deepEqual([w.entries, w.rentHeld], [[['visit', 5622], ['refund', 0 - 5622]], 4000 - 378 + 2000]);
     await now(f, a, "status = 'disputed'");
     await record(a, 'dispute'); await record(a, 'dispute');
     w = await written(f, a);
-    assert.deepEqual([w.balance, w.rentHeld], [0, 3622], 'held while the bank decides');
+    assert.deepEqual([w.balance, w.rentHeld], [0, 5622], 'held while the bank decides');
     await now(f, a, "status = 'paid'");
     await record(a, 'dispute_won');
-    assert.equal((await written(f, a)).balance, 2000);
+    assert.equal((await written(f, a)).balance, 0, 'the tip went to rent');
     await now(f, a, "status = 'dispute_lost'");
     await record(a, 'dispute_lost');
     w = await written(f, a);
@@ -121,7 +123,7 @@ test("a card payment waits for Stripe's own figure", { skip }, async () => {
     assert.equal((await bal(f, 'nina')).settling, 1);
     await now(f, a, 'stripe_fee_cents = 378');
     await record(a);
-    assert.equal((await written(f, a)).balance, 6622);
+    assert.equal((await written(f, a)).balance, 6780);
     assert.equal((await bal(f, 'nina')).settling, 0);
   } finally { await cleanup('money5'); }
 });
@@ -145,11 +147,14 @@ test('the list behind a balance adds up to it', { skip }, async () => {
     const b = await paid(f, 'nina', { method: 'cash', keptBy: 'stylist' });
     await record(a); await record(b);
     const rows = await balanceRows(f.users.nina);
-    assert.equal(rows.totalCents, 1622);
-    assert.equal(rows.rows.reduce((n, r) => n + r.cents, 0), 1622);
+    // $67.80 from the card visit (Luis, 2026-12-05: each side pays its part
+    // of the fee) and minus the $50 commission on the cash the stylist kept.
+    assert.equal(rows.totalCents, 1780);
+    assert.equal(rows.rows.reduce((n, r) => n + r.cents, 0), 1780);
     const card = rows.rows.find((r) => r.id === a);
+    // The line reads as it adds up: their part of the fee, and the salon's commission.
     assert.deepEqual([card.client, card.service, card.serviceCents, card.tipCents, card.stripeFeeCents, card.salonCents, card.rentCents, card.cents],
-      ['ZZ TP Client', 'ZZ cut', 10000, 2000, 378, 5000, 0, 6622]);
+      ['ZZ TP Client', 'ZZ cut', 10000, 2000, 220, 5000, 0, 6780]);
     assert.equal((await balanceRows(f.users.rosa)).count, 0, "never anybody else's");
   } finally { await cleanup('money7'); }
 });

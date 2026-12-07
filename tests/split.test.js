@@ -8,9 +8,11 @@ const rent = { payType: 'booth_renter', rentCents: 20000, rentPeriod: 'week', re
 const base = { grossCents: 10000, stripeFeeCents: 320 };
 const pick = (r, ...k) => Object.fromEntries(k.map((x) => [x, r[x]]));
 
-test('commission 60% on $100', () => {
+// Luis, 2026-12-05: Stripe's fee is split, each side paying it on its own
+// part, the no-show fee included. 60% of $3.20 is the stylist's $1.92.
+test('commission 60% on $100: each side pays the fee on its own part', () => {
   const r = splitCharge({ ...base, arrangement: com60 });
-  assert.deepEqual(pick(r, 'salonCents', 'stylistCents', 'rentCents'), { salonCents: 4000, stylistCents: 5680, rentCents: 0 });
+  assert.deepEqual(pick(r, 'salonCents', 'stylistCents', 'rentCents'), { salonCents: 3872, stylistCents: 5808, rentCents: 0 });
 });
 test('booth renter, no rent due', () => {
   const r = splitCharge({ ...base, arrangement: rent });
@@ -28,21 +30,21 @@ test('booth renter, $103.20 rent left, then a second payment', () => {
   assert.equal(r.rentCents, 640);
   assert.equal(r.stylistCents, 9040);
 });
-test('fee larger than the stylist share', () => {
+test('a large fee on a small charge is still shared, so neither side goes below zero', () => {
   const r = splitCharge({ grossCents: 500, stripeFeeCents: 320, arrangement: { payType: 'commission', stylistPct: 50 } });
-  assert.equal(r.stylistCents, 0);
-  assert.equal(r.salonCents, 180);
+  assert.equal(r.stylistCents, 90);
+  assert.equal(r.salonCents, 90);
 });
 test('case 9: platform debit and booth rent owed', () => {
   let r = splitCharge({ ...base, arrangement: com60, platformDueCents: 100 });
-  assert.deepEqual(pick(r, 'salonCents', 'platformCents', 'stylistCents'), { salonCents: 4000, platformCents: 100, stylistCents: 5580 });
+  assert.deepEqual(pick(r, 'salonCents', 'platformCents', 'stylistCents'), { salonCents: 3872, platformCents: 100, stylistCents: 5708 });
   r = splitCharge({ ...base, arrangement: rent, rentDueCents: 5000 });
   assert.deepEqual(pick(r, 'rentCents', 'stylistCents'), { rentCents: 5000, stylistCents: 4680 });
 });
 test('refund fee carried by a commission stylist', () => {
   const r = splitCharge({ ...base, arrangement: com60, platformDueCents: 320 });
   assert.equal(r.platformCents, 320);
-  assert.equal(r.stylistCents, 5360);
+  assert.equal(r.stylistCents, 5488);
 });
 test('commission ignores rent due; bad input throws', () => {
   assert.equal(splitCharge({ ...base, arrangement: com60, rentDueCents: 999 }).rentCents, 0);

@@ -50,7 +50,7 @@ test("opening Payroll asks Stripe for a fee its notice never brought", { skip },
     s.feeArrives();
     await f.db.query("UPDATE visit_payments SET authorized_at = now() - interval '5 minutes' WHERE tenant_id = $1::uuid", [f.t.id]);
     g = await get(f, 'nina');
-    assert.deepEqual([g.balance.availableCents, g.balance.settling, g.earnings.rows.length], [6622, 0, 1]);
+    assert.deepEqual([g.balance.availableCents, g.balance.settling, g.earnings.rows.length], [6780, 0, 1]);
   } finally { await cleanup('led0'); }
 });
 
@@ -69,18 +69,18 @@ test('only paid visits count, from $0, and a cash out takes from them once', { s
     const a = await visit(f);
     await payFor(f, a);
     g = await get(f, 'nina');
-    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 6622, paidCents: 0, pendingCents: 0, availableCents: 6622, owedCents: 0, settling: 0 });
-    assert.equal(g.earnings.totalCents, 6622);
-    assert.deepEqual([g.earnings.rows[0].ref, g.earnings.rows[0].cents, g.earnings.rows[0].salonCents], [a.ref, 6622, 5000]);
+    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 6780, paidCents: 0, pendingCents: 0, availableCents: 6780, owedCents: 0, settling: 0 });
+    assert.equal(g.earnings.totalCents, 6780);
+    assert.deepEqual([g.earnings.rows[0].ref, g.earnings.rows[0].cents, g.earnings.rows[0].salonCents], [a.ref, 6780, 5000]);
 
-    assert.equal((await post(f, 'nina', { action: 'cashout', amount: 66.23 })).body.code, 'OVER_BALANCE');
+    assert.equal((await post(f, 'nina', { action: 'cashout', amount: 67.81 })).body.code, 'OVER_BALANCE');
     const two = await Promise.all([post(f, 'nina', { action: 'cashout' }), post(f, 'nina', { action: 'cashout' })]);
     assert.deepEqual(two.map((r) => r.status).sort(), [200, 400]);
     assert.equal(s.made.size, 1);
     g = await get(f, 'nina');
-    assert.deepEqual([g.balance.availableCents, g.balance.paidCents], [0, 6622]);
+    assert.deepEqual([g.balance.availableCents, g.balance.paidCents], [0, 6780]);
     const { rows: [row] } = await f.db.query("SELECT from_ledger, stylist_id, amount_cents FROM cashout_requests WHERE tenant_id = $1::uuid AND from_ledger", [f.t.id]);
-    assert.deepEqual([row.stylist_id, row.amount_cents], [f.chairs.nina.id, 6622]);
+    assert.deepEqual([row.stylist_id, row.amount_cents], [f.chairs.nina.id, 6780]);
 
     // Refunded after it was paid out: what is owed back waits for the next visit, never below $0.
     const p = (await call(f.cookie.owner, 'GET', `checkout?ref=${a.ref}`)).body.payment;
@@ -89,7 +89,7 @@ test('only paid visits count, from $0, and a cash out takes from them once', { s
     assert.deepEqual([g.balance.availableCents, g.balance.owedCents], [0, 7000]);
     await payFor(f, await visit(f));
     await payFor(f, await visit(f));
-    assert.equal((await get(f, 'nina')).balance.availableCents, 2 * 6622 - 7000);
+    assert.equal((await get(f, 'nina')).balance.availableCents, 2 * 6780 - 7000);
   } finally { await cleanup('led1'); }
 });
 
@@ -137,8 +137,8 @@ test('nobody is removed with money still to cash out until the owner has said so
   try {
     await payFor(f, await visit(f));
     const no = await remove();
-    assert.deepEqual([no.status, no.body.code, no.body.balanceCents], [409, 'HAS_BALANCE', 6622]);
-    assert.match(no.body.error, /\$66\.22/);
+    assert.deepEqual([no.status, no.body.code, no.body.balanceCents], [409, 'HAS_BALANCE', 6780]);
+    assert.match(no.body.error, /\$67\.80/);
     const { rows: [still] } = await f.db.query('SELECT active, removed_at FROM stylists WHERE id = $1::uuid', [f.chairs.nina.id]);
     assert.deepEqual(still, { active: true, removed_at: null });
     const yes = await remove({ leaveBalance: true });

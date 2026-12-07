@@ -193,8 +193,11 @@ export async function balanceRows(user, db = null) {
       serviceCents: r.service_cents,
       tipCents: r.tip_cents,
       refundedCents: r.refunded_cents,
-      stripeFeeCents: r.stripe_fee_cents ?? 0,
-      salonCents: r.share?.salonCents ?? 0,
+      // What came out of this person's money, so the line adds up to what
+      // they got: their own part of Stripe's fee (the salon pays the rest on
+      // its commission, Luis 2026-12-05), and the salon's commission itself.
+      stripeFeeCents: r.share ? (r.share.feeCents ?? 0) : (r.stripe_fee_cents ?? 0),
+      salonCents: r.share ? Math.max(0, (r.share.serviceLeft ?? 0) - (r.share.shareCents ?? 0)) : 0,
       rentCents: r.share?.rentCents ?? 0,
       cents: r.cents,
     } : {

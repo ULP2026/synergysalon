@@ -640,11 +640,20 @@ still shows. Charging a card also needs `cardFeesOn()`.
   no cancel, move, reprice or delete until refunded, and a visit that ever
   had a payment is never deleted.
 - `visit-share.js` is the money rules, pure and in whole cents: commission
-  or booth rent, Stripe's fee from the stylist's service share, tips all
-  theirs, a refund off the service first. `recordShare` (visit-money.js)
-  writes only the difference from what is written, so running it twice
-  writes nothing. Check figures, $100 + $20 tip with a $3.78 fee: 50%
-  commission leaves the stylist $66.22; a renter owing $60, $56.22.
+  or booth rent, a refund off the service first. **Luis's rules of
+  2026-12-05** (Chief, 80140072596417): Stripe's fee is split, each side
+  paying it on its own part (`feePart` in split.js, a half cent to the
+  stylist): the salon on its commission, the stylist on their share and
+  tip; a renter's part is the whole payment, so the whole fee is theirs.
+  The no-show fee's `splitCharge` follows the same rule. A booth renter's
+  rent comes from the service share first, then the tip; commission never
+  comes from a tip. A departing renter's unpaid rent is forgiven (no change).
+  `recordShare` (visit-money.js) writes only the difference from what is
+  written, so running it twice writes nothing. Check figures, $100 + $20
+  tip with a $3.78 fee: 50% commission leaves the stylist $67.80 ($2.20 of
+  the fee) and the salon $48.42 ($1.58); a renter owing $60, $56.22. Cash
+  Out's list shows the stylist's own part of the fee and the salon's
+  commission, so each line adds up to what they got.
 - A card payment counts once Stripe states its fee (`charge.updated`);
   until then Payroll says it is settling. Opening the ticket or Payroll
   asks Stripe itself, in case that notice was missed.

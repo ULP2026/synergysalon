@@ -419,7 +419,7 @@ async function withFixtures(opts, body) {
 
 // ── Spec cases 1 to 7: the split ─────────────────────────────────────────
 
-test('case 1: commission 60% on $100 sends the stylist 5680 and the salon 4000, once', { skip }, async () => {
+test('case 1: commission 60% on $100 sends the stylist 5808 and the salon 3872, once', { skip }, async () => {
   await withFixtures({}, async (db, f, state) => {
     await arrange(db, f, commission);
     const c = await chargingFee(db, f);
@@ -434,8 +434,8 @@ test('case 1: commission 60% on $100 sends the stylist 5680 and the salon 4000, 
     assert.deepEqual(get.params.expand, ['balance_transaction'], 'the Stripe fee is read from the charge');
 
     assert.deepEqual(await shares(db, c.fee.id), {
-      salon: { amount: 4000, destination: SALON_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
-      stylist: { amount: 5680, destination: STYLIST_ACCT, transferId: 'tr_zz_cof_2', reversed: 0 },
+      salon: { amount: 3872, destination: SALON_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
+      stylist: { amount: 5808, destination: STYLIST_ACCT, transferId: 'tr_zz_cof_2', reversed: 0 },
     });
     const sent = posts(state, '/transfers');
     assert.equal(sent.length, 2);
@@ -446,8 +446,8 @@ test('case 1: commission 60% on $100 sends the stylist 5680 and the salon 4000, 
       assert.equal(t.params.metadata.fee, c.fee.id);
     }
     assert.deepEqual(sent.map((t) => [t.key, t.params.amount, t.params.destination]).sort(), [
-      [`fee-${c.fee.id}-salon`, 4000, SALON_ACCT],
-      [`fee-${c.fee.id}-stylist`, 5680, STYLIST_ACCT],
+      [`fee-${c.fee.id}-salon`, 3872, SALON_ACCT],
+      [`fee-${c.fee.id}-stylist`, 5808, STYLIST_ACCT],
     ]);
     const row = await feeRow(db, c.fee.id);
     assert.equal(row.status, 'succeeded');
@@ -583,7 +583,7 @@ test('case 6: switching a stylist to booth rent changes new fees only; each fee 
 
     await settle(f, state, before);
     const s1 = await shares(db, before.fee.id);
-    assert.deepEqual([s1.stylist.amount, s1.salon.amount, s1.booth_rent], [5680, 4000, undefined],
+    assert.deepEqual([s1.stylist.amount, s1.salon.amount, s1.booth_rent], [5808, 3872, undefined],
       'the fee flagged under commission splits as commission');
     assert.equal((await ledger(db, f, `kind = 'holdback' AND fee_charge_id = '${before.fee.id}'`)).length, 0);
 
@@ -617,7 +617,7 @@ test('case 7: the stylist flags, the stylist approves (Luis, 2026-12-01: stylist
 
     await settle(f, state, { fee: { ...fee, attempts: 1 }, pi, charge, appt: a });
     const s = await shares(db, fee.id);
-    assert.deepEqual([s.stylist.amount, s.salon.amount], [5680, 4000]);
+    assert.deepEqual([s.stylist.amount, s.salon.amount], [5808, 3872]);
     assert.equal((await feeRow(db, fee.id)).status, 'succeeded');
   });
 });
@@ -654,7 +654,7 @@ test('a success whose approve reply was lost is found by its attempt; a stale on
     assert.equal(row.status, 'succeeded');
     assert.equal(row.payment_intent_id, c.pi, 'the PaymentIntent is kept from then on');
     assert.equal(row.error, 'stale_attempt_paid', 'kept until a person acts');
-    assert.equal((await shares(db, c.fee.id)).stylist.amount, 5680);
+    assert.equal((await shares(db, c.fee.id)).stylist.amount, 5808);
   });
 });
 
@@ -893,9 +893,9 @@ test('a lost dispute never sends a young unknown share: it waits, then looks it 
     await ageShare(db, c.fee.id, 'stylist', 24);
     const lost = await hook(lostEvent());
     assert.equal(lost.status, 200, JSON.stringify(lost.body));
-    assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount]), [['/transfers/tr_zz_cof_1/reversals', 4000]]);
+    assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount]), [['/transfers/tr_zz_cof_1/reversals', 3872]]);
     const row = await shareRow(db, c.fee.id, 'stylist');
-    assert.deepEqual([row.transfer_id, row.send_error, row.reversed_cents], [null, 'not_created', 5680], 'never made: cancelled');
+    assert.deepEqual([row.transfer_id, row.send_error, row.reversed_cents], [null, 'not_created', 5808], 'never made: cancelled');
     assert.equal((await feeRow(db, c.fee.id)).status, 'dispute_lost');
     assert.equal(sharePosts(state, 'stylist').length, 1);
   });
@@ -1051,8 +1051,8 @@ test('a salon with no Stripe account: its share waits unsent and the fee says pa
     const c = await chargingFee(db, f);
     await settle(f, state, c);
     assert.deepEqual(await shares(db, c.fee.id), {
-      salon: { amount: 4000, destination: null, transferId: null, reversed: 0 },
-      stylist: { amount: 5680, destination: STYLIST_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
+      salon: { amount: 3872, destination: null, transferId: null, reversed: 0 },
+      stylist: { amount: 5808, destination: STYLIST_ACCT, transferId: 'tr_zz_cof_1', reversed: 0 },
     });
     assert.equal(posts(state, '/transfers').length, 1);
     const row = await feeRow(db, c.fee.id);
@@ -1105,7 +1105,7 @@ test('with STRIPE_PAYOUTS on the same fee is split', { skip }, async () => {
     const r = await settle(f, state, c);
     assert.equal(r.body.result, 'settled');
     const s = await shares(db, c.fee.id);
-    assert.deepEqual([s.stylist.amount, s.salon.amount], [5680, 4000]);
+    assert.deepEqual([s.stylist.amount, s.salon.amount], [5808, 3872]);
     assert.equal(posts(state, '/transfers').length, 2);
   });
 });
@@ -1326,14 +1326,14 @@ test('Luis\'s refund case: a half refund charges the stylist half the Stripe fee
     await settle(f, state, first);
     const r = await refund(f, 'owner', first.fee.id, 5000);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(reversalCalls(state).map((x) => x.params.amount), [2000, 2840], 'salon 4000 and stylist 5680, by half');
+    assert.deepEqual(reversalCalls(state).map((x) => x.params.amount), [1936, 2904], 'salon 3872 and stylist 5808, by half');
     assert.deepEqual((await ledger(db, f, "kind = 'refund_fee'")).map((x) => [x.owed_to, x.amount_cents]), [['platform', 160]]);
     assert.equal((await due(db, f)).platformCents, 160);
 
     const next = await chargingFee(db, f);
     await settle(f, state, next);
     const s = await shares(db, next.fee.id);
-    assert.deepEqual([s.stylist.amount, s.salon.amount], [5680 - 160, 4000], 'kept on the platform, not transferred');
+    assert.deepEqual([s.stylist.amount, s.salon.amount], [5808 - 160, 3872], 'kept on the platform, not transferred');
     assert.deepEqual((await ledger(db, f, `fee_charge_id = '${next.fee.id}'`)).map((x) => [x.owed_to, x.kind, x.amount_cents]),
       [['platform', 'refund_fee', -160]]);
     assert.equal((await due(db, f)).platformCents, 0);
@@ -1346,14 +1346,14 @@ test('a refund whose share reversal loses its answer stands; the same press agai
     const c = await chargingFee(db, f);
     await settle(f, state, c);
     // Stripe reverses the stylist's share and the answer is lost.
-    state.cutOff = (call) => /\/reversals$/.test(call.path) && call.params.amount === 2840;
+    state.cutOff = (call) => /\/reversals$/.test(call.path) && call.params.amount === 2904;
     const r1 = await refund(f, 'owner', c.fee.id, 5000);
     assert.equal(r1.status, 502, JSON.stringify(r1.body));
     assert.match(r1.body.error, /The refund went through/);
     let row = await feeRow(db, c.fee.id);
     assert.deepEqual([row.refunded_cents, row.refund_target_cents], [5000, null], 'the refund is booked and stands');
     let s = await shares(db, c.fee.id);
-    assert.deepEqual([s.salon.reversed, s.stylist.reversed], [2000, 2840], 'both shares owe it back');
+    assert.deepEqual([s.salon.reversed, s.stylist.reversed], [1936, 2904], 'both shares owe it back');
 
     // The same press, from the same screen (it showed nothing refunded yet).
     const r2 = await refund(f, 'owner', c.fee.id, 5000, 0);
@@ -1369,7 +1369,7 @@ test('a refund whose share reversal loses its answer stands; the same press agai
     assert.equal(reversalCalls(state).length, 2, 'the lost one was never asked for again');
     const { rows } = await db.query(
       'SELECT kind, reverse_settled_cents, reversed_cents FROM fee_transfers WHERE fee_charge_id = $1::uuid ORDER BY kind', [c.fee.id]);
-    assert.deepEqual(rows.map((r) => [r.kind, r.reverse_settled_cents]), [['salon', 2000], ['stylist', 2840]]);
+    assert.deepEqual(rows.map((r) => [r.kind, r.reverse_settled_cents]), [['salon', 1936], ['stylist', 2904]]);
     assert.equal((await ledger(db, f, "kind = 'refund_fee'")).length, 1);
     row = await feeRow(db, c.fee.id);
     assert.equal(row.refunded_cents, 5000);
@@ -1439,8 +1439,8 @@ test('a reversal partly made at Stripe before a crash is finished by the differe
     const w = await hook(refundedEvent(c, FEE));
     assert.equal(w.status, 200, JSON.stringify(w.body));
     assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount]).sort(), [
-      [`/transfers/${s0.salon.transferId}/reversals`, 4000],
-      [`/transfers/${s0.stylist.transferId}/reversals`, 5680 - 1000],
+      [`/transfers/${s0.salon.transferId}/reversals`, 3872],
+      [`/transfers/${s0.stylist.transferId}/reversals`, 5808 - 1000],
     ].sort());
     assert.equal((await hook(refundedEvent(c, FEE))).status, 200);
     assert.equal(reversalCalls(state).length, 2, 'once');
@@ -1548,7 +1548,7 @@ test('a refund made in Stripe\'s dashboard, its webhook not heard yet, is booked
     assert.equal(r.status, 409, JSON.stringify(r.body));
     assert.equal(r.body.error, 'That refund already went through.');
     assert.equal(posts(state, '/refunds').length, 0);
-    assert.deepEqual(reversalCalls(state).map((x) => x.params.amount), [1200, 1704], 'booked: salon and stylist by 30%');
+    assert.deepEqual(reversalCalls(state).map((x) => x.params.amount), [1162, 1742], 'booked: salon and stylist by 30%');
     assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 3000);
     assert.equal((await hook(refundedEvent(c, 3000))).body.result, 'already');
   });
@@ -1636,10 +1636,10 @@ test('a share Stripe refuses for good does not hold up a refund; Resend sends wh
 
     const back = await refund(f, 'owner', c.fee.id, 5000);
     assert.equal(back.status, 200, JSON.stringify(back.body));
-    assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount]), [['/transfers/tr_zz_cof_1/reversals', 2000]],
+    assert.deepEqual(reversalCalls(state).map((x) => [x.path, x.params.amount]), [['/transfers/tr_zz_cof_1/reversals', 1936]],
       'only the share that went is reversed at Stripe');
     s = await shares(db, c.fee.id);
-    assert.deepEqual([s.stylist.amount, s.stylist.reversed], [5680, 2840], 'the unsent share is owed for less');
+    assert.deepEqual([s.stylist.amount, s.stylist.reversed], [5808, 2904], 'the unsent share is owed for less');
 
     state.refuse = null;
     assert.equal((await money(f, 'manager', { fee: c.fee.id, action: 'resend' })).status, 403);
@@ -1649,8 +1649,8 @@ test('a share Stripe refuses for good does not hold up a refund; Resend sends wh
     assert.deepEqual(again.body.notSent, []);
     const toStylist = posts(state, '/transfers').filter((t) => t.key.startsWith(`fee-${c.fee.id}-stylist`));
     assert.deepEqual(toStylist.map((t) => [t.key, t.params.amount, t.params.destination]), [
-      [`fee-${c.fee.id}-stylist`, 5680, STYLIST_ACCT],
-      [`fee-${c.fee.id}-stylist-r1`, 2840, STYLIST_ACCT],
+      [`fee-${c.fee.id}-stylist`, 5808, STYLIST_ACCT],
+      [`fee-${c.fee.id}-stylist-r1`, 2904, STYLIST_ACCT],
     ], 'refused once, then sent at what is still owed under a fresh key (the old one with a new amount would be refused)');
     assert.equal(state.transfers.size, 2, 'one transfer made for the stylist');
     const { rows: [kept] } = await db.query(
@@ -1658,7 +1658,7 @@ test('a share Stripe refuses for good does not hold up a refund; Resend sends wh
     assert.deepEqual([kept.send_key, kept.resend_n, kept.send_error], [`fee-${c.fee.id}-stylist-r1`, 1, null]);
     s = await shares(db, c.fee.id);
     assert.equal(s.stylist.transferId, 'tr_zz_cof_2');
-    // 5680 + 4000 decided, 2840 + 2000 refunded: 2840 + 2000 paid out in all.
+    // 5808 + 3872 decided, 2904 + 1936 refunded: 2904 + 1936 paid out in all.
     assert.equal(s.stylist.amount - s.stylist.reversed + s.salon.amount - s.salon.reversed, 9680 - 4840);
 
     assert.equal((await money(f, 'owner', { fee: c.fee.id, action: 'resend' })).status, 200);
@@ -1685,7 +1685,7 @@ test('Resend pays a share that was waiting for an account, once there is one', {
     assert.equal(r.body.fee.error, null);
     const toSalon = posts(state, '/transfers').filter((t) => t.key.startsWith(`fee-${c.fee.id}-salon`));
     assert.deepEqual(toSalon.map((t) => [t.key, t.params.amount, t.params.destination]),
-      [[`fee-${c.fee.id}-salon-r1`, 4000, SALON_ACCT]]);
+      [[`fee-${c.fee.id}-salon-r1`, 3872, SALON_ACCT]]);
     assert.equal((await shares(db, c.fee.id)).salon.destination, SALON_ACCT);
     const twice = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
     assert.equal(twice.status, 200);
@@ -1792,13 +1792,13 @@ test('a dispute opened before the success arrives holds every payout; won, they 
     await settle(f, state, c);
     assert.equal(posts(state, '/transfers').length, 0, 'no transfer after a dispute');
     const s = await shares(db, c.fee.id);
-    assert.deepEqual([s.stylist.amount, s.salon.amount, s.stylist.transferId], [5680, 4000, null], 'decided, held');
+    assert.deepEqual([s.stylist.amount, s.salon.amount, s.stylist.transferId], [5808, 3872, null], 'decided, held');
     assert.equal((await feeRow(db, c.fee.id)).status, 'disputed');
 
     const won = await hook(disputeEvent('charge.dispute.closed', c, 'won'));
     assert.equal(won.status, 200, JSON.stringify(won.body));
     assert.equal((await feeRow(db, c.fee.id)).status, 'succeeded');
-    assert.deepEqual(posts(state, '/transfers').map((t) => t.params.amount).sort(), [4000, 5680]);
+    assert.deepEqual(posts(state, '/transfers').map((t) => t.params.amount).sort(), [3872, 5808]);
     assert.equal((await hook(disputeEvent('charge.dispute.closed', c, 'won'))).status, 200);
     assert.equal(posts(state, '/transfers').length, 2);
   });

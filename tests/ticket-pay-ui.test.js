@@ -159,8 +159,9 @@ test('each visit behind a balance shows where the money went, to the cent', () =
   assert.equal(signedMoney(4500), '$45.00');
   assert.equal(signedMoney(-4000), '− $40.00');
   const r = { kind: 'visit', method: 'card', keptBy: null, serviceCents: 10000, tipCents: 2000, refundedCents: 0,
-    stripeFeeCents: 378, salonCents: 5000, rentCents: 0, cents: 6622 };
-  assert.equal(shareLine(r), 'Services $100.00 · Tip $20.00 · Card fee − $3.78 · Salon − $50.00');
+    stripeFeeCents: 220, salonCents: 5000, rentCents: 0, cents: 6780 };
+  // The stylist's part of the fee (Luis, 2026-12-05): $100 - $2.20 - $50 + $20 = $67.80.
+  assert.equal(shareLine(r), 'Services $100.00 · Tip $20.00 · Card fee − $2.20 · Salon − $50.00');
   assert.equal(shareLine({ ...r, method: 'cash', keptBy: 'stylist', stripeFeeCents: 0, tipCents: 0, salonCents: 4500, refundedCents: 1000 }),
     'Services $100.00 · Refunded − $10.00 · Salon − $45.00 · You kept the cash');
   assert.equal(shareLine({ kind: 'staff_pay', cents: 100 }), '');

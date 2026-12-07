@@ -147,7 +147,7 @@ test('a card on file: the total and last 4 authorised, charged once, the balance
     assert.deepEqual([c.params.amount, c.params.customer, c.params.payment_method, c.params.confirm, c.params.off_session, c.params.error_on_requires_action],
       [12000, CUS, PM, true, undefined, true]);
     assert.deepEqual(c.params.metadata, { payment: id, booking: a.id, stylist: f.chairs.nina.id, tenant: f.t.id });
-    assert.equal((await written(f, id)).balance, 6622);
+    assert.equal((await written(f, id)).balance, 6780);
 
     // The same press again (a dropped reply, a double tap) is the same payment.
     const again = await post(f, 'nina', a, press);
@@ -206,7 +206,7 @@ test("a lost answer is never charged again: Stripe is asked what became of it", 
     const c = await post(f, 'nina', a, { action: 'check' });
     assert.deepEqual([c.status, c.body.ok, c.body.payment.status], [200, true, 'paid']);
     assert.equal(charges(s).length, 1);
-    assert.equal((await written(f, c.body.payment.id)).balance, 6622);
+    assert.equal((await written(f, c.body.payment.id)).balance, 6780);
 
     // Never reached Stripe: still unknown at first, and after ten minutes it never happened.
     const b = await visit(f);
@@ -270,7 +270,7 @@ test('refunds: the owner only, part then all, the figure checked, and lost answe
     assert.equal((await refund('owner', 100, 50)).body.code, 'REFUND_CHANGED');
     const part = await refund('owner', 6000, 0);
     assert.deepEqual([part.status, part.body.payment.status, part.body.payment.refundedCents], [200, 'paid', 6000]);
-    assert.equal((await written(f, id)).balance, 2000 - 378 + 2000);
+    assert.equal((await written(f, id)).balance, 2000 - 220 + 2000);
     assert.equal((await refund('owner', 6000, 0)).body.code, 'REFUND_CHANGED', 'a second press of the same refund');
     s.refuseRefund = 'Insufficient balance';
     assert.equal((await refund('owner', 1000, 6000)).body.code, 'REFUND_REFUSED');
@@ -281,7 +281,7 @@ test('refunds: the owner only, part then all, the figure checked, and lost answe
     assert.equal(again.body.code, 'REFUND_DONE');
     assert.equal(s.refunds.length, 2);
     const w = await written(f, id);
-    assert.deepEqual([w.p.status, w.p.refunded_cents, w.balance], ['refunded', 12000, -378]);
+    assert.deepEqual([w.p.status, w.p.refunded_cents, w.balance], ['refunded', 12000, -220]);
 
     // Refunded, the visit is free again: it can be changed, and paid for once more. But its money stays on record.
     const l = (await look(f, 'owner', a)).body;

@@ -34,7 +34,7 @@ test("Stripe's word finishes a payment whose answer was lost, once", { skip }, a
     assert.equal((await hook('payment_intent.succeeded', pi, id)).body.duplicate, true);
     assert.equal(await result('payment_intent.succeeded', pi), 'settled');
     const w = await written(f, payment.id);
-    assert.deepEqual([w.p.status, w.p.payment_intent_id, w.entries], ['paid', pi.id, [['visit', 6622]]]);
+    assert.deepEqual([w.p.status, w.p.payment_intent_id, w.entries], ['paid', pi.id, [['visit', 6780]]]);
   } finally { await cleanup('hook1'); }
 });
 
@@ -50,7 +50,7 @@ test("a charge Stripe has not costed is paid at once, and its share follows char
     s.feeArrives();
     assert.equal(await result('charge.updated', only(s.charges)), 'settled');
     assert.equal(await result('charge.updated', only(s.charges)), 'already');
-    assert.deepEqual((await written(f, body.payment.id)).entries, [['visit', 6622]]);
+    assert.deepEqual((await written(f, body.payment.id)).entries, [['visit', 6780]]);
   } finally { await cleanup('hook2'); }
 });
 
@@ -93,7 +93,7 @@ test('money that arrives for a try given up on: paid if the visit is not, else t
       await hook('payment_intent.succeeded', only(s.intents));
       const w = await written(f, payment.id);
       const alerts = box.mails.filter((m) => /needs a look/.test(m.subject)).length;
-      assert.deepEqual([got, w.p.status, w.balance, alerts], other ? ['paid_twice', 'failed', 0, 1] : ['settled', 'paid', 6622, 0]);
+      assert.deepEqual([got, w.p.status, w.balance, alerts], other ? ['paid_twice', 'failed', 0, 1] : ['settled', 'paid', 6780, 0]);
     }
   } finally { box.restore(); await cleanup('hook4'); }
 });
@@ -108,12 +108,12 @@ test("a refund made in Stripe's own dashboard is booked by the difference", { sk
     ch.amount_refunded = 6000;
     assert.equal(await result('charge.refunded', ch), 'refund');
     assert.equal(await result('charge.refunded', ch), 'already');
-    assert.equal((await written(f, payment.id)).balance, 3622);
+    assert.equal((await written(f, payment.id)).balance, 2000 - 220 + 2000);
     // One the app made is not booked again by its own webhook.
     await call(f.cookie.owner, 'POST', 'checkout', { ref: a.ref, action: 'refund', payment: payment.id, amountCents: 6000, expectedRefundedCents: 6000 });
     assert.equal(await result('charge.refunded', ch), 'already');
     const w = await written(f, payment.id);
-    assert.deepEqual([w.p.status, w.balance], ['refunded', -378]);
+    assert.deepEqual([w.p.status, w.balance], ['refunded', -220]);
   } finally { await cleanup('hook5'); }
 });
 
@@ -136,7 +136,7 @@ test('a dispute holds the share until it is decided; lost, it is taken back with
       // Won: back as it was. An open event arriving late does not freeze it again.
       s.disputes[dp.id] = { ...dp, status: 'won' };
       assert.equal(await result('charge.dispute.closed', s.disputes[dp.id]), 'won');
-      assert.deepEqual(await bal(), ['paid', 6622]);
+      assert.deepEqual(await bal(), ['paid', 6780]);
       assert.equal(await result('charge.dispute.created', dp), 'closed_already');
       // Lost, however often it is said.
       s.disputes[dp.id] = { ...dp, status: 'lost' };
@@ -144,7 +144,7 @@ test('a dispute holds the share until it is decided; lost, it is taken back with
       assert.equal(await result('charge.dispute.closed', s.disputes[dp.id]), 'already');
       const w = await written(f, payment.id);
       assert.deepEqual([w.p.status, w.p.dispute_fee_cents, w.p.dispute_fee_payer, w.balance],
-        ['dispute_lost', 1500, payer, payer === 'stylist' ? -378 - 1500 : -378]);
+        ['dispute_lost', 1500, payer, payer === 'stylist' ? -220 - 1500 : -220]);
     } finally { await cleanup(key); }
   }
 });
@@ -158,7 +158,7 @@ test("switched off, what was already paid is still finished, and a payment nobod
     const { body: { payment } } = await pay(f, a);
     delete process.env.TICKET_CHECKOUT;
     assert.equal(await result('payment_intent.succeeded', only(s.intents)), 'settled');
-    assert.equal((await written(f, payment.id)).balance, 6622);
+    assert.equal((await written(f, payment.id)).balance, 6780);
     assert.equal(await result('payment_intent.succeeded', { id: 'pi_zz_tp_stranger', object: 'payment_intent', status: 'succeeded', metadata: {} }), 'ignored');
     assert.equal(await result('charge.refunded', { id: 'ch_zz_tp_stranger', object: 'charge', amount_refunded: 5, payment_intent: 'pi_zz_tp_stranger' }), 'ignored');
   } finally { process.env.TICKET_CHECKOUT = 'on'; await cleanup('hook8'); }

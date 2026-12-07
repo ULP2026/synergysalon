@@ -3,11 +3,24 @@
  * can be proved without a database. stylistPct is the STYLIST's share
  * (confirmed by the salon), never the salon's.
  *
- * Order matters: the Stripe fee comes out of the stylist's share first, then
- * a refund fee they carry (kept on the platform, nothing transferred), then
- * booth rent owed. Whatever is left is theirs.
+ * Stripe's fee is split, each side paying it on its own part (Luis,
+ * 2026-12-05, the no-show fee included): the salon on its commission, the
+ * stylist on their share. A booth renter's share is the whole charge, so the
+ * whole fee is theirs. Then a refund fee the stylist carries (kept on the
+ * platform, nothing transferred), then booth rent owed. Whatever is left is
+ * theirs.
  */
 const cents = (n) => Number.isInteger(n) && n >= 0;
+
+/**
+ * One side's part of Stripe's fee: fee x part / whole, a half cent going to
+ * the stylist (their part rounds half down). Never more than the part, since
+ * the fee is never more than the whole.
+ */
+export function feePart(feeCents, partCents, wholeCents) {
+  if (!wholeCents || !feeCents || !partCents) return 0;
+  return Math.floor((2 * feeCents * partCents + wholeCents - 1) / (2 * wholeCents));
+}
 
 export function splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCents = 0, platformDueCents = 0 }) {
   for (const n of [grossCents, stripeFeeCents, rentDueCents, platformDueCents]) {
@@ -26,10 +39,10 @@ export function splitCharge({ grossCents, stripeFeeCents, arrangement, rentDueCe
   // cent goes to the stylist.
   const bp = Math.round(Number(arrangement.stylistPct) * 100);
   const commissionCents = renter ? 0 : Math.floor((grossCents * bp + 5000) / 10000);
-  let salonCents = renter ? 0 : grossCents - commissionCents;
-  let stylistCents = grossCents - salonCents - stripeFeeCents;
-  // A fee bigger than the stylist's share is the salon's loss to bear, not a negative payout.
-  if (stylistCents < 0) { salonCents += stylistCents; stylistCents = 0; }
+  const stylistPart = renter ? grossCents : commissionCents;
+  const stylistFee = feePart(stripeFeeCents, stylistPart, grossCents);
+  const salonCents = grossCents - stylistPart - (stripeFeeCents - stylistFee);
+  let stylistCents = stylistPart - stylistFee;
   const platformCents = Math.min(stylistCents, platformDueCents);
   stylistCents -= platformCents;
   const rentCents = renter ? Math.min(stylistCents, rentDueCents) : 0;

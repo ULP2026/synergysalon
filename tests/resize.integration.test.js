@@ -31,7 +31,7 @@ const hhmm = (iso) => DateTime.fromJSDate(new Date(iso)).setZone(TZ).toFormat('H
 
 const cleanup = () => pool().query('DELETE FROM tenants WHERE slug = $1', [SLUG]);
 
-async function setup(tz = TZ) {
+async function setup(tz = TZ, { allDayToday = false } = {}) {
   const db = pool();
   // Ana works 9 to 3 on Saturdays, and every hour of today (for a visit
   // already under way). A cut is 60 minutes and 15 of clean-down.
@@ -51,7 +51,11 @@ async function setup(tz = TZ) {
     `INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1, 6, '09:00', '15:00')`, [ana],
   );
   const today = DateTime.now().setZone(tz).weekday % 7;
-  if (today !== 6) {
+  // A visit under way needs today's hours whatever day it is. When today is
+  // a Saturday in that zone, the 9 to 3 row above would leave a visit at 4 AM
+  // outside hours (Chief's run of 2026-12-04, London already Saturday).
+  if (today === 6 && allDayToday) await db.query('DELETE FROM stylist_hours WHERE stylist_id = $1', [ana]);
+  if (today !== 6 || allDayToday) {
     await db.query(
       `INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1, $2, '00:00', '23:59')`, [ana, today],
     );
@@ -226,7 +230,7 @@ const DAYTIME_ZONE = ['America/New_York', 'Europe/London', 'Asia/Manila', 'Pacif
 test('a visit already under way keeps its start; its end can still move', { skip }, async () => {
   const now = DateTime.now().setZone(DAYTIME_ZONE);
   await cleanup();
-  const { appt, cookie } = await setup(DAYTIME_ZONE);
+  const { appt, cookie } = await setup(DAYTIME_ZONE, { allDayToday: true });
   try {
     const start = now.minus({ minutes: 30 }).startOf('minute');
     await appt('ZZRSA', start);

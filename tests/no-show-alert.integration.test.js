@@ -19,7 +19,12 @@ import diary from '../api/staff/_routes/diary.js';
 import home from '../api/staff/_routes/home.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
-const TZ = 'America/New_York';
+// A salon whose clock reads 1 AM or later, so every visit below (up to 45
+// minutes ago) is today's, whenever the test runs. In New York between
+// midnight and 12:45 AM the late visit was yesterday's and Home listed none
+// (Chief, 2026-12-04).
+const TZ = ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Pacific/Honolulu']
+  .find((z) => DateTime.now().setZone(z).hour >= 1);
 
 const cleanup = () => pool().query("DELETE FROM tenants WHERE slug = 'zz-nsalert'");
 
