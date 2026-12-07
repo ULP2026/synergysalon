@@ -50,6 +50,17 @@ test('on a phone it opens at the newest too, where the whole profile scrolls', (
   assert.match(body('renderTimeline'), /pxBody\.scrollTop = pxBody\.scrollHeight/);
 });
 
+test('a short Activity sits on the message box, not under the filters', () => {
+  // RJ, 2026-12-07: with a few events the list sat at the top and left a gap
+  // above the message box. Like a conversation, it is pushed down onto the
+  // box; the header and filters stay at the top, and a long list still
+  // scrolls (an auto margin is zero once there is no space to give).
+  assert.match(html, /\.px-right > \.tl \{[^}]*margin-top: auto/);
+  assert.match(html, /\.px-right > \.tl \+ \.px-compose \{[^}]*margin-top: 16px/,
+    'the box does not take the free space too, or the list would float in the middle');
+  assert.match(body('renderTimeline'), /\$\{body\}\$\{composeHtml\(\)\}/, 'the list is directly before the message box');
+});
+
 test('a no-show reads No Show everywhere', () => {
   assert.ok(!html.includes('Didn’t show up') && !html.includes("Didn't show up"), 'not in the console');
   assert.ok(!contacts.includes('Didn’t show up'), 'not in the Activity the server builds');
