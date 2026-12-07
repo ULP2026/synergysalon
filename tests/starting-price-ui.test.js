@@ -77,6 +77,7 @@ function run(feed) {
     window, document, Promise, Event: class { }, requestAnimationFrame() {}, MutationObserver: class { observe() {} },
     fetch: () => Promise.reject(new Error('the page asks once')),
   });
+  run.window = window;
   return new Promise((r) => { setImmediate(() => r(window.__ssPriceOf)); });
 }
 
@@ -111,6 +112,35 @@ test('/pricing is its own page, with no price typed in it', () => {
   assert.match(read('sitemap.xml'), /https:\/\/synergysalon\.com\/pricing</);
 });
 
+// The header was a plain bar of its own, so the page looked like another site
+// (RJ, 2026-12-04). It is a copy of the home page's, because the home page is a
+// bundle and this page is not: when one changes, this fails until both do.
+test('/pricing has the home page\'s first screen: its header, menus, soonest opening, title, chair and Call button', () => {
+  const html = read('pricing.html');
+  const { tpl, head } = page('hair-color-valrico');
+  const links = (s) => [...s.matchAll(/<a [^>]*?href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
+    .map((m) => [m[1].replace(/^#/, '/#'), m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()]);
+  for (const [from, to] of [['<div class="util-bar">', '</nav>'], ['<div class="drawer', '<p class="drawer-meta">']]) {
+    const part = (s) => s.slice(s.indexOf(from), s.indexOf(to, s.indexOf(from)));
+    assert.ok(links(part(html)).length > 2, from);
+    assert.deepEqual(links(part(html)), links(part(tpl)), from);
+  }
+  assert.ok(html.includes('<a class="nav-link" href="/pricing" aria-current="page">Pricing</a>'));
+  const photo = page('index').tpl.match(/<img class="hero-bg" src="([^"]+)"/)[1];
+  assert.ok(html.includes(`<img class="hero-bg" src="${photo}"`), 'the home page\'s photo');
+  // The whole first screen, not the header alone (RJ, 2026-12-04): the badge,
+  // the chair in front of the title, the rating and the Call button.
+  const home = page('index').tpl;
+  for (const re of [/<p class="hero-badge[\s\S]*?<\/p>/, /<img class="hero-front" src="[^"]+"/, /<a class="greviews"[\s\S]*?<\/a>/, /<p class="hero-now"[\s\S]*?<\/p>/, /<a class="btn pill btn-xl hero-bk"[^>]*>/]) {
+    assert.equal(html.match(re)?.[0], home.match(re)[0], String(re));
+  }
+  assert.equal(html.match(/<h1[ >]/g).length, 1);
+  assert.match(html, /window\.__ssHours = /, 'open or closed now comes from the Hours of Operation');
+  const soonest = (s) => s.match(/<script id="ss-earliest">[\s\S]*?<\/script>/)[0];
+  assert.equal(soonest(html), soonest(head));
+  assert.ok(!/\{\{|sc-camel|header class="site"/.test(html), 'nothing left of the old bar or the design tool');
+});
+
 test('the app\'s own booking page shows the same starting price', () => {
   const html = read('shop/index.html');
   assert.ok(!/s\.price\b|service\.price\b/.test(html), 'not the menu\'s old price');
@@ -129,4 +159,42 @@ test('Settings, Salon: the owner switches prices on and marks a service per hour
     assert.ok(html.includes(`'${en}': '`), `${en} has Spanish`);
   }
   assert.match(read('api/_lib/karen-knowledge.js'), /Prices clients see/);
+});
+
+/**
+ * Updos (slug special-event) stays out of online booking until a stylist who
+ * can be booked online offers it (Luis, 2026-12-03), and comes back by itself.
+ */
+test('the survey hides Updos until somebody bookable offers it', async () => {
+  const hidden = async (feed) => { await run(feed); return run.window.__ssHidden; };
+  const none = await hidden({ services: [{ slug: 'special-event', stylists: [] }, { slug: 'balayage', stylists: [] }] });
+  assert.equal(none('special-event'), true, 'nobody offers it');
+  assert.equal(none('balayage'), false, 'no other service is ever hidden by this');
+  const one = await hidden({ services: [{ slug: 'special-event', stylists: ['zz-stylist'] }] });
+  assert.equal(one('special-event'), false, 'back as soon as somebody does');
+  assert.equal((await hidden(null))('special-event'), true, 'and hidden when the app does not answer');
+});
+
+test('all nine pages leave a hidden service out of the options they draw', () => {
+  for (const p of PAGES) {
+    const { tpl, head } = page(p);
+    assert.ok(head.includes("var WHEN_OFFERED = ['special-event'];"), `${p}: the rule is in the static head`);
+    assert.ok(tpl.includes('opts: subs.filter(o => !this.bkHid(o)).map('), `${p}: the options are filtered`);
+    const src = tpl.match(/ {2}(bkHid\(o\) \{.*\})\n/)[1];
+    const hid = (window, o) => vm.runInNewContext(`({ ${src} }).bkHid(o)`, { window, o });
+    const w = { __ssServiceSlug: (v) => (v === 'Updos' ? 'special-event' : 'x'), __ssHidden: (s) => s === 'special-event' };
+    assert.equal(hid(w, ['Updos', 'Weddings']), true, p);
+    assert.equal(hid(w, ['Blowout', 'Smooth']), false, p);
+    assert.ok(!tpl.includes('Blowouts, updos and consultations'), `${p}: the Styling card does not promise updos`);
+  }
+});
+
+test("the app's own booking page leaves out a service nobody can be booked for", () => {
+  const src = read('shop/index.html').match(/ {2}(function bookable\(list\) \{[\s\S]*?\n {2}\})/)[1];
+  const bookable = vm.runInNewContext(`(${src})`);
+  const slugs = (l) => [...bookable(l)].map((s) => s.slug);
+  assert.deepEqual(slugs([{ slug: 'a', stylists: ['z'] }, { slug: 'b', stylists: [] }]), ['a']);
+  assert.deepEqual(slugs([{ slug: 'a', stylists: [] }, { slug: 'b', stylists: [] }]), ['a', 'b'],
+    'a shop with nobody bookable yet keeps its menu, as before');
+  assert.deepEqual(slugs([]), []);
 });

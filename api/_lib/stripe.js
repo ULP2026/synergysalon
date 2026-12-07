@@ -363,6 +363,19 @@ export function getSetupIntent(id) {
   return call('GET', `/setup_intents/${encodeURIComponent(id)}`, { expand: ['payment_method'] });
 }
 
+/** A saved card as Stripe holds it: the client profile reads the name on it. */
+export function getPaymentMethod(id) {
+  return call('GET', `/payment_methods/${encodeURIComponent(id)}`);
+}
+
+/**
+ * Takes a saved card off its customer, so it can never be charged again
+ * (the client profile's Remove card, 2026-12-05).
+ */
+export function detachPaymentMethod(id) {
+  return call('POST', `/payment_methods/${encodeURIComponent(id)}/detach`);
+}
+
 /**
  * An event as Stripe holds it, for a webhook whose raw body the platform did
  * not keep: its signature cannot be checked then, so the event is read from

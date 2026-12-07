@@ -197,6 +197,12 @@
     return 'Starting at $' + (n % 1 ? n.toFixed(2) : n) + (s.priceUnit === 'hour' ? ' per hour' : '');
   }
   function mins(v) { return v + ' min'; }
+  // Only what somebody can be booked for online: a service with nobody led to
+  // a calendar with no times. A shop where nobody is bookable yet keeps its menu.
+  function bookable(list) {
+    var can = list.filter(function (s) { return s.stylists && s.stylists.length; });
+    return can.length ? can : list;
+  }
 
   // ── step 1: what are they having done ──────────────────────────────────
   function stepService() {
@@ -422,7 +428,7 @@
   api('/api/services' + qs())
     .then(function (d) {
       state.shop = d;
-      state.services = d.services || [];
+      state.services = bookable(d.services || []);
       document.title = d.salon.name;
       $('shopName').textContent = d.salon.name;
       $('shopSub').textContent = state.services.length

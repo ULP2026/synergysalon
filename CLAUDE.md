@@ -1915,6 +1915,14 @@ Where it lives in the console (Task 12):
   plus (or pencil once there are tags) opens an editor in the header:
   removable chips, a box (Enter or comma adds), a chip clicked goes back in
   the box to be renamed, Done. Each change saves as it is made.
+  **Activity runs oldest to newest** (Luis, 2026-12-07): the newest line
+  sits at the bottom by the message box, as in a conversation, and the
+  panel opens scrolled there (`tlOrder`, a copy; the server still sends
+  newest first, which Karen's tools read). A no-show reads **No Show**
+  (was "Didn't show up"), on the Activity and Appt. Book's card mark, and a
+  time up to five minutes ahead reads "just now", not "upcoming" (`ago`:
+  the browser's clock ran behind the server's).
+  `tests/profile-activity-order.test.js`.
   **Activity** filters are All, Appointments, Email, SMS and **Admin**
   (was Automations, which never had anything; Forms went too). Admin is
   `contact_changes` (041): every change the team makes to a client's record,
@@ -2684,6 +2692,18 @@ Where it lives in the console (Task 12):
   export drops the menu links, the cards' price lines, the survey's prices
   and its new services**: `tests/starting-price-ui.test.js` lists each one
   and fails until they are back.
+- **Updos is out of online booking until a stylist offers it** (Luis,
+  2026-12-03, same card): nobody who can be booked online does it, so a
+  client who picked it found no open times. On the nine pages `ss-prices`
+  has `WHEN_OFFERED` (only `special-event`) and `window.__ssHidden(slug)`,
+  and the survey draws its options without those (`bkHid`); it is hidden
+  when the app does not answer too, and returns by itself once a bookable
+  stylist has it switched on. The hosted booking page (`shop/`) leaves out
+  any service nobody can be booked for, for every salon, unless that is all
+  of them (`bookable`). The Styling card says "Blowouts and consultations".
+  The service pages still describe event styling: they say what the salon
+  does, not what is bookable. A new design export drops this; the same test
+  file fails until it is back.
 
 ## Small screens
 
@@ -3064,6 +3084,17 @@ must stay that way: anything committed here is served publicly.
   always."** (the PMC's own words for the consultation-first promise; it
   said "Consultation first. Always."). Both are in the template: a new
   export undoes them.
+
+- **/pricing has the home page's whole first screen** (asked for 2026-12-04;
+  its own plain bar looked like another site, and a short photo band under the
+  home page's header still did). `pricing.html` is not a bundle, so the header,
+  menus, phone menu, photo, title, chair, rating, Call button and the CSS they
+  use are a copy in it (`<style id="ss-header">`, `.p-price`), with small
+  scripts for the menus and for placing the chair as `placeChair` does. Its own
+  words are the title ("Salon services and pricing.") and the starting-price
+  note along the foot. No loader, so prices are never held up. Change any of it
+  on the home page and change it there too: `tests/starting-price-ui.test.js`
+  compares them.
 
 - **Online booking is live again (2026-11-06, asked for).** The
   `ss-booking-paused` block is gone from all nine pages and

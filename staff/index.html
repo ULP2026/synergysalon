@@ -1660,6 +1660,16 @@
   .px-pref b { display: block; font-size: var(--fs-sm); font-weight: 600; }
   .px-pref small { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
   .px-pref .switch:disabled { opacity: .45; cursor: not-allowed; }
+  /* The saved card under Card on file (2026-12-05): brand and last 4, expiry,
+     the name on it, and Remove card under them. */
+  .px-savedcard { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--hair); border-radius: 12px; }
+  .px-savedcard .psc-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+  .px-savedcard .psc-row .ic { width: 18px; height: 18px; color: var(--periwinkle); flex: none; }
+  .px-savedcard .psc-row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .px-savedcard .psc-row small { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .px-savedcard .psc-name { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); }
+  .px-savedcard .psc-name span { color: var(--ink); font-weight: 500; }
+  .px-savedcard .btn { margin-top: 10px; }
 
   .cstylists .clabel { flex: none; margin-right: 4px; font-size: var(--fs-xs); font-weight: 650; letter-spacing: .04em;
                        text-transform: uppercase; color: var(--muted); }
@@ -4640,7 +4650,7 @@
          here from beside each page's title on request, 2026-10-30, in the
          place the person chip had). On a phone she still floats in the
          bottom-right corner. -->
-    <button type="button" class="btn karen-cta" id="karenBtn" title="Call Karen, the booking assistant">
+    <button type="button" class="btn karen-cta" id="karenBtn" title="Ask Karen, the booking assistant">
       <!-- Her picture is still until the pointer is on the button, then she
            waves (asked for 2026-10-30): the clip sits over the picture and
            shows only while it plays. -->
@@ -4648,7 +4658,7 @@
       <!-- Her number under the name (asked for 2026-10-30), the one clients
            call or text; paintKarenNumber() fills it, and it stays empty
            until a number is connected in Settings, Karen AI. -->
-      <span class="kc-txt"><span>Call Karen</span><small id="karenBtnNum" hidden></small></span>
+      <span class="kc-txt"><span>Ask Karen</span><small id="karenBtnNum" hidden></small></span>
     </button>
   </header>
 
@@ -6090,7 +6100,7 @@ const LOCALE = LANG === 'es' ? 'es-US' : 'en-US';
 const I18N_ES = {
   // The menu and the pages
   'Dashboard': 'Panel', 'Home': 'Inicio', 'Appt. Book': 'Agenda', 'Clients': 'Clientes', 'Settings': 'Configuración',
-  'Call Karen': 'Llamar a Karen', 'Call Karen, the booking assistant': 'Llamar a Karen, la asistente de citas',
+  'Ask Karen': 'Pregúntale a Karen', 'Ask Karen, the booking assistant': 'Pregúntale a Karen, la asistente de citas',
   'Synergy Salon, go to Dashboard': 'Synergy Salon, ir al Panel',
   'Check people in and keep the day on track.': 'Registra la llegada de los clientes y lleva el día al día.',
   'Everyone who has booked or asked about a visit.': 'Todos los que han reservado o preguntado por una visita.',
@@ -6140,7 +6150,7 @@ const I18N_ES = {
   'Click an empty time to book it.': 'Haz clic en un horario libre para reservarlo.',
   'Click any day to add an appointment. Click the date to see that day by stylist.': 'Haz clic en un día para agregar una cita. Haz clic en la fecha para ver ese día por estilista.',
   'Processing · free': 'Procesando · libre', 'Continues': 'Continúa', 'Finish': 'Final',
-  'Check in': 'Registrar llegada', "Didn't show up": 'No se presentó', 'Didn’t show up': 'No se presentó',
+  'Check in': 'Registrar llegada',
   'Cancel appointment': 'Cancelar cita', 'Delete for good': 'Eliminar para siempre', 'Open client': 'Abrir cliente',
   'No Show': 'No se presentó', 'Cancel Appt.': 'Cancelar cita', 'Move Appt.': 'Mover cita', 'Delete Ticket': 'Eliminar ticket',
   'Change appointment time': 'Cambiar la hora de la cita',
@@ -6182,7 +6192,8 @@ const I18N_ES = {
   // A client's profile
   'Book appointment': 'Reservar cita', 'Contact details': 'Datos de contacto', 'Source': 'Origen', 'Added': 'Agregado', 'Created': 'Creado', 'Select': 'Seleccionar', 'Select all': 'Seleccionar todo', 'Export': 'Exportar', 'Import': 'Importar', 'Delete': 'Eliminar', 'None selected': 'Ninguno seleccionado', 'Import clients and leads': 'Importar clientes y prospectos', 'Choose a CSV file': 'Elige un archivo CSV', 'or drop it here': 'o suéltalo aquí', 'Download a template': 'Descargar una plantilla', 'Choose another file': 'Elegir otro archivo', 'Leads': 'Prospectos',
   'Visits': 'Visitas', 'Last visit': 'Última visita', 'Tags and status': 'Etiquetas y estado', 'Payments': 'Pagos',
-  'Card on file': 'Tarjeta registrada', 'Contact preferences': 'Preferencias de contacto', 'Text messages': 'Mensajes de texto',
+  'Card on file': 'Tarjeta registrada', 'Remove card': 'Quitar tarjeta', 'Name on card': 'Nombre en la tarjeta',
+  'Contact preferences': 'Preferencias de contacto', 'Text messages': 'Mensajes de texto',
   'Add note': 'Agregar nota', 'No notes yet.': 'Aún no hay notas.', 'Delete client': 'Eliminar cliente',
   'Activity': 'Actividad', 'Appointments': 'Citas', 'SMS': 'SMS', 'Automations': 'Automatizaciones', 'Forms': 'Formularios',
   'Text': 'Texto', 'Send': 'Enviar', 'Subject': 'Asunto', 'Write a message…': 'Escribe un mensaje…',
@@ -10272,7 +10283,7 @@ function dayColumns(d) {
 function cardMarks(a) {
   const m = [];
   if (a.awaitingCard) m.push(['warn', 'card', 'Awaiting card']);
-  if (a.status === 'no_show') m.push(['bad', 'x', 'Didn’t show up']);
+  if (a.status === 'no_show') m.push(['bad', 'x', 'No Show']);
   else if (a.status === 'completed') m.push(['ok', 'thumbs', 'Done']);
   else if (a.checkedInAt) m.push(['ok', 'user-check', 'Checked in']);
   else m.push(['', 'check', 'Confirmed']);
@@ -13671,7 +13682,10 @@ function fmtWhen(iso, opts) {
 }
 function ago(iso) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 0) return 'upcoming';
+  // A few minutes ahead is still "just now": the browser's clock can run
+  // behind the server's, and a no-show marked a moment ago read "upcoming"
+  // (2026-12-06). Only something really ahead is upcoming.
+  if (s < -300) return 'upcoming';
   if (s < 60) return 'just now';
   const m = s / 60, h = m / 60, d = h / 24;
   if (m < 60) return `${Math.round(m)} min ago`;
@@ -13946,9 +13960,9 @@ function renderPerson() {
         <span><b id="pxCardLbl">Card on file</b><small>The salon holds a card for them: a no-show can be charged the fee, and a visit is paid through their stylist.</small></span>
         <button type="button" class="switch" role="switch" data-card aria-labelledby="pxCardLbl"
           aria-checked="${c.cardOnFile === true}" ${c.cardOnFile == null ? 'disabled' : ''}><span></span></button></div>
+      ${pxCardHtml(c.card)}
       ${c.cardOnFile == null ? '<p class="px-hint">This switches on once the database update for it has run.</p>' : ''}
-      ${c.savedCard ? `<p class="px-card"><b>${esc(cardLabel(c.savedCard))}</b>${c.savedCard.expMonth ? `<small>Expires ${esc(`${String(c.savedCard.expMonth).padStart(2, '0')}/${String(c.savedCard.expYear).slice(-2)}`)}</small>` : ''}</p>` : ''}
-      ${c.canSaveCard ? `<button type="button" class="btn quiet sm" data-save-card>${ic('card')}${c.savedCard ? 'Replace the card' : 'Save a card'}</button>
+      ${c.canSaveCard ? `<button type="button" class="btn quiet sm" data-save-card>${ic('card')}${c.card ? 'Replace the card' : 'Save a card'}</button>
         <p class="px-hint">The client types their card on Stripe’s page, on this screen. It is kept for paying at the salon and is not charged now.</p>` : ''}
     </section>
     <section class="px-sec">
@@ -13987,8 +14001,15 @@ function emailStatus(e) {
   return ` <span class="chip warn tl-st" title="${esc(e.error || 'The email provider refused it.')}">Failed</span>`;
 }
 
+/** Oldest first, so the newest sits at the bottom by the message box, as in
+ *  a conversation (Luis, 2026-12-07). The server sends newest first, which
+ *  Karen's tools read; the order is turned here, on a copy. */
+function tlOrder(list) {
+  return [...list].sort((x, y) => new Date(x.at) - new Date(y.at));
+}
+
 function renderTimeline() {
-  const all = person.activity;
+  const all = tlOrder(person.activity);
   const count = (t) => (t === 'all' ? all.length : all.filter((e) => e.type === t).length);
   const shown = tlFilter === 'all' ? all : all.filter((e) => e.type === tlFilter);
   const filters = TL_TYPES.map(([t, label]) =>
@@ -14028,6 +14049,14 @@ function renderTimeline() {
   }
   $('pxRight').innerHTML = `<div class="tl-head"><h3>Activity</h3><div class="tl-filters" role="group" aria-label="Filter activity">${filters}</div></div>${body}${composeHtml()}`;
   paintCompose();
+  // Open on the newest, just above the message box. From 861px the panel
+  // scrolls on its own; on a phone it does not, and the whole profile body
+  // does (Boss's note, 2026-12-07), so that goes to its foot too. Setting
+  // either on the one that is not a scroller does nothing. The name and
+  // status stay in the header above it.
+  $('pxRight').scrollTop = $('pxRight').scrollHeight;
+  const pxBody = $('pxRight').closest('.px-body');
+  if (pxBody) pxBody.scrollTop = pxBody.scrollHeight;
 }
 
 // ── writing to a client ──────────────────────────────────────────────────
@@ -14239,6 +14268,8 @@ $('pxLeft').onclick = (e) => {
   if (keep) { saveClientCard(keep); return; }
   const card = e.target.closest('button[data-card]');
   if (card) { setCardOnFile(card); return; }
+  const rm = e.target.closest('button[data-card-remove]');
+  if (rm) { removeSavedCard(rm); return; }
   const sw = e.target.closest('button[data-pref]');
   if (sw) { setPref(sw); return; }
   if (!e.target.closest('#pxDelete')) return;
@@ -14281,6 +14312,47 @@ async function backFromCard() {
     toast(r.ok ? `Card saved: ${cardLabel(r.card)}.` : 'No card was saved.', r.ok ? 'good' : 'bad');
   } catch (err) { fail(err); }
   openPerson(id);
+}
+
+/**
+ * The card saved through Stripe, under Card on file (2026-12-05): brand and
+ * last 4, expiry, the name on it, and Remove card. Nothing when none is saved.
+ */
+function pxCardHtml(card) {
+  if (!card) return '';
+  const exp = card.expMonth && card.expYear
+    ? `Exp ${String(card.expMonth).padStart(2, '0')}/${String(card.expYear).slice(-2)}` : '';
+  return `<div class="px-savedcard">
+        <p class="psc-row">${ic('card')}<b>${esc(cardLabel(card))}</b>${exp ? `<small>${esc(exp)}</small>` : ''}</p>
+        ${card.name ? `<p class="psc-name">Name on card: <span data-no-i18n>${esc(card.name)}</span></p>` : ''}
+        <button type="button" class="btn danger sm" data-card-remove>${ic('trash')}Remove card</button>
+      </div>`;
+}
+
+/**
+ * Remove card: asks first, then the server takes it out of Stripe and off
+ * the client and their visits to come. Nothing changes if Stripe refuses.
+ */
+async function removeSavedCard(btn) {
+  const c = person?.contact;
+  if (!c?.card || btn.disabled) return;
+  if (!confirm(`Remove ${cardLabel(c.card)} from ${c.name}?
+
+It is taken out of Stripe and can no longer be charged, including for a no-show. To keep a card on file they would need to save one again.`)) return;
+  btn.disabled = true;
+  try {
+    const r = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id: c.id, op: 'removeCard' }) });
+    c.card = r.card;
+    c.cardOnFile = r.cardOnFile;
+    paintHeaderChips();
+    toast(`Card removed for ${c.name}.`);
+    renderPerson();
+    refreshActivity();
+    if (page === 'clients') loadContacts();
+  } catch (err) {
+    btn.disabled = false;
+    fail(err);
+  }
 }
 
 /** Card on file, saved as soon as it is flipped, like the preferences. */
@@ -19082,7 +19154,7 @@ function paintKarenNumber() {
   const n = me?.salon?.karenPhone || '';
   $('karenBtnNum').textContent = n;
   $('karenBtnNum').hidden = !n;
-  $('karenBtn').title = n ? `Call Karen, the booking assistant · ${n}` : 'Call Karen, the booking assistant';
+  $('karenBtn').title = n ? `Ask Karen, the booking assistant · ${n}` : 'Ask Karen, the booking assistant';
   // The chat window's line under her name leads with the same number.
   $('karenStatus').textContent = n ? `${n} · Booking Assistant · Online` : 'Booking Assistant · Online';
 }
