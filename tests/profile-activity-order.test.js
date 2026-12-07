@@ -42,6 +42,14 @@ test('Activity opens scrolled to the newest, above the message box', () => {
   assert.match(body('renderTimeline'), /pxRight'\)\.scrollTop = /);
 });
 
+test('on a phone it opens at the newest too, where the whole profile scrolls', () => {
+  // Under 861px the panel is overflow: visible and .px-body is the scroller
+  // (Boss's note on 3df1fac, 2026-12-07).
+  assert.match(html, /@media \(max-width: 860px\)[\s\S]*?\.px-body \{[^}]*overflow-y: auto/);
+  assert.match(body('renderTimeline'), /closest\('\.px-body'\)/);
+  assert.match(body('renderTimeline'), /pxBody\.scrollTop = pxBody\.scrollHeight/);
+});
+
 test('a no-show reads No Show everywhere', () => {
   assert.ok(!html.includes('Didn’t show up') && !html.includes("Didn't show up"), 'not in the console');
   assert.ok(!contacts.includes('Didn’t show up'), 'not in the Activity the server builds');

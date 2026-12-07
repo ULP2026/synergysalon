@@ -13281,9 +13281,14 @@ function renderTimeline() {
   }
   $('pxRight').innerHTML = `<div class="tl-head"><h3>Activity</h3><div class="tl-filters" role="group" aria-label="Filter activity">${filters}</div></div>${body}${composeHtml()}`;
   paintCompose();
-  // Open on the newest, just above the message box. On a phone the panel is
-  // not a scroller of its own (the page scrolls), so this changes nothing.
+  // Open on the newest, just above the message box. From 861px the panel
+  // scrolls on its own; on a phone it does not, and the whole profile body
+  // does (Boss's note, 2026-12-07), so that goes to its foot too. Setting
+  // either on the one that is not a scroller does nothing. The name and
+  // status stay in the header above it.
   $('pxRight').scrollTop = $('pxRight').scrollHeight;
+  const pxBody = $('pxRight').closest('.px-body');
+  if (pxBody) pxBody.scrollTop = pxBody.scrollHeight;
 }
 
 // ── writing to a client ──────────────────────────────────────────────────
