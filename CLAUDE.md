@@ -1866,6 +1866,14 @@ Where it lives in the console (Task 12):
   plus (or pencil once there are tags) opens an editor in the header:
   removable chips, a box (Enter or comma adds), a chip clicked goes back in
   the box to be renamed, Done. Each change saves as it is made.
+  **Activity runs oldest to newest** (Luis, 2026-12-07): the newest line
+  sits at the bottom by the message box, as in a conversation, and the
+  panel opens scrolled there (`tlOrder`, a copy; the server still sends
+  newest first, which Karen's tools read). A no-show reads **No Show**
+  (was "Didn't show up"), on the Activity and Appt. Book's card mark, and a
+  time up to five minutes ahead reads "just now", not "upcoming" (`ago`:
+  the browser's clock ran behind the server's).
+  `tests/profile-activity-order.test.js`.
   **Activity** filters are All, Appointments, Email, SMS and **Admin**
   (was Automations, which never had anything; Forms went too). Admin is
   `contact_changes` (041): every change the team makes to a client's record,

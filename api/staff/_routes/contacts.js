@@ -159,7 +159,7 @@ const TONE = {
   'Checked in': 'checkin',
   'Appointment cancelled': 'cancel',
   'Marked as done': 'done',
-  'Didn’t show up': 'noshow',
+  'No Show': 'noshow',
   'Appointment Reminder': 'email',
 };
 
@@ -463,7 +463,7 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
     // These two have no timestamp of their own; the last update is when
     // somebody marked them.
     if (a.status === 'completed') add('appointment', a.updated_at, 'Marked as done', what, a.ref, { by: { kind: 'team', name: 'The team' }, ...visit });
-    if (a.status === 'no_show') add('appointment', a.updated_at, 'Didn’t show up', what, a.ref, { by: { kind: 'team', name: 'The team' }, ...visit });
+    if (a.status === 'no_show') add('appointment', a.updated_at, 'No Show', what, a.ref, { by: { kind: 'team', name: 'The team' }, ...visit });
     if (!logged.has(String(a.id))) {
       add('email', a.reminder_sent_at, AUTOMATION_NAME.reminder, what, a.ref, { by: automation('reminder'), kind: 'reminder', ...visit });
     }

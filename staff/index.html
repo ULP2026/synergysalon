@@ -6042,7 +6042,7 @@ const I18N_ES = {
   'Click an empty time to book it.': 'Haz clic en un horario libre para reservarlo.',
   'Click any day to add an appointment. Click the date to see that day by stylist.': 'Haz clic en un día para agregar una cita. Haz clic en la fecha para ver ese día por estilista.',
   'Processing · free': 'Procesando · libre', 'Continues': 'Continúa', 'Finish': 'Final',
-  'Check in': 'Registrar llegada', "Didn't show up": 'No se presentó', 'Didn’t show up': 'No se presentó',
+  'Check in': 'Registrar llegada',
   'Cancel appointment': 'Cancelar cita', 'Delete for good': 'Eliminar para siempre', 'Open client': 'Abrir cliente',
   'No Show': 'No se presentó', 'Cancel Appt.': 'Cancelar cita', 'Move Appt.': 'Mover cita', 'Delete Ticket': 'Eliminar ticket',
   'Change appointment time': 'Cambiar la hora de la cita',
@@ -9962,7 +9962,7 @@ function dayColumns(d) {
 function cardMarks(a) {
   const m = [];
   if (a.awaitingCard) m.push(['warn', 'card', 'Awaiting card']);
-  if (a.status === 'no_show') m.push(['bad', 'x', 'Didn’t show up']);
+  if (a.status === 'no_show') m.push(['bad', 'x', 'No Show']);
   else if (a.status === 'completed') m.push(['ok', 'thumbs', 'Done']);
   else if (a.checkedInAt) m.push(['ok', 'user-check', 'Checked in']);
   else m.push(['', 'check', 'Confirmed']);
@@ -12916,7 +12916,10 @@ function fmtWhen(iso, opts) {
 }
 function ago(iso) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 0) return 'upcoming';
+  // A few minutes ahead is still "just now": the browser's clock can run
+  // behind the server's, and a no-show marked a moment ago read "upcoming"
+  // (2026-12-06). Only something really ahead is upcoming.
+  if (s < -300) return 'upcoming';
   if (s < 60) return 'just now';
   const m = s / 60, h = m / 60, d = h / 24;
   if (m < 60) return `${Math.round(m)} min ago`;
@@ -13230,8 +13233,15 @@ function emailStatus(e) {
   return ` <span class="chip warn tl-st" title="${esc(e.error || 'The email provider refused it.')}">Failed</span>`;
 }
 
+/** Oldest first, so the newest sits at the bottom by the message box, as in
+ *  a conversation (Luis, 2026-12-07). The server sends newest first, which
+ *  Karen's tools read; the order is turned here, on a copy. */
+function tlOrder(list) {
+  return [...list].sort((x, y) => new Date(x.at) - new Date(y.at));
+}
+
 function renderTimeline() {
-  const all = person.activity;
+  const all = tlOrder(person.activity);
   const count = (t) => (t === 'all' ? all.length : all.filter((e) => e.type === t).length);
   const shown = tlFilter === 'all' ? all : all.filter((e) => e.type === tlFilter);
   const filters = TL_TYPES.map(([t, label]) =>
@@ -13271,6 +13281,9 @@ function renderTimeline() {
   }
   $('pxRight').innerHTML = `<div class="tl-head"><h3>Activity</h3><div class="tl-filters" role="group" aria-label="Filter activity">${filters}</div></div>${body}${composeHtml()}`;
   paintCompose();
+  // Open on the newest, just above the message box. On a phone the panel is
+  // not a scroller of its own (the page scrolls), so this changes nothing.
+  $('pxRight').scrollTop = $('pxRight').scrollHeight;
 }
 
 // ── writing to a client ──────────────────────────────────────────────────
