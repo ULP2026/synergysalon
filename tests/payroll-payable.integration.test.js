@@ -27,6 +27,9 @@ function bank({ slow = 0 } = {}) {
     made,
     async other({ method, path, params, key }) {
       if (slow && method === 'POST' && path === '/transfers') await new Promise((r) => { setTimeout(r, slow); });
+      // Stripe-hosted onboarding: a new Express account, and the link to finish it.
+      if (method === 'POST' && path === '/accounts') return { id: `acct_zz_made_${randomUUID().slice(0, 8)}` };
+      if (method === 'POST' && path === '/account_links') return { url: `https://connect.stripe.test/setup/${params.account}` };
       if (method === 'GET' && path.startsWith('/accounts/')) {
         return { id: path.slice(10), details_submitted: true, payouts_enabled: true, capabilities: { transfers: 'active' }, requirements: { currently_due: [] } };
       }
@@ -244,18 +247,18 @@ test('a cash out paid before go-live does not lift the cap or take from the new 
   } finally { await cleanup('pay7'); }
 });
 
-test("an Owner login whose own chair is linked to it sees that chair's balance (Dina's case)", { skip }, async () => {
+test("an Owner login whose own chair is linked to it sees that chair's balance, connects Stripe and cashes out (Dina's case)", { skip }, async () => {
   // Dina's Owner login is linked straight to her chair (2026-12-07). Payroll
   // finds a person's chairs as fees do (decidingChairIds), not by "sees the
   // whole salon", so the owner's own share is theirs to cash out.
   const f = await setup('pay10');
-  bank();
+  const s = bank();
   try {
-    const { rows: [s] } = await f.db.query(
+    const { rows: [chair] } = await f.db.query(
       `INSERT INTO stylists (tenant_id, slug, name, staff_user_id, active, service_details)
        VALUES ($1::uuid, 'zz-tp-pay10-owner', 'ZZ TP owner', $2::uuid, true, '{"lunch": false}'::jsonb) RETURNING id, slug`,
       [f.t.id, f.users.owner.id]);
-    f.chairs.owner = s;
+    f.chairs.owner = chair;
     await arrange(f, 'owner', { payType: 'commission', stylistPct: 100 });
     assert.equal((await pay(f, await visit(f, 'owner'))).status, 200);
     const g = await get(f, 'owner');
@@ -264,5 +267,18 @@ test("an Owner login whose own chair is linked to it sees that chair's balance (
     assert.equal(g.balance.capCents, 100);
     assert.equal(g.earnings.rows.length, 1);
     assert.equal((await get(f, 'nina')).balance.availableCents, 0, "and nobody else's");
+
+    // Chief, 2026-12-08: and the Owner login itself runs Stripe-hosted
+    // onboarding and the cash out, so no second login is needed.
+    let r = await post(f, 'owner', { action: 'connect' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.url, /^https:\/\/connect\.stripe\.test\/setup\/acct_zz_made_/);
+    const { rows: [u] } = await f.db.query('SELECT stripe_account_id FROM staff_users WHERE id = $1::uuid', [f.users.owner.id]);
+    assert.ok(u.stripe_account_id, 'the account is kept on the Owner login');
+    r = await post(f, 'owner', { action: 'cashout' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.amountCents, 100, 'the first cash out is $1');
+    const sent = [...s.made.values()];
+    assert.deepEqual([sent.length, sent[0].amount, sent[0].destination], [1, 100, u.stripe_account_id]);
   } finally { await cleanup('pay10'); }
 });
