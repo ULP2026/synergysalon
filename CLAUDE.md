@@ -3216,6 +3216,24 @@ must stay that way: anything committed here is served publicly.
   URI. Until both variables are set the card says "Coming soon". Test
   mode first: test keys and test client id, Dina's test connection, then
   the live pair. `tests/salon-stripe.integration.test.js`.
+  **The salon's own key** (2026-12-08, RJ: "Why the Stripe still not
+  integrated?"): Connect was never switched on. Since 2026-12-05
+  `STRIPE_SECRET_KEY` is the salon's own account's key (Synergy Salon,
+  live, restricted) with no `STRIPE_CLIENT_ID`, and saved cards, no-show
+  fees and ticket payments are made on it directly, so the card read
+  "Not connected · Coming soon" while payments ran. With a key, no client
+  id and no linked account (`ownKey()` in stripe.js), `GET
+  /api/staff/stripe` now answers `direct: true`, connected, the account's
+  name from `GET /v1/account` (`getOwnAccount`), live or test from the
+  key's prefix (`keyIsLive`, the key itself never sent), and the two
+  switches, `cardsOn` (`cardFeesOn()`) and `checkoutOn`
+  (`TICKET_CHECKOUT`), which the card lists as On or Off so "Connected" is
+  not read as "taking payments". No Connect or Disconnect button: there is
+  nothing to sign in to (`ownStripeHtml` in the console). A restricted key
+  not allowed to read the account still shows Connected, without a name;
+  a key Stripe refuses (401) shows Needs attention. Setting
+  `STRIPE_CLIENT_ID` brings the Connect card back as above.
+  `tests/salon-stripe-ui.test.js` and the integration test.
   Next (Luis's 1.0 brief, decisions in memory): a card saved at every
   booking (website survey's last screen; a link for desk, phone and Karen
   bookings; the card on file reused), a No-Show Fee in Salon Settings

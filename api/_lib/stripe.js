@@ -79,6 +79,28 @@ export function cardFeesOn() {
 }
 let cardFeesOffSaid = null;
 
+/**
+ * Whether STRIPE_SECRET_KEY is the salon's own Stripe account's key rather
+ * than a Connect platform's: set with no Connect client (STRIPE_CLIENT_ID).
+ * That is how Synergy runs since 2026-12-05 (Luis kept Connect off on
+ * 2026-11-13): saved cards, no-show fees and ticket payments are made on
+ * the key's own account, with no Stripe-Account header. Read from the
+ * environment only, so the test stand-in does not turn it on.
+ */
+export function ownKey() {
+  return Boolean(process.env.STRIPE_SECRET_KEY) && !process.env.STRIPE_CLIENT_ID;
+}
+
+/** A live key (sk_live_, rk_live_) is live mode; the key itself is never returned. */
+export function keyIsLive() {
+  return /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY || '');
+}
+
+/** The account the key belongs to: the salon's own, with ownKey(). */
+export function getOwnAccount() {
+  return call('GET', '/account');
+}
+
 /** "Connect with Stripe" needs the platform's key and its Connect client id (ca_...). */
 export function connectReady() {
   return Boolean(transport) || Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_CLIENT_ID);

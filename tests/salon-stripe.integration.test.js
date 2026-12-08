@@ -86,6 +86,9 @@ test('Connect with Stripe: the owner links the salon\'s account, and nobody else
   await cleanup(db);
   const key = process.env.TOKEN_KEY;
   process.env.TOKEN_KEY ||= 'zz-test-signing-key-123456';
+  // Connect has a client id; without one the key is the salon's own (next test).
+  const clientId = process.env.STRIPE_CLIENT_ID;
+  process.env.STRIPE_CLIENT_ID = 'ca_zz';
   const calls = [];
   setStripeTransport(async (method, path, params) => {
     calls.push({ method, path, params });
@@ -182,6 +185,103 @@ test('Connect with Stripe: the owner links the salon\'s account, and nobody else
   } finally {
     setStripeTransport(null);
     if (key === undefined) delete process.env.TOKEN_KEY; else process.env.TOKEN_KEY = key;
+    if (clientId === undefined) delete process.env.STRIPE_CLIENT_ID; else process.env.STRIPE_CLIENT_ID = clientId;
+    await db.query(
+      `UPDATE tenants SET stripe_account_id = $2, stripe_livemode = $3::boolean,
+              stripe_connected_at = $4::timestamptz, stripe_connected_by = $5::uuid WHERE id = $1`,
+      [t.id, before.stripe_account_id ?? null, before.stripe_livemode ?? null,
+        before.stripe_connected_at ?? null, before.stripe_connected_by ?? null],
+    );
+    await cleanup(db);
+  }
+});
+
+/*
+ * The salon's own key (2026-12-08, RJ: "Why the Stripe still not
+ * integrated?"). Since 2026-12-05 STRIPE_SECRET_KEY is the salon's own
+ * Stripe account's key, with no Connect client: card payments are made on
+ * that account directly. Settings must say that account is connected,
+ * with its name and mode, instead of "Coming soon", and must say whether
+ * the payment switches are on, so "Connected" is not read as "taking
+ * payments".
+ */
+test('the salon\'s own key reads as connected, with its account, mode and switches', { skip }, async () => {
+  await ensureSchema();
+  const db = pool();
+  await cleanup(db);
+  const saved = { ...process.env };
+  const ENV = ['STRIPE_SECRET_KEY', 'STRIPE_CLIENT_ID', 'TICKET_CHECKOUT'];
+  let answer = null;
+  const calls = [];
+  setStripeTransport(async (method, path) => {
+    calls.push(`${method} ${path}`);
+    if (method === 'GET' && path === '/account') {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }
+    throw new Error(`unexpected Stripe call ${method} ${path}`);
+  });
+  const { rows: [t] } = await db.query(
+    `SELECT id, to_jsonb(tenants) - 'hours' AS row FROM tenants WHERE slug = 'synergy'`,
+  );
+  const before = t.row;
+  try {
+    const add = async (email, name, role) => (await db.query(
+      `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at)
+       VALUES ($1, $2, 'x', $3, $4, now()) RETURNING *`, [t.id, email, name, role],
+    )).rows[0];
+    const owner = await sessionFor(await add('zz-sst-own@example.com', 'ZZ SST Own', 'owner'));
+    const stylist = await sessionFor(await add('zz-sst-ownsty@example.com', 'ZZ SST OwnSty', 'stylist'));
+    await db.query('UPDATE tenants SET stripe_account_id = NULL WHERE id = $1', [t.id]);
+    process.env.STRIPE_SECRET_KEY = 'rk_live_zz';
+    delete process.env.STRIPE_CLIENT_ID;
+    delete process.env.TICKET_CHECKOUT;
+    answer = { id: 'acct_zz_own', email: 'zz-own@example.com', charges_enabled: true, details_submitted: true,
+      settings: { dashboard: { display_name: 'ZZ Own Salon' } } };
+
+    const s = (await call(owner, 'GET', '/api/staff/stripe')).body;
+    assert.equal(s.connected, true);
+    assert.equal(s.direct, true, 'connected by the salon\'s own key, not by Connect');
+    assert.equal(s.name, 'ZZ Own Salon');
+    assert.equal(s.livemode, true, 'a live key is live mode');
+    assert.equal(s.chargesEnabled, true);
+    assert.equal(s.problem, undefined);
+    assert.equal(s.checkoutOn, false, 'TICKET_CHECKOUT unset reads as off');
+    assert.equal(typeof s.cardsOn, 'boolean');
+    assert.doesNotMatch(JSON.stringify(s), /rk_live_zz/, 'the key is never sent');
+    assert.equal((await call(stylist, 'GET', '/api/staff/stripe')).status, 403);
+
+    process.env.TICKET_CHECKOUT = 'on';
+    assert.equal((await call(owner, 'GET', '/api/staff/stripe')).body.checkoutOn, true);
+
+    // A test key is test mode.
+    process.env.STRIPE_SECRET_KEY = 'sk_test_zz';
+    assert.equal((await call(owner, 'GET', '/api/staff/stripe')).body.livemode, false);
+
+    // A restricted key that may not read the account still takes payments:
+    // connected, no name, nothing to fix.
+    const { StripeError } = await import('../api/_lib/stripe.js');
+    answer = new StripeError('The provided key does not have the required permissions', { status: 403, type: 'invalid_request_error' });
+    const limited = (await call(owner, 'GET', '/api/staff/stripe')).body;
+    assert.equal(limited.connected, true);
+    assert.equal(limited.name, null);
+    assert.equal(limited.problem, undefined);
+
+    // A key Stripe refuses is a problem to fix.
+    answer = new StripeError('Invalid API Key provided', { status: 401, type: 'invalid_request_error' });
+    const bad = (await call(owner, 'GET', '/api/staff/stripe')).body;
+    assert.equal(bad.connected, true);
+    assert.match(bad.problem, /key/i);
+
+    // With a Connect client set, it is the Connect sign-in as before.
+    process.env.STRIPE_CLIENT_ID = 'ca_zz';
+    const connect = (await call(owner, 'GET', '/api/staff/stripe')).body;
+    assert.equal(connect.connected, false);
+    assert.equal(connect.configured, true);
+    assert.equal(connect.direct, undefined);
+  } finally {
+    setStripeTransport(null);
+    for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     await db.query(
       `UPDATE tenants SET stripe_account_id = $2, stripe_livemode = $3::boolean,
               stripe_connected_at = $4::timestamptz, stripe_connected_by = $5::uuid WHERE id = $1`,

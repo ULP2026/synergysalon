@@ -29,8 +29,10 @@ import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { query } from '../../_lib/db.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import {
-  StripeError, connectReady, connectUrl, deauthorizeAccount, exchangeConnectCode, getAccount, salonAccountState,
+  StripeError, cardFeesOn, connectReady, connectUrl, deauthorizeAccount, exchangeConnectCode, getAccount, getOwnAccount,
+  keyIsLive, ownKey, salonAccountState,
 } from '../../_lib/stripe.js';
+import { ticketCheckoutOn } from '../../_lib/visit-money.js';
 
 const STATE_MINUTES = 15;
 
@@ -104,10 +106,43 @@ async function stored(tenantId) {
   return rows[0] || {};
 }
 
+/**
+ * The salon's own key (ownKey): its account is connected by the key itself,
+ * so Settings shows that account, its mode, and whether the payment
+ * switches are on, since "Connected" alone read as "taking payments"
+ * (2026-12-08). A restricted key may not be allowed to read the account;
+ * it still takes payments, so that is no problem, only no name. A key
+ * Stripe refuses (401) is.
+ */
+async function ownKeyStatus() {
+  const out = {
+    configured: true,
+    connected: true,
+    direct: true,
+    livemode: keyIsLive(),
+    name: null,
+    chargesEnabled: null,
+    cardsOn: cardFeesOn(),
+    checkoutOn: ticketCheckoutOn(),
+  };
+  try {
+    const st = salonAccountState(await getOwnAccount());
+    Object.assign(out, { name: st.name, email: st.email, chargesEnabled: st.chargesEnabled });
+  } catch (err) {
+    if (err.status === 401) {
+      out.problem = "Stripe refused the salon's Stripe key, so cards cannot be saved or charged. The key needs replacing.";
+    } else {
+      console.warn('salon stripe: account not read', err.status || '', err.code || '', err.message);
+    }
+  }
+  return out;
+}
+
 /** What Settings shows. Never a key, never a bank. */
 export async function salonStripeStatus(tenantId) {
   const configured = connectReady();
   const s = await stored(tenantId);
+  if (!s.acct && ownKey()) return ownKeyStatus();
   if (!s.acct) return { configured, connected: false };
   const out = {
     configured,

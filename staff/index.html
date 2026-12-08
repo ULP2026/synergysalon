@@ -3669,6 +3669,10 @@
   a.btn.sst-go { background: #635bff; border-color: #635bff; color: #fff; text-decoration: none; }
   a.btn.sst-go:hover { opacity: .9; }
   .sst-note { margin: 10px 0 0; }
+  .sst-sw { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); }
+  .sst-sw b { font-weight: 600; }
+  .sst-sw .sst-on { color: var(--ok); }
+  .sst-sw .sst-off { color: var(--ink); }
   /* Money, Subscription (2026-11-02). */
   .sub-plan { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
               margin: 14px 0 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); }
@@ -8422,7 +8426,7 @@ $('myWorkToggle').onclick = () => setMyWorkOpen(!$('myWorkCard').classList.conta
 // The salon's own Stripe, linked by Connect with Stripe (2026-11-13).
 let salonStripe = null;
 const SST_HEAD = `<h2 class="ahead" id="sstTitle"><svg class="ic"><use href="#i-card"/></svg>Stripe</h2>
-  <p class="asub">The salon's own Stripe account, where clients' saved cards and no-show fees will go.</p>`;
+  <p class="asub">The salon's own Stripe account, where clients' saved cards, no-show fees and card payments go.</p>`;
 async function renderSalonStripe() {
   const host = $('stripeCard');
   if (!me?.user?.canManageTeam) { host.classList.add('hidden'); return; }
@@ -8438,9 +8442,31 @@ async function renderSalonStripe() {
   paintSalonStripe();
 }
 
+// The salon's own key (2026-12-08): the account is connected by the key in
+// Vercel, not by Connect, so there is nothing to sign in to or disconnect.
+// Each payment switch is said beside it, since "Connected" alone read as
+// "taking payments" while they were still off.
+function ownStripeHtml(s) {
+  const badge = s.problem ? '<span class="chip warn">Needs attention</span>'
+    : s.chargesEnabled === false ? '<span class="chip warn">Finish setup in Stripe</span>'
+      : '<span class="chip ok">Connected</span>';
+  const mode = s.livemode ? 'Live mode' : 'Test mode';
+  const sw = (label, on) => `<li><span>${label}</span> <b class="${on ? 'sst-on' : 'sst-off'}">${on ? 'On' : 'Off'}</b></li>`;
+  return `
+    <div class="sst-row">
+      <div class="sst-who"><span class="sst-mark" aria-hidden="true">S</span>
+        <span><b>${esc(s.name || "The salon's Stripe account")}</b><small>${esc([s.email, mode].filter(Boolean).join(' · '))}</small></span></div>
+      <div class="sst-acts">${badge}</div>
+    </div>
+    <ul class="sst-sw small">${sw('Saved cards and no-show fees:', s.cardsOn)}${sw('Pay at checkout:', s.checkoutOn)}</ul>
+    ${s.problem ? `<p class="small sst-note">${esc(s.problem)}</p>`
+      : s.chargesEnabled === false ? '<p class="small sst-note">Stripe needs a few more details before this account can take payments. Sign in at stripe.com to finish.</p>' : ''}`;
+}
+
 function paintSalonStripe() {
   const host = $('stripeCard');
   const s = salonStripe || {};
+  if (s.direct) { host.innerHTML = SST_HEAD + ownStripeHtml(s); return; }
   // A plain link, not a fetch: Stripe's sign-in is a page of its own, and
   // the session cookie rides along to /api/staff/stripe and back.
   const go = '<a class="btn sst-go" id="sstGo" href="/api/staff/stripe?start=1">Connect with <b>Stripe</b></a>';
