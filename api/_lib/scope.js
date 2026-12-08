@@ -12,7 +12,7 @@
  * here, on the server: the console hides what it cannot show, but hiding a
  * screen never kept anybody out of the API.
  */
-import { canManageTeam, isAgency } from './auth.js';
+import { canManageTeam, inStylistView, isAgency } from './auth.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 
@@ -29,10 +29,8 @@ export function seesAll(user) {
   return canManageTeam(user) && !inStylistView(user);
 }
 
-/** The owner has switched to Stylist view (staff_users.view_mode, 073). */
-export function inStylistView(user) {
-  return user?.view_mode === 'stylist';
-}
+/** The owner has switched to Stylist view (073); defined in auth.js for its role checks. */
+export { inStylistView };
 
 /**
  * Whether this login may switch between the views: the owner or an admin

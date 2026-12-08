@@ -2550,10 +2550,16 @@ Where it lives in the console (Task 12):
   answers `canManageTeam` and `canAdmin` false, so the console draws a
   stylist's screens; the Team tab is the roster (`team.js` GET reads
   `seesAll`). It only narrows: anybody not already the owner sees their
-  own chair whatever is stored. Her role and `canManageTeam` itself are
-  untouched, so changes to the team still check the owner's right; actions
-  gated on `seesAll` (refunds, settling a cash-out, the salon's settings)
-  wait for Owner view. The switch is a View card first in My Settings
+  own chair whatever is stored. Her stored role and `canManageTeam` itself
+  are untouched, but every owner action waits for Owner view on the server,
+  not only on screen (Boss's first pass, 2026-12-09, found Finance showing
+  the salon and Team, Money, Karen and Home writes still allowed): in
+  `auth.js`, `actingRole` answers 'stylist' in Stylist view for every role
+  list (`requireStaff` roles, CAN_DELETE, CAN_EDIT, CAN_PRICE, PRICE_ROLES),
+  `requireTeamAdmin` refuses, and inline checks use `seesAll`; the refusal
+  is 403 `STYLIST_VIEW`, "Switch to Owner view to do that." The switch
+  itself (profile.js) still checks `canManageTeam`, so she can always get
+  back. `inStylistView` lives in auth.js (scope.js re-exports it). The switch is a View card first in My Settings
   (`#viewCard`, `paintView`, `setView`: `PATCH /api/staff/profile {view}`,
   handled on its own so it never runs the save that rebuilds a chair's
   services and hours, then the app starts again at Home) and a "Stylist

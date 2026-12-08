@@ -128,10 +128,37 @@ export async function requireStaff(req, roles = null, { onboarding = false } = {
   if (!onboarding && needsOnboarding(user)) {
     throw new HttpError(403, 'Finish setting up your account first.', 'ONBOARDING');
   }
-  if (roles && !roles.includes(user.role)) {
-    throw new HttpError(403, 'You do not have access to that.');
+  if (roles && !roles.includes(actingRole(user))) {
+    throw stylistViewRefusal(user) || new HttpError(403, 'You do not have access to that.');
   }
   return user;
+}
+
+/**
+ * The owner has switched to Stylist view (staff_users.view_mode, 073,
+ * 2026-12-08). Here rather than in scope.js because the role checks below
+ * need it and scope.js already imports this file.
+ */
+export function inStylistView(user) {
+  return user?.view_mode === 'stylist';
+}
+
+/**
+ * The role a person acts with. In Stylist view the owner acts as a stylist
+ * for every role check on the server, not only on screen (Boss's first pass,
+ * 2026-12-09: Team, Money, Karen and Home writes were hidden but still
+ * allowed). Her stored role never changes; switching back restores it. The
+ * one thing Stylist view leaves her is the switch back (profile.js).
+ */
+export function actingRole(user) {
+  return inStylistView(user) && canManageTeam(user) ? 'stylist' : user?.role;
+}
+
+/** The refusal for an owner action asked for in Stylist view: it says how to get it back. */
+export function stylistViewRefusal(user) {
+  return inStylistView(user) && canManageTeam(user)
+    ? new HttpError(403, 'Switch to Owner view to do that.', 'STYLIST_VIEW')
+    : null;
 }
 
 /**
@@ -172,9 +199,11 @@ export function notAgencySql(alias) {
   return list ? `lower(trim(${alias}.email)) NOT IN (${list})` : 'true';
 }
 
-/** requireStaff, and then canManageTeam. */
+/** requireStaff, and then canManageTeam, in Owner view. */
 export async function requireTeamAdmin(req) {
   const user = await requireStaff(req);
+  const refused = stylistViewRefusal(user);
+  if (refused) throw refused;
   if (!canManageTeam(user)) {
     throw new HttpError(403, 'Only an owner or admin can open other team members’ accounts.');
   }

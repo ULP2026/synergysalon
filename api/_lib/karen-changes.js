@@ -20,11 +20,11 @@
  */
 import { DateTime } from 'luxon';
 
-import { canManageTeam } from './auth.js';
+import { actingRole } from './auth.js';
 import { query, transaction } from './db.js';
 import { HttpError } from './http.js';
 import { readHours, syncStandalone, syncStylist } from './roster.js';
-import { chairOf } from './scope.js';
+import { chairOf, seesAll } from './scope.js';
 import { chairHasLoginSql } from './noshow-chairs.js';
 import { ownPrice, ownTiming } from './timing.js';
 import { assertMyAppointment, moveAppointment, moveTimes, setVisitPrice, ticketFor } from '../staff/_routes/appointment.js';
@@ -170,7 +170,7 @@ const CHANGES = {
 
   price: {
     async check({ tenant, user }, input) {
-      if (!PRICE_ROLES.includes(user.role) && !canManageTeam(user)) {
+      if (!PRICE_ROLES.includes(actingRole(user)) && !seesAll(user)) {
         return { error: 'Only an owner, an admin or a manager can change a price.' };
       }
       const a = await apptFor(tenant, user, input.ref);

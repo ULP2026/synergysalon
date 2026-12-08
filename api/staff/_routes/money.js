@@ -42,7 +42,7 @@
  * The tenant's columns are read through to_jsonb because tenantForUser does
  * not select them (and this still reads before migration 065 has run).
  */
-import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, requireStaff, stylistViewRefusal } from '../../_lib/auth.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { query, transaction } from '../../_lib/db.js';
 import { cardDestination } from '../../_lib/card-codes.js';
@@ -208,7 +208,7 @@ export default handler({
       // Resend answers { fee, notSent }; every other action, the fee.
       return json(res, 200, body.action === 'resend' ? { ok: true, ...out } : { ok: true, fee: out });
     }
-    if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change these.');
+    if (!seesAll(user)) throw stylistViewRefusal(user) || new HttpError(403, 'Only the salon owner or an admin can change these.');
     const tenant = await tenantForUser(user);
     // One part per save: a body carrying two would save the first and drop
     // the second without a word.

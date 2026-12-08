@@ -24,8 +24,8 @@
 import { DateTime } from 'luxon';
 
 import { availableSlots } from '../../_lib/availability.js';
-import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
-import { chairOf, inChair } from '../../_lib/scope.js';
+import { actingRole, assertSameOrigin, requireStaff, stylistViewRefusal } from '../../_lib/auth.js';
+import { chairOf, inChair, seesAll } from '../../_lib/scope.js';
 import { sendCardLink, useSavedCard } from '../../_lib/card-codes.js';
 import { HOLD_MIN, publicOrigin } from '../../_lib/card-hold.js';
 import { cardFeesOn } from '../../_lib/stripe.js';
@@ -244,8 +244,8 @@ export async function applyAppointmentAction(tenant, user, ref, action, { via = 
       }
 
       case 'delete': {
-        if (!CAN_DELETE.includes(user.role)) {
-          throw new HttpError(403, 'Only an owner or a manager can delete an appointment.');
+        if (!CAN_DELETE.includes(actingRole(user))) {
+          throw stylistViewRefusal(user) || new HttpError(403, 'Only an owner or a manager can delete an appointment.');
         }
         // A fee row would stop the delete (ON DELETE RESTRICT), but only
         // after the Google copy below had gone, leaving the visit on the book
@@ -321,8 +321,8 @@ export async function setVisitPrice(tenant, user, ref, body) {
   // With checkout on, the stylist prices their own ticket before taking
   // payment (Luis, 2026-12-03); assertMyAppointment has already kept them to
   // visits in their own chair.
-  if (!CAN_DELETE.includes(user.role) && !canManageTeam(user) && !ticketCheckoutOn()) {
-    throw new HttpError(403, 'Only an owner, an admin or a manager can change a price.');
+  if (!CAN_DELETE.includes(actingRole(user)) && !seesAll(user) && !ticketCheckoutOn()) {
+    throw stylistViewRefusal(user) || new HttpError(403, 'Only an owner, an admin or a manager can change a price.');
   }
   await transaction(async (client) => {
     const { rows } = await client.query(

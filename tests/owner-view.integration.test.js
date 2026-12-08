@@ -18,10 +18,13 @@ import { DateTime } from 'luxon';
 import { createSession } from '../api/_lib/auth.js';
 import { pool } from '../api/_lib/db.js';
 import appointment from '../api/staff/_routes/appointment.js';
+import business from '../api/staff/_routes/business.js';
 import contacts from '../api/staff/_routes/contacts.js';
 import diary from '../api/staff/_routes/diary.js';
 import home from '../api/staff/_routes/home.js';
+import karen from '../api/staff/_routes/karen.js';
 import me from '../api/staff/_routes/me.js';
+import money from '../api/staff/_routes/money.js';
 import profile from '../api/staff/_routes/profile.js';
 import team from '../api/staff/_routes/team.js';
 
@@ -138,6 +141,31 @@ test('an owner with a chair switches to Stylist view and back, on one login', { 
     const homeView = await call(home, o, 'GET', '/api/staff/home');
     assert.deepEqual(homeView.body.upcoming.map((a) => a.guestName).filter((n) => /ZZ OV/.test(n)), ['ZZ OV Own Client']);
 
+    // Finance is her chair's too, not the salon's (Boss's first pass,
+    // 2026-12-09: the owner's role let the whole salon through).
+    const fin = await call(business, o, 'GET', '/api/staff/business?finance=1');
+    assert.equal(fin.status, 200);
+    assert.equal(fin.body.own, true, 'Stylist view: Finance shows her own chair');
+
+    // Owner actions wait until she switches back, on the server too, not
+    // only hidden on screen. Every one is refused before it changes anything.
+    const refused = [
+      ['Home layout', home, 'PATCH', '/api/staff/home', { layout: null }],
+      ['Money settings', money, 'PATCH', '/api/staff/money', { policy: {} }],
+      ['Salon settings', business, 'PATCH', '/api/staff/business', { name: 'ZZ OV' }],
+      ['Team', team, 'POST', '/api/staff/team', { action: 'create', name: 'ZZ OV New', email: 'zz-ov-new@example.com' }],
+      ['Karen settings', karen, 'PATCH', '/api/staff/karen', { emailOn: false }],
+      ['Delete a client', contacts, 'DELETE', '/api/staff/contacts', { id: ownClient }],
+      ['Delete an appointment', appointment, 'POST', '/api/staff/appointment', { ref: 'ZZOV1', action: 'delete' }],
+    ];
+    for (const [what, route, method, path, body] of refused) {
+      const r = await call(route, o, method, path, body);
+      assert.equal(r.status, 403, `${what} is refused in Stylist view`);
+    }
+    assert.equal((await db.query("SELECT count(*)::int n FROM appointments WHERE ref = 'ZZOV1'")).rows[0].n, 1);
+    assert.equal((await db.query('SELECT count(*)::int n FROM contacts WHERE id = $1', [ownClient])).rows[0].n, 1);
+    assert.equal((await db.query("SELECT count(*)::int n FROM staff_users WHERE email = 'zz-ov-new@example.com'")).rows[0].n, 0);
+
     // Kept on the login, not the browser: a new sign-in opens where she left it.
     const o2 = await sessionFor(owner);
     assert.equal((await call(me, o2, 'GET', '/api/staff/me')).body.user.view.mode, 'stylist');
@@ -148,6 +176,7 @@ test('an owner with a chair switches to Stylist view and back, on one login', { 
     assert.ok(backDay.body.appointments.some((a) => a.ref === 'ZZOV2'), 'Owner view sees everyone again');
     assert.equal((await call(me, o, 'GET', '/api/staff/me')).body.user.canManageTeam, true);
     assert.notEqual((await call(team, o, 'GET', '/api/staff/team')).body.roster, true, 'and the whole team again');
+    assert.equal((await call(business, o, 'GET', '/api/staff/business?finance=1')).body.own, false, 'and the whole salon in Finance');
 
     // ── who cannot switch ──
     const s = await sessionFor(other);

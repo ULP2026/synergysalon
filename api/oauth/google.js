@@ -14,7 +14,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-import { canManageTeam, currentUser } from '../_lib/auth.js';
+import { canManageTeam, currentUser, inStylistView } from '../_lib/auth.js';
 import { query } from '../_lib/db.js';
 import { checkCalendarAccount, consentUrl, exchangeCode, googleConfigured, SALON_CALENDAR_SCOPE, salonCalendarFor } from '../_lib/google.js';
 import { canStoreSecrets, encryptSecret } from '../_lib/secrets.js';
@@ -95,8 +95,10 @@ export default async function handler(req, res) {
     let target = user.id;
     const forId = url.searchParams.get('for');
     if (forId && forId !== user.id) {
-      if (!canManageTeam(user)) {
-        return closePage(res, false, 'Only the owner can connect a calendar for somebody else.');
+      if (!canManageTeam(user) || inStylistView(user)) {
+        return closePage(res, false, inStylistView(user)
+          ? 'Switch to Owner view to connect a calendar for somebody else.'
+          : 'Only the owner can connect a calendar for somebody else.');
       }
       const { rows } = /^[0-9a-f-]{36}$/.test(forId)
         ? await query('SELECT id FROM staff_users WHERE id = $1::uuid AND tenant_id = $2::uuid',

@@ -24,7 +24,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-import { assertSameOrigin, canManageTeam, currentUser, requireTeamAdmin } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, currentUser, inStylistView, requireTeamAdmin } from '../../_lib/auth.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { query } from '../../_lib/db.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
@@ -130,6 +130,7 @@ async function start(req, res) {
   const user = await currentUser(req);
   if (!user) return backTo(req, res, 'error', 'Please sign in again, then press Connect with Stripe.');
   if (!canManageTeam(user)) return backTo(req, res, 'error', 'Only the salon owner can connect the salon\'s Stripe.');
+  if (inStylistView(user)) return backTo(req, res, 'error', 'Switch to Owner view to connect the salon\'s Stripe.');
   if (!connectReady()) return backTo(req, res, 'error', 'Stripe is not set up on this site yet.');
   if (!secret()) return backTo(req, res, 'error', 'This site cannot sign the connection yet.');
   res.status(302);
@@ -148,7 +149,7 @@ async function finish(req, res, url) {
   const user = await currentUser(req);
   const st = readState(url.searchParams.get('state'));
   if (!st) return backTo(req, res, 'error', 'That link has expired. Please press Connect with Stripe again.');
-  if (!user || user.id !== st.userId || user.tenant_id !== st.tenantId || !canManageTeam(user)) {
+  if (!user || user.id !== st.userId || user.tenant_id !== st.tenantId || !canManageTeam(user) || inStylistView(user)) {
     return backTo(req, res, 'error', 'Please sign in as the person who pressed Connect with Stripe, and try again.');
   }
   let linked;

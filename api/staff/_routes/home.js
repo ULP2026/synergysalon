@@ -39,7 +39,7 @@
  */
 import { DateTime } from 'luxon';
 
-import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, requireStaff, stylistViewRefusal } from '../../_lib/auth.js';
 import { query } from '../../_lib/db.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import {
@@ -48,7 +48,7 @@ import {
 import {
   HttpError, handler, json, readJson,
 } from '../../_lib/http.js';
-import { chairIds, chairOf, clientInChairSql } from '../../_lib/scope.js';
+import { chairIds, chairOf, clientInChairSql, seesAll } from '../../_lib/scope.js';
 import { noShowAfterMin } from '../../_lib/noshow-policy.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { visitNameSql } from '../../_lib/visit.js';
@@ -394,14 +394,14 @@ export default handler({
       widgets: WIDGETS,
       // For Reset in the editor, which puts this back without saving.
       defaultLayout: DEFAULT_LAYOUT,
-      canCustomize: canManageTeam(user),
+      canCustomize: seesAll(user),
     });
   },
 
   async PATCH(req, res) {
     assertSameOrigin(req);
     const user = await requireStaff(req);
-    if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon’s admin can change Home.');
+    if (!seesAll(user)) throw stylistViewRefusal(user) || new HttpError(403, 'Only the salon’s admin can change Home.');
     const tenant = await tenantForUser(user);
     const body = await readJson(req);
     // null puts the default back.

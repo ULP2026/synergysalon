@@ -8,7 +8,7 @@
  * somebody *else* is team management, and lives in team.js behind a role
  * check.
  */
-import { assertSameOrigin, canManageTeam, needsOnboarding, requireStaff } from '../../_lib/auth.js';
+import { actingRole, assertSameOrigin, canManageTeam, needsOnboarding, requireStaff } from '../../_lib/auth.js';
 import { hasColumn, query, transaction } from '../../_lib/db.js';
 import { hoursFor, readHours, syncStylist } from '../../_lib/roster.js';
 import {
@@ -507,7 +507,7 @@ export default handler({
         && ONBOARDING_STEPS.includes(body.onboardingStep) && await hasColumn('staff_users', 'onboarding_step')) {
       add('onboarding_step', body.onboardingStep);
     }
-    if (body.pricing !== undefined && CAN_PRICE.includes(user.role)) {
+    if (body.pricing !== undefined && CAN_PRICE.includes(actingRole(user))) {
       add('pricing', String(body.pricing || '').trim().slice(0, 120));
     }
 

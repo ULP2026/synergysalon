@@ -13,6 +13,7 @@ import { DateTime } from 'luxon';
 
 import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { assertClientInChair, chairOf, clientInChairSql, seesAll } from '../../_lib/scope.js';
+import { actingRole } from '../../_lib/auth.js';
 import { query } from '../../_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional } from '../../_lib/google-busy.js';
 import {
@@ -666,7 +667,8 @@ export default handler({
     if (q.has('finance')) {
       // Owners, admins and managers see the salon's; anybody else their own
       // chair's (2026-11-04). Somebody with no chair has nothing to show.
-      const salon = CAN_EDIT.includes(user.role) || seesAll(user);
+      // The owner in Stylist view acts as a stylist (actingRole): her chair's.
+      const salon = CAN_EDIT.includes(actingRole(user)) || seesAll(user);
       const ids = salon ? null : (chair ? chair.ids : []);
       return json(res, 200, { ...(await finance(tenant, q.get('from'), q.get('to'), new Date(), ids)), own: !salon });
     }
