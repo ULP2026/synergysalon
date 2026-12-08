@@ -2813,6 +2813,22 @@
   .md-body .at input { padding-left: 28px; }
   .md-foot { display: flex; align-items: center; gap: 10px; padding: 14px 24px 20px; border-top: 1px solid var(--line); }
   .md-foot .spacer { flex: 1; }
+  /* Somebody invited but not set up has four buttons, about 566px against
+     the window's 512 inside, and overflow: hidden cut Save off (RJ,
+     2026-12-07). Then Cancel and Save keep the first row on the right and
+     Remove and Resend go under them. The ::after is the line break: a full
+     row of no height between the two (without it Remove still fits after
+     Save, since the spacer takes no room when the line is filled). */
+  .md-foot:has(> #memberResend:not(.hidden)) { flex-wrap: wrap; row-gap: 0; }
+  .md-foot:has(> #memberResend:not(.hidden))::after { content: ""; order: 1; flex-basis: 100%; height: 0; }
+  .md-foot:has(> #memberResend:not(.hidden)) > :is(#memberDanger, #memberResend) { order: 2; margin-top: 10px; }
+  /* The second row is one button and its gap taller (56px), which the
+     body's height cap above must give back or the row is cut off. */
+  dialog.member:has(.md-foot > #memberResend:not(.hidden)) .md-body { max-height: calc(100vh - 316px); max-height: calc(100dvh - 316px); }
+  /* On a phone Remove has a row of its own (below), so Resend is a third. */
+  @media (max-width: 440px) {
+    dialog.member:has(.md-foot > #memberResend:not(.hidden)) .md-body { max-height: calc(100vh - 372px); max-height: calc(100dvh - 372px); }
+  }
   /* A phone has no room for all three on one row: Save ran off the edge.
      The red action takes its own row under Cancel and Save. */
   @media (max-width: 440px) {
