@@ -142,7 +142,10 @@ test('nobody is removed with money still to cash out until the owner has said so
   bank();
   const remove = (o = {}) => call(f.cookie.owner, 'POST', 'team', { id: f.users.nina.id, action: 'delete', ...o });
   try {
-    await payFor(f, await visit(f));
+    // An hour ago, not "today plus a few minutes": just after midnight those
+    // are still to come, and removal is refused for them (HAS_APPOINTMENTS)
+    // before the balance is ever asked (Boss and Chief, 2026-12-08).
+    await payFor(f, await visit(f, 'nina', 10000, { at: new Date(Date.now() - 3600e3).toISOString() }));
     const no = await remove();
     assert.deepEqual([no.status, no.body.code, no.body.balanceCents], [409, 'HAS_BALANCE', 6780]);
     assert.match(no.body.error, /\$67\.80/);

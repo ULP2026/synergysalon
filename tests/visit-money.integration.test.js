@@ -116,7 +116,7 @@ test("cash: what the salon kept is never paid out, the stylist's pocket owes the
     assert.equal((await written(f, b)).balance, -5000);
     const w = await written(f, c);
     assert.deepEqual([w.balance, w.rentHeld], [0, 0], 'no rent from money the salon never held');
-    // Chief, 2026-12-08: cash the salon kept never went through Stripe, so it
+    // Chief, 2026-12-07: cash the salon kept never went through Stripe, so it
     // is written to the ledger but never paid out; the stylist's own cash
     // still owes the salon its share.
     const n = await bal(f, 'nina');

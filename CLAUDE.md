@@ -2396,7 +2396,7 @@ Where it lives in the console (Task 12):
     through the staff router, no new function) and `api/_lib/stripe.js`
     (plain REST, no SDK). The balance (`balanceOf`) was the booked value of
     the person's kept visits that have started, in their chair, less every
-    cash out paid, processing or still a manual request (until 2026-12-08:
+    cash out paid, processing or still a manual request (until 2026-12-07:
     see **What Cash Out may pay**, just below). A cash out locks
     the person's row, checks the balance and writes the row as
     `processing` before Stripe is called (two taps cannot spend it twice),
@@ -2488,7 +2488,7 @@ Where it lives in the console (Task 12):
       shade or show the pencil under the pointer; a click still opens them.
     - **The Cash Out window says what the balance is made of** (now the
       ledger's list, `ledgerSummary`; the booked-value list below went on
-      2026-12-08): earned from
+      2026-12-07): earned from
       N completed services, less already paid out and on its way, equals
       ready to cash out; then every service behind it, newest first, with
       its date, what it was (each line of a visit of several services),

@@ -268,7 +268,7 @@ test("an Owner login whose own chair is linked to it sees that chair's balance, 
     assert.equal(g.earnings.rows.length, 1);
     assert.equal((await get(f, 'nina')).balance.availableCents, 0, "and nobody else's");
 
-    // Chief, 2026-12-08: and the Owner login itself runs Stripe-hosted
+    // Chief, 2026-12-07: and the Owner login itself runs Stripe-hosted
     // onboarding and the cash out, so no second login is needed.
     let r = await post(f, 'owner', { action: 'connect' });
     assert.equal(r.status, 200, JSON.stringify(r.body));

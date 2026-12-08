@@ -8142,7 +8142,7 @@ function ledgerSummary(b, e) {
     <div class="ps-list" role="list">${e.rows.length ? e.rows.map(row).join('') : '<p class="ps-empty">Nothing yet. Each visit shows here once it is paid for.</p>'}</div>`;
 }
 function cashSummary(b, e) {
-  // Always the ledger since 2026-12-08: only card tickets from go-live are owed.
+  // Always the ledger since 2026-12-07: only card tickets from go-live are owed.
   if (!e) return '';
   return ledgerSummary(b, e);
 }
@@ -8193,7 +8193,7 @@ function openCashOut() {
       $('cashDlgTo').textContent = 'Your first cash out is still on its way. Once it has been paid, you can cash out the rest.';
     } else if (b.capCents != null) {
       go.textContent = `Cash Me Out ${finMoney(room)}`;
-      $('cashDlgTo').textContent = `${to} Your first cash out is $1.00, to check the money reaches your bank. Once it has been paid, you can cash out the rest.`;
+      $('cashDlgTo').textContent = `${to} Your first cash out is $1.00, to check the money reaches your Stripe account. Once Stripe has sent it there, you can cash out the rest.`;
     }
   }
   openDialog($('cashDlg'));
@@ -8404,7 +8404,7 @@ $('cashPartForm').onsubmit = (e) => {
   if (!(cents > 0)) { say('Type the amount in dollars, like 50 or 50.25.'); return; }
   if (cents < 100) { say('The smallest cash out is $1.00.'); return; }
   if (cents > max) {
-    say(capped ? 'Your first cash out can be $1.00 at most, to check the money reaches your bank. Once it has been paid, you can cash out the rest.'
+    say(capped ? 'Your first cash out can be $1.00 at most, to check the money reaches your Stripe account. Once Stripe has sent it there, you can cash out the rest.'
       : `That is more than your balance of ${finMoney(max)}.`);
     return;
   }

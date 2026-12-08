@@ -32,7 +32,7 @@
  * of card tickets charged from go-live (PAYOUTS_FROM) forward, and pay the
  * owner adds from then on, less the cash outs made from it. Past visits,
  * booked or paid in cash, and anything before go-live never read as owed,
- * whichever way TICKET_CHECKOUT is set. Until 2026-12-08 the balance was the
+ * whichever way TICKET_CHECKOUT is set. Until 2026-12-07 the balance was the
  * booked value of every past kept visit when checkout was off: hundreds of
  * dollars the salon never took by card.
  *
@@ -167,7 +167,7 @@ async function cashOut(user, tenant, body) {
       throw new HttpError(400, `That is more than your balance of $${(bal.availableCents / 100).toFixed(2)}.`, 'OVER_BALANCE');
     }
     if (bal.capCents != null && cents > bal.capCents) {
-      throw new HttpError(400, `Your first cash out can be $${(bal.capCents / 100).toFixed(2)} at most, to check the money reaches your bank. Once it has been paid, you can cash out the rest.`, 'FIRST_CAP');
+      throw new HttpError(400, `Your first cash out can be $${(bal.capCents / 100).toFixed(2)} at most, to check the money reaches your Stripe account. Once Stripe has sent it there, you can cash out the rest.`, 'FIRST_CAP');
     }
     const { rows } = await db.query(
       `INSERT INTO cashout_requests (tenant_id, staff_user_id, staff_name, amount_cents, note, status)
