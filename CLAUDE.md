@@ -2537,6 +2537,33 @@ Where it lives in the console (Task 12):
   pages), and the pages' service lists and JSON-LD. A new export brings the
   old lists back: re-apply with this list.
 
+- **Owner view and Stylist view on one login** (asked for 2026-12-08, Luis:
+  "Since Dina is the owner, she should be able to use only 1 login email.
+  but she should have the option to switch from OWNER VIEW to STYLIST
+  VIEW"; it replaced a plan for a second, Stylist login and a chair move).
+  `staff_users.view_mode` (073, also in ensure-schema): NULL is Owner view,
+  `'stylist'` Stylist view, kept on the login so her phone and computer
+  match (Chief's ruling) and read by `currentUser`. `seesAll` in scope.js
+  is `canManageTeam && !inStylistView`, so every screen built on scope.js
+  (Appt. Book, Home, Clients, the appointment window, the histories,
+  Finance, Money, Karen in the app) narrows to her own chair, and `/me`
+  answers `canManageTeam` and `canAdmin` false, so the console draws a
+  stylist's screens; the Team tab is the roster (`team.js` GET reads
+  `seesAll`). It only narrows: anybody not already the owner sees their
+  own chair whatever is stored. Her role and `canManageTeam` itself are
+  untouched, so changes to the team still check the owner's right; actions
+  gated on `seesAll` (refunds, settling a cash-out, the salon's settings)
+  wait for Owner view. The switch is a View card first in My Settings
+  (`#viewCard`, `paintView`, `setView`: `PATCH /api/staff/profile {view}`,
+  handled on its own so it never runs the save that rebuilds a chair's
+  services and hours, then the app starts again at Home) and a "Stylist
+  view" chip in the top bar (`#viewChip`) that goes back to Owner view.
+  Only an owner or admin with a chair of their own may switch
+  (`canSwitchView`), never the agency login; one already in Stylist view
+  can always switch back. Karen by text reads the login without a view and
+  is unchanged. `tests/owner-view.integration.test.js`,
+  `tests/owner-view-ui.test.js`.
+
 - **The agency's login is backend-only** (asked for 2026-11-06: "we want
   to work on the backend, we don't want to be on the team"). A login whose
   email is in `TEAM_ADMIN_EMAILS` (`isAgency` in `auth.js`, today

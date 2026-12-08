@@ -28,8 +28,8 @@
  * listed here; this records which number it is, so the team can see it and
  * so an incoming text finds its salon.
  */
-import { assertSameOrigin, canManageTeam, requireStaff, requireTeamAdmin } from '../../_lib/auth.js';
-import { chairOf } from '../../_lib/scope.js';
+import { assertSameOrigin, requireStaff, requireTeamAdmin } from '../../_lib/auth.js';
+import { chairOf, seesAll } from '../../_lib/scope.js';
 import { hasColumn, query } from '../../_lib/db.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import { karenAi } from '../../_lib/karen-ai.js';
@@ -119,7 +119,8 @@ export default handler({
     // but the owner: her number and picture; Chat History of their own
     // chats with her; Call History of calls from their own clients (scope.js).
     const user = await requireStaff(req);
-    const owner = canManageTeam(user);
+    // Stylist view (2026-12-08) reads as a stylist: her own chats only.
+    const owner = seesAll(user);
     if (url.searchParams.has('calls')) {
       return json(res, 200, {
         calls: await karenCalls(user.tenant_id, { chair: await chairOf(user), userId: user.id }),

@@ -168,7 +168,8 @@ export default handler({
       policyActive: policyFrom(policy) !== null,
       // Each chair's own fee and login: the desk's line and its policyFee.
       chairs,
-      canEdit: canManageTeam(user),
+      // The owner's cards; hidden in Stylist view (seesAll, 2026-12-08).
+      canEdit: seesAll(user),
       canReview: await canReview(),
       chargesReady: cardFeesOn(),
       paySettings,
@@ -176,7 +177,7 @@ export default handler({
         slug: r.slug, name: r.name, arrangement: arrangementOf(r), hasStripeAccount: Boolean(r.has_account),
         rentDueCents: dues[r.id].rentCents, platformDueCents: dues[r.id].platformCents,
       })),
-      ...(canManageTeam(user) ? { pendingPay: await pendingPay(tenant) } : {}),
+      ...(seesAll(user) ? { pendingPay: await pendingPay(tenant) } : {}),
     });
   },
 

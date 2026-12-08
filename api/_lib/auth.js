@@ -75,6 +75,9 @@ export async function currentUser(req) {
             -- Through to_jsonb so sign-in still works before migration 042:
             -- without the column nobody is held at onboarding.
             (to_jsonb(u) ? 'onboarded_at') AND (to_jsonb(u) ->> 'onboarded_at') IS NULL AS onboarding,
+            -- Owner view or Stylist view (073), read by seesAll in scope.js;
+            -- through to_jsonb so sign-in runs before the column exists.
+            to_jsonb(u) ->> 'view_mode' AS view_mode,
             s.id AS session_id, s.last_seen_at, t.slug AS tenant_slug, t.timezone
        FROM staff_sessions s
        JOIN staff_users u ON u.id = s.user_id

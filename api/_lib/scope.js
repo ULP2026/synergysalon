@@ -12,13 +12,51 @@
  * here, on the server: the console hides what it cannot show, but hiding a
  * screen never kept anybody out of the API.
  */
-import { canManageTeam } from './auth.js';
+import { canManageTeam, isAgency } from './auth.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 
-/** Whether this person sees the whole salon. */
+/**
+ * Whether this person sees the whole salon: the owner, unless she has
+ * switched to Stylist view (2026-12-08). Dina is the owner and a stylist on
+ * one login (Luis), and Stylist view shows her the app as a stylist sees it:
+ * her own chair, its appointments and clients. It can only narrow: anybody
+ * who is not the owner already sees their own chair whatever is stored.
+ * Her role and her right to run the team (canManageTeam) are untouched;
+ * owner actions decided here wait until she switches back.
+ */
 export function seesAll(user) {
-  return canManageTeam(user);
+  return canManageTeam(user) && !inStylistView(user);
+}
+
+/** The owner has switched to Stylist view (staff_users.view_mode, 073). */
+export function inStylistView(user) {
+  return user?.view_mode === 'stylist';
+}
+
+/**
+ * Whether this login may switch between the views: the owner or an admin
+ * with a chair of their own (a stylist side to switch to), never the
+ * agency's backend login. One already in Stylist view keeps the switch, so
+ * she can always get back.
+ */
+export async function canSwitchView(user, db = null) {
+  if (!canManageTeam(user) || isAgency(user)) return false;
+  if (inStylistView(user)) return true;
+  const q = db ? db.query.bind(db) : query;
+  const { rows } = await q(
+    'SELECT 1 FROM stylists WHERE staff_user_id = $1::uuid AND tenant_id = $2::uuid LIMIT 1',
+    [user.id, user.tenant_id],
+  );
+  return rows.length > 0;
+}
+
+/** What the console needs to draw the switch: the view in force and whether it can change. */
+export async function viewOf(user, db = null) {
+  return {
+    mode: canManageTeam(user) && !inStylistView(user) ? 'owner' : 'stylist',
+    canSwitch: await canSwitchView(user, db),
+  };
 }
 
 /**

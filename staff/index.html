@@ -998,6 +998,13 @@
      are -- and a list of one day cannot show that. */
   .seg { display:inline-flex; gap:2px; background:var(--raise); border:1px solid var(--line);
          border-radius:999px; padding:3px; }
+  /* Stylist view's reminder at the top (2026-12-08): small, periwinkle,
+     beside the menu, and the way back to Owner view. */
+  .view-chip { align-self:center; border:1px solid var(--peri, #7d88d6); background:var(--peri-pale);
+               color:var(--indigo); border-radius:999px; padding:6px 12px; font:inherit;
+               font-size:var(--fs-sm); font-weight:600; cursor:pointer; white-space:nowrap; }
+  .view-chip:hover { opacity:.9; }
+  #viewCard .view-seg { margin-top:10px; }
   .seg button { border:0; background:none; padding:6px 15px; border-radius:999px;
                 font:inherit; font-size:var(--fs-sm); color:var(--muted); cursor:pointer; }
   .seg button:hover:not([aria-pressed="true"]) { color:var(--indigo); background:var(--peri-pale); }
@@ -4668,6 +4675,10 @@
         <svg class="grn-ic"><use href="#l-settings"/></svg>
         <span class="count hidden" id="pendingBadge" aria-label="waiting for approval">0</span></a>
     </nav>
+    <!-- While Stylist view is on, it says so at the top of every page
+         (Chief, 2026-12-08: the chip always shows), and a tap goes back to
+         Owner view. -->
+    <button type="button" class="view-chip" id="viewChip" hidden title="You are in Stylist view. Tap to go back to Owner view.">Stylist view</button>
     <!-- Call Karen, the booking assistant, at the top of every page (moved
          here from beside each page's title on request, 2026-10-30, in the
          place the person chip had). On a phone she still floats in the
@@ -4866,6 +4877,21 @@
            which moved here from Team. Text only, no picture, as asked. -->
       <div class="setpane" id="set-me">
       <div class="acct">
+          <!-- Owner view or Stylist view (asked for 2026-12-08, Luis): one
+               login for an owner who is also a stylist, Dina, with a switch
+               between seeing the whole salon and seeing it as a stylist does.
+               Kept on the login (PATCH /profile {view}), so her phone and
+               computer match; shown only to an owner with a chair of her own
+               (me.user.view.canSwitch). paintView() draws it. -->
+          <section class="acard" id="viewCard" hidden>
+            <h2 class="ahead"><svg class="ic"><use href="#i-user"/></svg>View</h2>
+            <p class="asub">Owner view shows the whole salon. Stylist view shows only your own appointments and clients, as a stylist sees them.</p>
+            <div class="seg view-seg" id="viewSeg" role="group" aria-label="View">
+              <button type="button" data-view="owner" aria-pressed="true">Owner view</button>
+              <button type="button" data-view="stylist" aria-pressed="false">Stylist view</button>
+            </div>
+          </section>
+
           <section class="acard">
             <h2 class="ahead"><svg class="ic"><use href="#i-user"/></svg>My Profile</h2>
             <!-- Your own picture beside your name (asked for 2026-11-03); it
@@ -6238,6 +6264,16 @@ const I18N_ES = {
   'Confirm': 'Confirmar', 'Optional': 'Opcional', 'Loading…': 'Cargando…', 'Copy': 'Copiar', 'Copy link': 'Copiar enlace',
   // Settings
   'My Settings': 'Mi configuración', 'Salon': 'Salón', 'Team': 'Equipo', 'Karen AI': 'Karen IA',
+  // Owner view or Stylist view (2026-12-08).
+  'View': 'Vista', 'Owner view': 'Vista de dueña', 'Stylist view': 'Vista de estilista',
+  'Owner view shows the whole salon. Stylist view shows only your own appointments and clients, as a stylist sees them.':
+    'La vista de dueña muestra todo el salón. La vista de estilista muestra solo tus propias citas y clientes, como los ve una estilista.',
+  'You are in Stylist view. Tap to go back to Owner view.': 'Estás en la vista de estilista. Toca para volver a la vista de dueña.',
+  'That view could not be switched.': 'No se pudo cambiar la vista.',
+  'Choose Owner view or Stylist view.': 'Elige la vista de dueña o la vista de estilista.',
+  'Only the salon owner can switch views.': 'Solo la dueña del salón puede cambiar de vista.',
+  'Stylist view needs a chair of your own: switch on a service in My Settings first.':
+    'La vista de estilista necesita tu propia silla: primero activa un servicio en Mi configuración.',
   'My Profile': 'Mi perfil', 'Change my picture': 'Cambiar mi foto', 'Edit my profile': 'Editar mi perfil', 'Appearance': 'Apariencia', 'Dark Mode': 'Modo oscuro',
   'Toggle between light and dark theme': 'Cambia entre tema claro y oscuro', 'Sign out': 'Cerrar sesión',
   'Language': 'Idioma', 'The app’s menus, buttons and labels, and Karen’s answers.': 'Los menús, botones y etiquetas de la app, y las respuestas de Karen.',
@@ -6907,7 +6943,35 @@ function paintMe() {
   paintLogo();
   // A new picture shows beside Home's greeting at once.
   if (!$('pageFace').hidden) paintPageFace(true);
+  paintView();
 }
+/**
+ * Owner view or Stylist view (2026-12-08). The server decides what each view
+ * sees (seesAll in scope.js) and tells the console through /me, which in
+ * Stylist view answers canManageTeam and canAdmin as for a stylist; so the
+ * page simply starts again in the other view once it is saved.
+ */
+function paintView() {
+  const v = me?.user?.view || { mode: 'owner', canSwitch: false };
+  $('viewCard').hidden = !v.canSwitch;
+  $('viewChip').hidden = !(v.canSwitch && v.mode === 'stylist');
+  for (const b of document.querySelectorAll('#viewSeg [data-view]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.view === v.mode));
+  }
+}
+async function setView(mode) {
+  if (me?.user?.view?.mode === mode) return;
+  try {
+    await api('/api/staff/profile', { method: 'PATCH', body: JSON.stringify({ view: mode }) });
+  } catch (e) {
+    toast(e.message || 'That view could not be switched.');
+    return;
+  }
+  // Every page, menu and list depends on it: start again from Home.
+  location.href = HOME_PATH;
+}
+for (const b of document.querySelectorAll('#viewSeg [data-view]')) b.onclick = () => setView(b.dataset.view);
+$('viewChip').onclick = () => setView('owner');
 $('myEdit').onclick = () => openMember('me');
 $('myFaceBtn').onclick = () => openMember('me');
 // The language picker: saved for this browser, and the app starts again in it.

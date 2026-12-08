@@ -5,13 +5,14 @@
  * the login form or the diary without a round trip that loses the URL someone
  * was trying to reach.
  */
-import { canManageTeam, isAgency, needsOnboarding, notAgencySql, requireStaff } from '../../_lib/auth.js';
+import { isAgency, needsOnboarding, notAgencySql, requireStaff } from '../../_lib/auth.js';
 import { REMINDER_LEAD_HOURS } from '../../_lib/config.js';
 import { query } from '../../_lib/db.js';
 import { googleConfigured } from '../../_lib/google.js';
 import { handler, json } from '../../_lib/http.js';
 import { prettyPhone } from '../../_lib/karen-sms.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
+import { inStylistView, seesAll, viewOf } from '../../_lib/scope.js';
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { ticketCheckoutOn } from '../../_lib/visit-money.js';
@@ -25,10 +26,13 @@ export default handler({
     // columns get made if db:migrate has not been run (see ensure-schema.js).
     await ensureSchema();
 
-    const canAdmin = ['owner', 'admin', 'manager'].includes(user.role);
+    // In Stylist view (2026-12-08) the owner gets a stylist's screens: the
+    // console reads these two flags, so both answer as for a stylist, and the
+    // lists below are her own chair's (seesAll). Her role is unchanged.
+    const canAdmin = ['owner', 'admin', 'manager'].includes(user.role) && !inStylistView(user);
     // Other people's accounts: the owner and the support login only. Managers
     // keep everything else canAdmin gives them (billing, deleting clients).
-    const canManage = canManageTeam(user);
+    const canManage = seesAll(user);
     const [services, stylists, pending, own, team] = await Promise.all([
       query(
         // A stylist's own services (045) come with whose they are, so each
@@ -101,6 +105,8 @@ export default handler({
         // the setup screen, and every other endpoint refuses them (auth.js).
         onboarding: needsOnboarding(user),
         avatar: user.avatar ?? null,
+        // Owner view or Stylist view, and whether this login has the switch.
+        view: await viewOf(user),
         photo: own.rows[0]?.photo ?? (own.rows[0] ? stylistPhoto(tenant.slug, own.rows[0].slug) : null),
       },
       pendingApprovals: pending.rows[0].n,

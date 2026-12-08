@@ -16,6 +16,7 @@ import {
 } from '../../_lib/http.js';
 import { MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from '../../_lib/password.js';
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
+import { canSwitchView, viewOf } from '../../_lib/scope.js';
 import { googleStatus } from './calendars.js';
 
 /**
@@ -431,6 +432,18 @@ export default handler({
     assertSameOrigin(req);
     const user = await requireStaff(req, null, { onboarding: true });
     const body = await readJson(req);
+
+    // Owner view or Stylist view (2026-12-08): on its own, so switching never
+    // runs the save below, which rebuilds the chair's services and hours.
+    if (body.view !== undefined) {
+      if (body.view !== 'owner' && body.view !== 'stylist') throw new HttpError(400, 'Choose Owner view or Stylist view.');
+      if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner can switch views.');
+      if (body.view === 'stylist' && !(await canSwitchView(user))) {
+        throw new HttpError(400, 'Stylist view needs a chair of your own: switch on a service in My Settings first.');
+      }
+      await query('UPDATE staff_users SET view_mode = $2 WHERE id = $1::uuid', [user.id, body.view === 'stylist' ? 'stylist' : null]);
+      return json(res, 200, { view: await viewOf({ ...user, view_mode: body.view === 'stylist' ? 'stylist' : null }) });
+    }
 
     const sets = [];
     const params = [user.id];

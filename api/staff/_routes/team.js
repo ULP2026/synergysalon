@@ -20,6 +20,7 @@ import {
 import { randomBytes, createHash } from 'node:crypto';
 
 import { query, transaction } from '../../_lib/db.js';
+import { seesAll } from '../../_lib/scope.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { keepForChair, readArrangement } from '../../_lib/pay-arrangement.js';
 import {
@@ -221,7 +222,8 @@ export default handler({
     // database gets its columns here rather than from db:migrate.
     await ensureSchema();
     const user = await requireStaff(req);
-    const admin = canManageTeam(user);
+    // In Stylist view (2026-12-08) the owner gets the roster, as a stylist does.
+    const admin = seesAll(user);
     // The Team is Salon Settings: the owner's only (2026-11-03). Everyone
     // else keeps their own account in My Settings (/api/staff/profile).
     const tenant = await tenantForUser(user);
