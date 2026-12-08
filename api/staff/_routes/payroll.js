@@ -27,15 +27,21 @@
  *   Anything that leaves it unknown whether the transfer exists stays
  *   'processing', its money held, until Stripe is asked (settleStuck).
  *
- * The balance is the booked value of the person's kept visits that have
- * already happened (as Finance counts "earned": not cancelled, not a
- * no-show, the price booked else the service's; unpriced visits add
- * nothing), less every cash out that is paid, processing or still a manual
- * request. It is what the salon asked to show as "Earned Income".
+ * The balance is visit-money.js's ledger, and only what Cash Out may pay
+ * (Chief, 2026-12-07, before payouts go on for anyone): the person's share
+ * of card tickets charged from go-live (PAYOUTS_FROM) forward, and pay the
+ * owner adds from then on, less the cash outs made from it. Past visits,
+ * booked or paid in cash, and anything before go-live never read as owed,
+ * whichever way TICKET_CHECKOUT is set. Until 2026-12-08 the balance was the
+ * booked value of every past kept visit when checkout was off: hundreds of
+ * dollars the salon never took by card.
  *
- * With TICKET_CHECKOUT on (Luis, 2026-12-01) the balance is visit-money.js's
- * instead: the person's share of the visits that were paid for, from $0 at
- * go-live, and pay the owner adds for somebody without a chair:
+ * The first cash out is $1 at most (Chief): Cash Me Out pays $1 and a larger
+ * Partial Cashout is refused, until a cash out has been paid from the new
+ * balance. It proves the money reaches the person's bank before any more is
+ * sent there.
+ *
+ * Pay the owner adds for somebody without a chair (TICKET_CHECKOUT on):
  *   POST {action: 'staff-pay', staffId, amountCents, note, requestId}
  *   POST {action: 'staff-pay-undo', entryId}   (the owner and admins)
  */
@@ -43,7 +49,7 @@ import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { query, transaction } from '../../_lib/db.js';
 import { approveRefusal, decidingChairIds } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
-import { chairOf, seesAll } from '../../_lib/scope.js';
+import { seesAll } from '../../_lib/scope.js';
 import {
   StripeError, accountLink, accountState, createAccount, createTransfer, findTransfer, getAccount, getTransfer, loginLink,
   payoutsOn,
@@ -55,92 +61,14 @@ import { catchUpChairs } from '../../_lib/visit-pay.js';
 const MIN_CENTS = 100;            // $1: below that a bank transfer is not worth making
 const MAX_CENTS = 5000000;        // $50,000 in one go; a typo guard, not a policy
 
-/**
- * The visits that count as earned, as one clause for both the balance and
- * the list in the cash-out window (asked for 2026-11-05), so the list can
- * never add up to something other than the balance. $1 tenant, $2 the
- * chair's stylist ids.
- */
-const EARNED_FROM = `FROM appointments a JOIN services v ON v.id = a.service_id
-      WHERE a.tenant_id = $1::uuid AND a.stylist_id = ANY($2::uuid[])
-        AND a.starts_at < now() AND a.status::text NOT IN ('cancelled', 'no_show')`;
-const EARNED_CENTS = 'COALESCE(a.price_cents, v.price_cents)';
-const EARNINGS_SHOWN = 1000;      // the newest; the totals always count every one
-
-/** Earned, less what is paid out or on its way. `db` may be a transaction's client. */
+/** What Cash Out may pay, less what is paid out or on its way. `db` may be a transaction's client. */
 export async function balanceOf(user, db = null) {
-  if (ticketCheckoutOn()) {
-    const { stylistId, ...balance } = await ledgerBalance(user, db);
-    return balance;
-  }
-  const q = db ? db.query.bind(db) : query;
-  const chair = await chairOf(user, db);
-  const ids = chair ? chair.ids : [];
-  const earned = ids.length ? (await q(
-    `SELECT COALESCE(sum(${EARNED_CENTS}), 0)::bigint AS cents ${EARNED_FROM}`,
-    [user.tenant_id, ids],
-  )).rows[0].cents : 0;
-  const { rows } = await q(
-    `SELECT COALESCE(sum(amount_cents) FILTER (WHERE status = 'paid'), 0)::bigint AS paid,
-            COALESCE(sum(amount_cents) FILTER (WHERE status IN ('processing', 'requested')), 0)::bigint AS pending
-       FROM cashout_requests WHERE tenant_id = $1::uuid AND staff_user_id = $2::uuid`,
-    [user.tenant_id, user.id],
-  );
-  const earnedCents = Number(earned);
-  const paidCents = Number(rows[0].paid);
-  const pendingCents = Number(rows[0].pending);
-  return {
-    hasChair: ids.length > 0,
-    earnedCents,
-    paidCents,
-    pendingCents,
-    availableCents: Math.max(0, earnedCents - paidCents - pendingCents),
-  };
+  const { stylistId, ...balance } = await ledgerBalance(user, db);
+  return balance;
 }
 
-/**
- * Every visit behind the earned figure, newest first: when, what, for whom
- * and what it earned. A visit with no price is listed and earns nothing,
- * as the balance counts it; it is never given a guessed price.
- */
-export async function earningsOf(user) {
-  if (ticketCheckoutOn()) return balanceRows(user);
-  const chair = await chairOf(user);
-  const ids = chair ? chair.ids : [];
-  if (!ids.length) return { count: 0, unpriced: 0, totalCents: 0, rows: [] };
-  const [{ rows: [t] }, { rows }] = await Promise.all([
-    query(
-      `SELECT count(*)::int AS count, count(*) FILTER (WHERE ${EARNED_CENTS} IS NULL)::int AS unpriced,
-              COALESCE(sum(${EARNED_CENTS}), 0)::bigint AS cents ${EARNED_FROM}`,
-      [user.tenant_id, ids],
-    ),
-    query(
-      `SELECT a.id, a.ref, a.starts_at, a.guest_name, v.name AS service,
-              to_jsonb(a) -> 'services' AS lines, ${EARNED_CENTS} AS cents
-         ${EARNED_FROM}
-        ORDER BY a.starts_at DESC, a.id
-        LIMIT ${EARNINGS_SHOWN}`,
-      [user.tenant_id, ids],
-    ),
-  ]);
-  return {
-    count: t.count,
-    unpriced: t.unpriced,
-    totalCents: Number(t.cents),
-    rows: rows.map((r) => {
-      // A visit of several services keeps each line as booked (031).
-      const names = Array.isArray(r.lines) ? r.lines.map((x) => x && x.name).filter(Boolean) : [];
-      return {
-        id: r.id,
-        ref: r.ref,
-        at: r.starts_at,
-        client: r.guest_name,
-        service: names.length ? names.join(' + ') : r.service,
-        cents: r.cents == null ? null : Number(r.cents),
-      };
-    }),
-  };
-}
+/** Every ticket and added pay behind the balance, newest first, adding up to it. */
+export const earningsOf = (user) => balanceRows(user);
 
 async function storedAccount(user) {
   const { rows } = await query(
@@ -218,27 +146,35 @@ async function cashOut(user, tenant, body) {
   const partial = body.amount !== undefined && body.amount !== null && body.amount !== '';
   const row = await transaction(async (db) => {
     await db.query('SELECT id FROM staff_users WHERE id = $1::uuid FOR UPDATE', [user.id]);
-    const ledger = ticketCheckoutOn();
     // The chair holds the balance, and an owner's chair (matched by first
     // name) can be another login's too: its cash outs take turns as well.
-    const chairs = ledger ? await decidingChairIds(db, user) : [];
+    const chairs = await decidingChairIds(db, user);
     if (chairs.length) await db.query('SELECT id FROM stylists WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [chairs]);
     const bal = await balanceOf(user, db);
-    const cents = partial ? Math.round(Number(body.amount) * 100) : bal.availableCents;
+    // A first cash out still on its way holds the whole cap: nothing more
+    // goes to that bank until Stripe has said the first arrived.
+    if (bal.capCents === 0 && bal.availableCents > 0) {
+      throw new HttpError(400, 'Your first cash out is still on its way. Once it has been paid, you can cash out the rest.', 'FIRST_PENDING');
+    }
+    // Cash Me Out while the first cash out is capped pays the cap.
+    const whole = bal.capCents == null ? bal.availableCents : Math.min(bal.availableCents, bal.capCents);
+    const cents = partial ? Math.round(Number(body.amount) * 100) : whole;
+    if (!partial && cents <= 0) throw new HttpError(400, 'There is nothing to cash out yet.');
     if (!Number.isFinite(cents) || cents <= 0) throw new HttpError(400, 'Type the amount in dollars, like 50 or 50.25.');
     if (cents < MIN_CENTS) throw new HttpError(400, bal.availableCents < MIN_CENTS ? 'There is nothing to cash out yet.' : 'The smallest cash out is $1.00.');
     if (cents > MAX_CENTS) throw new HttpError(400, 'That is more than one cash out can be. Try a smaller amount.');
     if (cents > bal.availableCents) {
       throw new HttpError(400, `That is more than your balance of $${(bal.availableCents / 100).toFixed(2)}.`, 'OVER_BALANCE');
     }
+    if (bal.capCents != null && cents > bal.capCents) {
+      throw new HttpError(400, `Your first cash out can be $${(bal.capCents / 100).toFixed(2)} at most, to check the money reaches your bank. Once it has been paid, you can cash out the rest.`, 'FIRST_CAP');
+    }
     const { rows } = await db.query(
       `INSERT INTO cashout_requests (tenant_id, staff_user_id, staff_name, amount_cents, note, status)
        VALUES ($1::uuid, $2::uuid, $3::text, $4::int, $5::text, 'processing') RETURNING id`,
       [tenant.id, user.id, user.name || user.email, cents, partial ? 'Partial cashout' : 'Cash out'],
     );
-    if (ledger) {
-      await db.query('UPDATE cashout_requests SET from_ledger = true, stylist_id = $2::uuid WHERE id = $1::uuid', [rows[0].id, chairs[0] || null]);
-    }
+    await db.query('UPDATE cashout_requests SET from_ledger = true, stylist_id = $2::uuid WHERE id = $1::uuid', [rows[0].id, chairs[0] || null]);
     return { id: rows[0].id, cents };
   });
 
@@ -349,7 +285,9 @@ export default handler({
       // requests left from before Stripe.
       team: owner ? await history(user, true) : null,
       canDecide: owner,
-      ...(ticketCheckoutOn() ? { ledger: true, staffPay: owner ? await staffPay(await tenantForUser(user)) : null } : {}),
+      // Always the ledger's figures now; added pay only while checkout is on.
+      ledger: true,
+      staffPay: ticketCheckoutOn() && owner ? await staffPay(await tenantForUser(user)) : null,
     });
   },
 

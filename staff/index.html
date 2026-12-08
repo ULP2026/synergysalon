@@ -8142,30 +8142,18 @@ function ledgerSummary(b, e) {
     <div class="ps-list" role="list">${e.rows.length ? e.rows.map(row).join('') : '<p class="ps-empty">Nothing yet. Each visit shows here once it is paid for.</p>'}</div>`;
 }
 function cashSummary(b, e) {
+  // Always the ledger since 2026-12-08: only card tickets from go-live are owed.
   if (!e) return '';
-  if (payroll?.ledger) return ledgerSummary(b, e);
-  const n = e.count;
-  const line = (label, cents, cls = '') => `<div class="${cls}"><span>${esc(label)}</span><b>${esc(cents)}</b></div>`;
-  const tot = `<div class="ps-tot">
-    ${line(`Earned from ${n} completed service${n === 1 ? '' : 's'}`, finMoney(b.earnedCents))}
-    ${b.paidCents ? line('Already paid out', `− ${finMoney(b.paidCents)}`) : ''}
-    ${b.pendingCents ? line('On its way to your bank', `− ${finMoney(b.pendingCents)}`) : ''}
-    ${line('Ready to cash out', finMoney(b.availableCents), 'ps-net')}
-  </div>`;
-  const row = (r) => `<div class="ps-row" role="listitem">
-      <time datetime="${esc(r.at)}">${esc(fmtWhen(r.at, { month: 'short', day: 'numeric', year: 'numeric' }))}</time>
-      <span><b>${esc(r.service)}</b><small>${esc(r.client)}</small></span>
-      ${r.cents == null ? '<b class="none">No price</b>' : `<b>${esc(finMoney(r.cents))}</b>`}
-    </div>`;
-  const foot = [
-    e.unpriced ? `${e.unpriced} visit${e.unpriced === 1 ? ' has' : 's have'} no price, so ${e.unpriced === 1 ? 'it adds' : 'they add'} nothing to your earnings.` : '',
-    e.rows.length < n ? `Showing the newest ${e.rows.length.toLocaleString()} of ${n.toLocaleString()}; the totals count all of them.` : '',
-  ].filter(Boolean).join(' ');
-  return `${tot}
-    <div class="ps-h"><h3>Completed services</h3>${n ? `<span>${esc(finMoney(e.totalCents))} in all</span>` : ''}</div>
-    ${n ? `<div class="ps-list" role="list" aria-label="Completed services and what each earned">${e.rows.map(row).join('')}</div>`
-      : '<div class="ps-list"><p class="ps-empty">No completed services yet. Each one shows here after the visit.</p></div>'}
-    ${foot ? `<p class="ps-foot">${esc(foot)}</p>` : ''}`;
+  return ledgerSummary(b, e);
+}
+
+/**
+ * The most that can be cashed out now: the balance, or the first cash out's
+ * cap ($1, Chief 2026-12-07) until one has been paid. 0 while the first is
+ * still on its way. The server refuses more either way (FIRST_CAP).
+ */
+function cashRoom(b) {
+  return b.capCents == null ? b.availableCents : Math.min(b.availableCents, b.capCents);
 }
 
 /** The cash-out window, with what the server says can be paid now. */
@@ -8192,18 +8180,27 @@ function openCashOut() {
     go.textContent = st.connected ? 'Finish Stripe setup' : 'Connect Stripe';
     go.disabled = false; go.dataset.do = 'connect'; part.hidden = true;
   } else {
-    $('cashDlgTo').textContent = st.bank ? `Paid to ${st.bank} through Stripe.` : 'Paid to your bank through Stripe.';
+    const room = cashRoom(b);
+    const to = st.bank ? `Paid to ${st.bank} through Stripe.` : 'Paid to your bank through Stripe.';
+    $('cashDlgTo').textContent = to;
     go.textContent = 'Cash Me Out';
     go.dataset.do = 'all';
-    go.disabled = b.availableCents < 100;
-    part.hidden = b.availableCents < 200;
-    if (b.availableCents < 100) $('cashDlgTo').textContent = 'There is nothing to cash out yet. Earned income shows here after each visit.';
+    go.disabled = room < 100;
+    part.hidden = room < 200;
+    if (b.availableCents < 100) {
+      $('cashDlgTo').textContent = 'There is nothing to cash out yet. Your share of each visit paid by card shows here.';
+    } else if (b.capCents === 0) {
+      $('cashDlgTo').textContent = 'Your first cash out is still on its way. Once it has been paid, you can cash out the rest.';
+    } else if (b.capCents != null) {
+      go.textContent = `Cash Me Out ${finMoney(room)}`;
+      $('cashDlgTo').textContent = `${to} Your first cash out is $1.00, to check the money reaches your bank. Once it has been paid, you can cash out the rest.`;
+    }
   }
   openDialog($('cashDlg'));
 }
 
 function openPartial() {
-  const max = payroll.balance.availableCents;
+  const max = cashRoom(payroll.balance);
   const dollars = Math.floor(max / 100);
   const amt = $('cashPartAmt');
   const range = $('cashPartRange');
@@ -8391,21 +8388,26 @@ $('cashPartAmt').oninput = (e) => {
 $('cashPartQuick').onclick = (e) => {
   const b = e.target.closest('[data-pc]');
   if (!b) return;
-  const max = payroll.balance.availableCents;
+  const max = cashRoom(payroll.balance);
   const cents = b.dataset.pc === '100' ? max : Math.floor((max * Number(b.dataset.pc)) / 100);
   $('cashPartAmt').value = (cents / 100).toFixed(2);
   $('cashPartRange').value = String(Math.round(cents / 100));
 };
 $('cashPartForm').onsubmit = (e) => {
   e.preventDefault();
-  const max = payroll.balance.availableCents;
+  const max = cashRoom(payroll.balance);
+  const capped = payroll.balance.capCents != null && max < payroll.balance.availableCents;
   const v = Number($('cashPartAmt').value);
   const cents = Math.round(v * 100);
   const n = $('cashPartNote');
   const say = (m) => { note(n, m); n.classList.remove('hidden'); $('cashPartAmt').focus(); };
   if (!(cents > 0)) { say('Type the amount in dollars, like 50 or 50.25.'); return; }
   if (cents < 100) { say('The smallest cash out is $1.00.'); return; }
-  if (cents > max) { say(`That is more than your balance of ${finMoney(max)}.`); return; }
+  if (cents > max) {
+    say(capped ? 'Your first cash out can be $1.00 at most, to check the money reaches your bank. Once it has been paid, you can cash out the rest.'
+      : `That is more than your balance of ${finMoney(max)}.`);
+    return;
+  }
   cashOut((cents / 100).toFixed(2), $('cashPartGo'), n);
 };
 

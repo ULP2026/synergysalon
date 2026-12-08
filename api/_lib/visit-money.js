@@ -112,6 +112,42 @@ export async function recordDisputeFee(c, p, cents) {
 const on = (db) => (db ? db.query.bind(db) : query);
 
 /**
+ * Go-live for payouts (Chief, 2026-12-07): PAYOUTS_FROM, a timestamp with its
+ * offset ("2026-12-10T00:00:00-05:00"). Cash Out may pay only card tickets
+ * charged from then on, and the pay the owner adds from then on. Unset, or
+ * anything less exact (a bare date is midnight UTC, the evening before in
+ * Florida), and nothing is payable: the balance fails closed at $0.
+ */
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+export function payoutsFrom() {
+  const v = String(process.env.PAYOUTS_FROM || '').trim();
+  const at = STAMP.test(v) ? new Date(v) : null;
+  return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
+}
+
+/**
+ * Whether a balance row may be cashed out, `at` being go-live's parameter.
+ * A visit's rows (the share, a refund, a dispute and its fee) follow their
+ * payment, taken from go-live: a card ticket counts. A cash or outside-card
+ * ticket the salon kept never does: that money did not pass through the
+ * salon's Stripe, and past visits must never read as owed. One the stylist
+ * kept does, because what it writes is the salon's share coming off (Luis:
+ * the cash is already theirs), never more than nothing; left out, that share
+ * would be paid out of the card money. Added pay counts from go-live, and so
+ * does its undo, judged by the pay it undoes, so taking back early pay cannot
+ * pull the balance below what was counted. A null go-live makes every row
+ * false.
+ */
+export const payableSql = (e, at) => `(CASE WHEN ${e}.visit_payment_id IS NOT NULL
+      THEN EXISTS (SELECT 1 FROM visit_payments pp WHERE pp.id = ${e}.visit_payment_id
+                     AND (pp.method = 'card' OR pp.kept_by = 'stylist')
+                     AND COALESCE(pp.charged_at, pp.authorized_at) >= ${at})
+      ELSE COALESCE((SELECT o.created_at FROM balance_entries o WHERE o.id = ${e}.undoes), ${e}.created_at) >= ${at} END)`;
+
+/** The first cash out a person makes is $1 at most (Chief), until one has been paid. */
+export const FIRST_CAP_CENTS = 100;
+
+/**
  * A person's balance. Their chairs are stylistLoginSql's, as for deciding a
  * fee, so an owner with a chair of their own (matched by first name) has
  * theirs too. `stylistId` is the chair a cash out is taken from.
@@ -125,19 +161,29 @@ export async function ledgerBalance(user, db = null) {
   return balanceAt(user.tenant_id, user.id, await decidingChairIds(db || { query }, user), db);
 }
 
-/** The same for named chairs and, if there is one, a login: what removing somebody would leave behind. */
+/**
+ * The same for named chairs and, if there is one, a login: what removing
+ * somebody would leave behind. Only what Cash Out may pay (payableSql), less
+ * the cash outs made from it since go-live; a cash out before go-live paid
+ * for something else. `capCents` is the most the next cash out may be, null
+ * once one has been paid since go-live. One still on its way takes its part
+ * of the cap, so two presses at once cannot each send the first $1.
+ */
 export async function balanceAt(tenantId, staffId, ids, db = null) {
   const { rows: [r] } = await on(db)(
-    `SELECT (SELECT COALESCE(sum(amount_cents), 0)::bigint FROM balance_entries
-              WHERE tenant_id = $1::uuid AND (stylist_id = ANY($2::uuid[]) OR staff_user_id = $3::uuid)) AS earned,
+    `SELECT (SELECT COALESCE(sum(e.amount_cents), 0)::bigint FROM balance_entries e
+              WHERE e.tenant_id = $1::uuid AND (e.stylist_id = ANY($2::uuid[]) OR e.staff_user_id = $3::uuid)
+                AND ${payableSql('e', '$4::timestamptz')}) AS earned,
             COALESCE(sum(amount_cents) FILTER (WHERE status = 'paid'), 0)::bigint AS paid,
             COALESCE(sum(amount_cents) FILTER (WHERE status = 'processing'), 0)::bigint AS pending,
+            count(*) FILTER (WHERE status = 'paid')::int AS paid_count,
             (SELECT count(*)::int FROM visit_payments WHERE stylist_id = ANY($2::uuid[]) AND method = 'card'
-                AND status IN ('charging', 'paid') AND stripe_fee_cents IS NULL) AS settling
+                AND status IN ('charging', 'paid') AND stripe_fee_cents IS NULL
+                AND COALESCE(charged_at, authorized_at) >= $4::timestamptz) AS settling
        FROM cashout_requests
-      WHERE tenant_id = $1::uuid AND from_ledger
+      WHERE tenant_id = $1::uuid AND from_ledger AND created_at >= $4::timestamptz
         AND (stylist_id = ANY($2::uuid[]) OR (stylist_id IS NULL AND staff_user_id = $3::uuid))`,
-    [tenantId, ids, staffId],
+    [tenantId, ids, staffId, payoutsFrom()],
   );
   const left = Number(r.earned) - Number(r.paid) - Number(r.pending);
   return {
@@ -148,6 +194,7 @@ export async function balanceAt(tenantId, staffId, ids, db = null) {
     availableCents: Math.max(0, left),
     owedCents: Math.max(0, -left),
     settling: r.settling,
+    capCents: r.paid_count ? null : Math.max(0, FIRST_CAP_CENTS - Number(r.pending)),
     stylistId: ids[0] || null,
   };
 }
@@ -158,8 +205,10 @@ const SHOWN = 1000;               // the newest; the totals always count every o
 export async function balanceRows(user, db = null) {
   const q = on(db);
   const ids = await decidingChairIds(db || { query }, user);
-  const params = [user.tenant_id, ids, user.id];
-  const mine = 'e.tenant_id = $1::uuid AND (e.stylist_id = ANY($2::uuid[]) OR e.staff_user_id = $3::uuid)';
+  const params = [user.tenant_id, ids, user.id, payoutsFrom()];
+  // The balance's own rule, so the list always adds up to it.
+  const mine = `e.tenant_id = $1::uuid AND (e.stylist_id = ANY($2::uuid[]) OR e.staff_user_id = $3::uuid)
+      AND ${payableSql('e', '$4::timestamptz')}`;
   const { rows: [t] } = await q(
     `SELECT count(DISTINCT COALESCE(e.visit_payment_id, e.undoes, e.id))::int AS count, COALESCE(sum(e.amount_cents), 0)::bigint AS cents
        FROM balance_entries e WHERE ${mine}`, params);

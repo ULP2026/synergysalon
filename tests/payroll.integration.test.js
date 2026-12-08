@@ -2,8 +2,11 @@
  * Payroll through Stripe (asked for 2026-11-05), driven through the real
  * handler with a stand-in for Stripe:
  *
- * - the balance is the booked value of past kept visits in their chair, and
- *   a future or cancelled visit adds nothing;
+ * - the balance is what Cash Out may pay (Chief, 2026-12-07): their share of
+ *   card tickets charged from go-live (PAYOUTS_FROM). A booked visit, a cash
+ *   ticket, a card ticket before go-live and somebody else's add nothing;
+ *   until then it was the booked value of every past kept visit;
+ * - the first cash out is $1 at most, until one has been paid;
  * - no account, or an account Stripe cannot pay yet, pays nothing;
  * - Cash Me Out pays the whole balance, Partial Cashout the amount asked,
  *   never more than the balance, always to their own stored account, with
@@ -47,6 +50,9 @@ async function sessionFor(user) {
 }
 async function cleanup(db) {
   await db.query("DELETE FROM cashout_requests WHERE staff_name LIKE 'ZZ PR %'");
+  const paid = "SELECT p.id FROM visit_payments p JOIN appointments a ON a.id = p.appointment_id WHERE a.ref LIKE 'ZZPR%'";
+  await db.query(`DELETE FROM balance_entries WHERE visit_payment_id IN (${paid})`);
+  await db.query(`DELETE FROM visit_payments WHERE id IN (${paid})`);
   await db.query("DELETE FROM appointments WHERE ref LIKE 'ZZPR%'");
   await db.query("DELETE FROM contacts WHERE name LIKE 'ZZ PR %'");
   await db.query("UPDATE stylists SET staff_user_id = NULL WHERE staff_user_id IN (SELECT id FROM staff_users WHERE email LIKE 'zz-pr-%')");
@@ -99,6 +105,8 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
   await cleanup(db);
   const stripe = fakeStripe();
   setStripeTransport(stripe.transport);
+  const wasFrom = process.env.PAYOUTS_FROM;
+  process.env.PAYOUTS_FROM = new Date(Date.now() - 3600e3).toISOString();   // go-live an hour ago
   try {
     const { rows: [t] } = await db.query("SELECT * FROM tenants WHERE slug = 'synergy'");
     const add = async (email, name, role) => (await db.query(
@@ -128,17 +136,33 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
         [t.id, ref, stylistId, svc.id, c.id, start, `tok-${ref}`, cents, status],
       );
     };
-    await visit('ZZPR1', ninaChair, -3, 8000);
-    await visit('ZZPR2', ninaChair, -2, 4550);
+    // A ticket paid, and the share visit-money.js would have written for it.
+    const earn = async (ref, stylistId, cents, { days = -1, method = 'card', chargedAt = new Date().toISOString(), share = cents } = {}) => {
+      await visit(ref, stylistId, days, cents);
+      const { rows: [a] } = await db.query('SELECT id FROM appointments WHERE ref = $1', [ref]);
+      const { rows: [pay] } = await db.query(
+        `INSERT INTO visit_payments (tenant_id, appointment_id, stylist_id, request_id, method, status, service_cents, tip_cents,
+                                     arrangement, kept_by, charged_at, stripe_fee_cents)
+         VALUES ($1, $2, $3, gen_random_uuid(), $4, 'paid', $5, 0, '{}'::jsonb, $6, $7::timestamptz, 0) RETURNING id`,
+        [t.id, a.id, stylistId, method, cents, method === 'card' ? null : 'salon', chargedAt]);
+      await db.query(
+        "INSERT INTO balance_entries (tenant_id, stylist_id, visit_payment_id, kind, amount_cents) VALUES ($1, $2, $3, 'visit', $4)",
+        [t.id, stylistId, pay.id, share]);
+    };
+    await earn('ZZPR1', ninaChair, 8000, { days: -3 });
+    await earn('ZZPR2', ninaChair, 4550, { days: -2 });
     await visit('ZZPR3', ninaChair, -1, 9900, 'cancelled');   // not earned
     await visit('ZZPR4', ninaChair, 3, 7000, 'booked');       // not yet
-    await visit('ZZPR5', otherChair, -1, 50000);              // somebody else's
+    await visit('ZZPR9', ninaChair, -4, 7000);                // happened, never paid by card
+    await earn('ZZPR5', otherChair, 50000);                   // somebody else's
+    await earn('ZZPR7', ninaChair, 5000, { days: -5, method: 'cash', share: 2500 });                                       // cash
+    await earn('ZZPR8', ninaChair, 9900, { days: -6, chargedAt: new Date(Date.now() - 2 * 86400e3).toISOString() });     // before go-live
     const n = await sessionFor(nina);
     const o = await sessionFor(owner);
 
     let r = await call(n, 'GET');
     assert.equal(r.status, 200);
-    assert.equal(r.body.balance.availableCents, 12550, 'two past kept visits: $80 + $45.50');
+    assert.equal(r.body.balance.availableCents, 12550, 'two card tickets since go-live: $80 + $45.50');
     // The cash-out window's list is exactly those two, newest first, and adds up to the balance.
     const e = r.body.earnings;
     assert.deepEqual(e.rows.map((x) => [x.ref, x.cents, x.client]), [['ZZPR2', 4550, 'ZZ PR Client'], ['ZZPR1', 8000, 'ZZ PR Client']]);
@@ -192,19 +216,28 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
     assert.equal(r.status, 400);
     assert.equal(stripe.calls.filter((x) => x.path === '/transfers').length, 0);
 
-    // Partial Cashout: $25.50, to her own account, keyed by the cash out.
-    r = await call(n, 'POST', { action: 'cashout', amount: '25.50', destination: 'acct_somebody_else' });
+    // The first cash out is $1: more is refused before Stripe is asked, and
+    // Cash Me Out pays $1, to her own account, keyed by the cash out.
+    r = await call(n, 'POST', { action: 'cashout', amount: '25.50' });
+    assert.deepEqual([r.status, r.body.code], [400, 'FIRST_CAP']);
+    assert.equal(stripe.calls.filter((x) => x.path === '/transfers').length, 0);
+    r = await call(n, 'POST', { action: 'cashout', destination: 'acct_somebody_else' });
     assert.equal(r.status, 200);
     assert.equal(r.body.verified, true);
-    assert.equal(r.body.amountCents, 2550);
-    assert.equal(r.body.balance.availableCents, 10000);
+    assert.equal(r.body.amountCents, 100);
+    assert.equal(r.body.balance.availableCents, 12450);
     const sent = stripe.calls.find((x) => x.method === 'POST' && x.path === '/transfers');
     assert.equal(sent.params.destination, acct, 'the stored account, never one sent by the browser');
-    assert.equal(sent.params.amount, 2550);
+    assert.equal(sent.params.amount, 100);
     assert.equal(sent.headers['Idempotency-Key'], `cashout-${r.body.id}`);
     assert.ok(stripe.calls.some((x) => x.method === 'GET' && x.path === `/transfers/${r.body.transferId}`), 'read back before it is paid');
     const { rows: [row] } = await db.query('SELECT status, stripe_transfer_id FROM cashout_requests WHERE id = $1', [r.body.id]);
     assert.deepEqual(row, { status: 'paid', stripe_transfer_id: r.body.transferId });
+
+    // Paid, the cap is lifted. Partial Cashout: $25.50.
+    r = await call(n, 'POST', { action: 'cashout', amount: '25.50' });
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.amountCents, r.body.balance.availableCents], [2550, 9900]);
 
     // Stripe refuses (the salon's balance is short): failed, money back.
     stripe.refuse = { code: 'balance_insufficient', message: 'Insufficient funds' };
@@ -213,7 +246,7 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
     assert.match(r.body.error, /balance is too low/);
     stripe.refuse = null;
     r = await call(n, 'GET');
-    assert.equal(r.body.balance.availableCents, 10000, 'a refused cash out gives the money back');
+    assert.equal(r.body.balance.availableCents, 9900, 'a refused cash out gives the money back');
     assert.equal(r.body.history[0].status, 'failed');
 
     // A read-back that does not match is never marked paid.
@@ -236,23 +269,23 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
     assert.deepEqual([r.status, r.body.code], [502, 'STRIPE_UNKNOWN']);
     stripe.unread = false;
     r = await call(n, 'GET');
-    assert.deepEqual([r.body.balance.availableCents, r.body.balance.pendingCents], [6700, 3300]);
+    assert.deepEqual([r.body.balance.availableCents, r.body.balance.pendingCents], [6600, 3300]);
     const before = stripe.transfers.size;
     await db.query("UPDATE cashout_requests SET created_at = created_at - interval '5 minutes' WHERE staff_user_id = $1 AND status = 'processing'", [nina.id]);
     r = await call(n, 'GET');
-    assert.deepEqual([r.body.balance.availableCents, r.body.balance.pendingCents, r.body.balance.paidCents], [6700, 0, 5850]);
+    assert.deepEqual([r.body.balance.availableCents, r.body.balance.pendingCents, r.body.balance.paidCents], [6600, 0, 5950]);
     assert.equal(stripe.transfers.size, before, 'found in Stripe, never sent again');
 
     // Cash Me Out: the whole balance, and then there is nothing left.
     r = await call(n, 'POST', { action: 'cashout' });
     assert.equal(r.status, 200);
-    assert.equal(r.body.amountCents, 6700);
+    assert.equal(r.body.amountCents, 6600);
     assert.equal(r.body.balance.availableCents, 0);
     r = await call(n, 'POST', { action: 'cashout' });
     assert.equal(r.status, 400, 'nothing left to cash out');
 
     // Two at once cannot spend the same money.
-    await visit('ZZPR6', ninaChair, -1, 3000);
+    await earn('ZZPR6', ninaChair, 3000, { days: -7 });
     const both = await Promise.all([call(n, 'POST', { action: 'cashout' }), call(n, 'POST', { action: 'cashout' })]);
     assert.deepEqual(both.map((x) => x.status).sort(), [200, 400]);
     r = await call(n, 'GET');
@@ -265,6 +298,7 @@ test('payroll: the balance, Stripe connect, Cash Me Out, Partial Cashout and eve
     assert.equal(r.status, 200);
     assert.ok(r.body.team.some((h) => h.name === 'ZZ PR Nina' && h.status === 'paid'));
   } finally {
+    if (wasFrom === undefined) delete process.env.PAYOUTS_FROM; else process.env.PAYOUTS_FROM = wasFrom;
     setStripeTransport(null);
     await cleanup(db);
   }

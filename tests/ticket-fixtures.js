@@ -21,13 +21,16 @@ export const SECRET = 'whsec_test_zz';
 export const PM = 'pm_zz_tp';
 export const CUS = 'cus_zz_tp';
 const QUIET = ['RESEND_API_KEY', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
-  'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'ANTHROPIC_API_KEY', 'TICKET_CHECKOUT'];
+  'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'ANTHROPIC_API_KEY', 'TICKET_CHECKOUT', 'PAYOUTS_FROM'];
 
 /** No provider is reachable, and ticket checkout is on unless told otherwise. Returns the undo. */
 export function quietEnv({ checkout = 'on' } = {}) {
   const saved = Object.fromEntries(QUIET.map((k) => [k, process.env[k]]));
   for (const k of QUIET) delete process.env[k];
   process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  // Go-live long ago, so every card ticket a test pays is payable; the
+  // payable tests move it themselves.
+  process.env.PAYOUTS_FROM = '2020-01-01T00:00:00Z';
   if (checkout) process.env.TICKET_CHECKOUT = checkout;
   return () => {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;

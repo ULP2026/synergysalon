@@ -1,7 +1,9 @@
 /**
  * Cash Out from paid visits (TICKET_CHECKOUT=on): the balance starts at $0,
  * is what visit-money.js wrote, and a cash out takes from it once, whoever
- * presses. Off, Payroll is as it was: the value of the visits that happened.
+ * presses. The first cash out is $1 (payroll-payable has the rule). Off,
+ * Payroll reads the same balance: booked visits are never owed (Chief,
+ * 2026-12-07; until then it was the value of the visits that happened).
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -69,18 +71,21 @@ test('only paid visits count, from $0, and a cash out takes from them once', { s
     const a = await visit(f);
     await payFor(f, a);
     g = await get(f, 'nina');
-    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 6780, paidCents: 0, pendingCents: 0, availableCents: 6780, owedCents: 0, settling: 0 });
+    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 6780, paidCents: 0, pendingCents: 0, availableCents: 6780, owedCents: 0, settling: 0, capCents: 100 });
     assert.equal(g.earnings.totalCents, 6780);
     assert.deepEqual([g.earnings.rows[0].ref, g.earnings.rows[0].cents, g.earnings.rows[0].salonCents], [a.ref, 6780, 5000]);
 
     assert.equal((await post(f, 'nina', { action: 'cashout', amount: 67.81 })).body.code, 'OVER_BALANCE');
+    assert.equal((await post(f, 'nina', { action: 'cashout' })).body.amountCents, 100, 'the first is $1');
+    g = await get(f, 'nina');
+    assert.deepEqual([g.balance.availableCents, g.balance.paidCents, g.balance.capCents], [6680, 100, null]);
     const two = await Promise.all([post(f, 'nina', { action: 'cashout' }), post(f, 'nina', { action: 'cashout' })]);
     assert.deepEqual(two.map((r) => r.status).sort(), [200, 400]);
-    assert.equal(s.made.size, 1);
+    assert.equal(s.made.size, 2);
     g = await get(f, 'nina');
     assert.deepEqual([g.balance.availableCents, g.balance.paidCents], [0, 6780]);
-    const { rows: [row] } = await f.db.query("SELECT from_ledger, stylist_id, amount_cents FROM cashout_requests WHERE tenant_id = $1::uuid AND from_ledger", [f.t.id]);
-    assert.deepEqual([row.stylist_id, row.amount_cents], [f.chairs.nina.id, 6780]);
+    const { rows } = await f.db.query("SELECT stylist_id, amount_cents FROM cashout_requests WHERE tenant_id = $1::uuid AND from_ledger ORDER BY created_at", [f.t.id]);
+    assert.deepEqual(rows.map((x) => [x.stylist_id, x.amount_cents]), [[f.chairs.nina.id, 100], [f.chairs.nina.id, 6680]]);
 
     // Refunded after it was paid out: what is owed back waits for the next visit, never below $0.
     const p = (await call(f.cookie.owner, 'GET', `checkout?ref=${a.ref}`)).body.payment;
@@ -111,8 +116,9 @@ test('the owner adds pay for somebody with no chair, who cashes it out; a mistak
     const g = await get(f, 'desk');
     assert.deepEqual([g.balance.availableCents, g.staffPay], [15000, null]);
     assert.ok((await get(f, 'owner')).staffPay.people.length);
+    assert.equal((await post(f, 'desk', { action: 'cashout' })).body.balance.availableCents, 14900, 'the first is $1');
     assert.equal((await post(f, 'desk', { action: 'cashout' })).body.balance.availableCents, 0);
-    assert.equal([...s.made.values()][0].destination, 'acct_zz_tp_desk');
+    assert.deepEqual([...s.made.values()].map((t) => [t.destination, t.amount]), [['acct_zz_tp_desk', 100], ['acct_zz_tp_desk', 14900]]);
   } finally { await cleanup('led2'); }
 });
 
@@ -126,6 +132,7 @@ test("a chair switched off with no visits does not stop somebody's added pay", {
     const r = await post(f, 'owner', { action: 'staff-pay', staffId: f.users.desk.id, amountCents: 5000, requestId: randomUUID() });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.staffPay.people.find((x) => x.id === f.users.desk.id)?.balanceCents, 5000);
+    assert.equal((await post(f, 'desk', { action: 'cashout' })).body.balance.availableCents, 4900);
     assert.equal((await post(f, 'desk', { action: 'cashout' })).body.balance.availableCents, 0);
   } finally { await cleanup('led4'); }
 });
@@ -147,18 +154,18 @@ test('nobody is removed with money still to cash out until the owner has said so
   } finally { await cleanup('led5'); }
 });
 
-test('switched off, Payroll is exactly as it was', { skip }, async () => {
+test('switched off, Payroll reads the same balance, and booked visits are not owed', { skip }, async () => {
   const f = await setup('led3');
   bank();
   delete process.env.TICKET_CHECKOUT;
   try {
     await visit(f);
     const g = await get(f, 'nina');
-    assert.deepEqual(Object.keys(g), ['balance', 'earnings', 'stripe', 'history', 'team', 'canDecide']);
-    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 10000, paidCents: 0, pendingCents: 0, availableCents: 10000 });
-    assert.equal((await post(f, 'nina', { action: 'cashout', amount: 10 })).status, 200);
-    const { rows: [row] } = await f.db.query('SELECT from_ledger FROM cashout_requests WHERE tenant_id = $1::uuid', [f.t.id]);
-    assert.equal(row.from_ledger, false);
+    assert.deepEqual(Object.keys(g), ['balance', 'earnings', 'stripe', 'history', 'team', 'canDecide', 'ledger', 'staffPay']);
+    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 0, paidCents: 0, pendingCents: 0, availableCents: 0, owedCents: 0, settling: 0, capCents: 100 });
+    assert.equal(g.staffPay, null);
+    assert.equal((await post(f, 'nina', { action: 'cashout', amount: 10 })).body.code, 'OVER_BALANCE');
+    assert.equal((await f.db.query('SELECT count(*)::int AS n FROM cashout_requests WHERE tenant_id = $1::uuid', [f.t.id])).rows[0].n, 0);
     assert.equal((await post(f, 'owner', { action: 'staff-pay', staffId: f.users.desk.id, amountCents: 100, requestId: randomUUID() })).body.code, 'CHECKOUT_OFF');
   } finally { process.env.TICKET_CHECKOUT = 'on'; await cleanup('led3'); }
 });

@@ -2394,9 +2394,10 @@ Where it lives in the console (Task 12):
     Cashout** (a second window, amount typed, slid or 25/50/75%/All, also
     Cash Me Out). `api/staff/_routes/payroll.js` (`/api/staff/payroll`,
     through the staff router, no new function) and `api/_lib/stripe.js`
-    (plain REST, no SDK). The balance (`balanceOf`) is the booked value of
+    (plain REST, no SDK). The balance (`balanceOf`) was the booked value of
     the person's kept visits that have started, in their chair, less every
-    cash out paid, processing or still a manual request. A cash out locks
+    cash out paid, processing or still a manual request (until 2026-12-08:
+    see **What Cash Out may pay**, just below). A cash out locks
     the person's row, checks the balance and writes the row as
     `processing` before Stripe is called (two taps cannot spend it twice),
     sends a transfer to the account **stored on their login** (never one
@@ -2420,6 +2421,26 @@ Where it lives in the console (Task 12):
     `balanceOf`. Old manual requests still show, and the owner can still
     mark them paid. `tests/payroll.integration.test.js` runs every path
     against a stand-in Stripe, the race included.
+  - **What Cash Out may pay** (Chief, 2026-12-07, before `STRIPE_PAYOUTS`
+    goes on for anyone): only card tickets charged from go-live forward.
+    Go-live is `PAYOUTS_FROM` in Vercel, a timestamp with its offset
+    (`2026-12-10T00:00:00-05:00`); unset, or a bare date, and nothing is
+    payable (fails closed at $0). `payableSql` in visit-money.js is the one
+    rule, used by the balance (`balanceAt`, also the team-removal check),
+    the Cash Out list (`balanceRows`) and the owner's Staff pay figures:
+    a ticket's rows count when it was paid by card from go-live; a cash or
+    outside-card ticket the salon kept never adds (that money never went
+    through Stripe), and one the stylist kept still takes the salon's
+    share off (Luis's rule); pay the owner adds counts from go-live, and
+    its undo by the pay it undoes. Cash outs count against it only from
+    go-live (`from_ledger`). Booked visits are never a balance, whichever
+    way `TICKET_CHECKOUT` is set: Payroll always reads the ledger now, and
+    the booked-value path (`EARNED_FROM`) is gone. **The first cash out is
+    $1 at most** per person (`FIRST_CAP_CENTS`, `capCents` on the
+    balance): Cash Me Out pays $1, a larger Partial Cashout is refused
+    (`FIRST_CAP`), one still on its way holds the cap (`FIRST_PENDING`, so
+    two presses cannot each send $1), and it lifts once a cash out since
+    go-live is `paid`. `tests/payroll-payable.integration.test.js`.
   - **Email History is on Karen AI** (`#mailCard` under Chat and Call
     History); `/marketing/history` opens it there. Automations is the list
     only.
@@ -2465,7 +2486,9 @@ Where it lives in the console (Task 12):
       are kept.
     - **No hover on a team member**: the Team list's rows no longer lift,
       shade or show the pencil under the pointer; a click still opens them.
-    - **The Cash Out window says what the balance is made of**: earned from
+    - **The Cash Out window says what the balance is made of** (now the
+      ledger's list, `ledgerSummary`; the booked-value list below went on
+      2026-12-08): earned from
       N completed services, less already paid out and on its way, equals
       ready to cash out; then every service behind it, newest first, with
       its date, what it was (each line of a visit of several services),
