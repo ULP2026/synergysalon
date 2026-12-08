@@ -9,7 +9,7 @@
  * the block between its markers is replaced whole, and the one-line hook in
  * send() is added only where it is missing. Plain string operations only:
  * the pages' templates escape every `</` as `</`, and a RegExp written
- * to match that text matches something else (CLAUDE.md).
+ * to match that text matches something else (docs/app-notes.md).
  *
  * The adapter lives in each page's static head, never in its template: a
  * script inside the template never runs, and an export would drop it.
