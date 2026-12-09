@@ -2682,7 +2682,11 @@
   /* New appointment: one question at a time, each answer a card. */
   dialog.bw { max-width: 600px; padding: 0; overflow: hidden; }
   dialog.bw[open] { display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
-  .bw form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  /* Sized from their content and allowed to shrink, never from a zero basis:
+     flex: 1 in a window with only a max-height collapsed New appointment to
+     a thin line in Safari on a Mac (Sydaria, 2026-12-09), as it did the
+     ticket on an iPhone (2026-11-13). tests/dialog-flex-basis.test.js */
+  .bw form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   .bw-head { padding: 14px 22px 0; background: var(--peri-pale); border-bottom: 1px solid rgba(85, 96, 166, .16); }
   .bw-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; }
   .bw-back { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--periwinkle);
@@ -2696,7 +2700,7 @@
   .bw-bar { height: 4px; margin: 0 -22px; background: rgba(85, 96, 166, .14); }
   .bw-bar span { display: block; height: 100%; width: 20%; background: linear-gradient(90deg, var(--periwinkle), var(--indigo));
                  transition: width .35s var(--ease); }
-  .bw-body { flex: 1; min-height: 300px; overflow-y: auto; padding: 18px 22px 20px; }
+  .bw-body { flex: 1 1 auto; min-height: 300px; overflow-y: auto; padding: 18px 22px 20px; }
   .bw-q { margin: 0 0 14px; font-size: 1.05rem; font-weight: 650; color: var(--ink); }
   .bw-pane.fwd { animation: bw-fwd .28s var(--ease); }
   .bw-pane.bwd { animation: bw-bwd .28s var(--ease); }

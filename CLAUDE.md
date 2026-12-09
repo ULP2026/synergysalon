@@ -2797,6 +2797,13 @@ whose `src` is a `data:` URI, which is why `shopFrom()` only passes a logo
 through when it is `http(s)`. Declare the charset in the document itself
 and not only in the MIME headers, or apostrophes arrive as `â€™`.
 
+**Never grow a window's inside from a zero basis.** A dialog with only a
+max-height is as tall as its content, and in some Safari versions a part
+inside it with `flex: 1` (a 0 basis) makes that height zero: the ticket
+collapsed on an iPhone (2026-11-13) and New appointment to a thin white
+line on a Mac (2026-12-09), while Chrome and new WebKit drew both fine.
+Use `flex: 1 1 auto; min-height: 0`; `tests/dialog-flex-basis.test.js`.
+
 **A push to `main` has twice produced no deployment at all**, with Branch
 Tracking on and no failed build to show for it. Confirm what is live by
 fetching the page and counting something you changed, rather than trusting
