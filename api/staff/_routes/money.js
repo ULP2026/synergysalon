@@ -16,7 +16,10 @@
  *   PATCH  owner and admins only (canManageTeam): exactly one of {policy},
  *          {paySettings}, {stylist: slug, arrangement}, or {staff: id,
  *          arrangement} for a stylist added with their pay chosen who has no
- *          chair yet (`pendingPay` in GET, owner and admins). Hiding a control
+ *          chair yet (`pendingPay` in GET, owner and admins), or
+ *          {noShowFee: {stylist: slug, fee}}: that stylist's own no-show fee
+ *          from the policy card (2026-12-09), the same one they type beside
+ *          their prices. Hiding a control
  *          never kept anybody out of the API, so the server is the gate.
  *          Switching the policy ON is refused (409) while card charges are
  *          off: createBooking skips every covered stylist without Stripe,
@@ -49,7 +52,8 @@ import { cardDestination } from '../../_lib/card-codes.js';
 import { savedCardFor } from '../../_lib/card-hold.js';
 import { UUID, approveFee, decidingChairIds, getFee, listFees, waiveFee } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
-import { NOSHOW_CHAIRS_SQL } from '../../_lib/noshow-chairs.js';
+import { NOSHOW_CHAIRS_SQL, stylistLoginSql } from '../../_lib/noshow-chairs.js';
+import { readNoShowFee } from '../../_lib/noshow-fee.js';
 import {
   EMPTY_POLICY, arrangementFrom, paySettingsFrom, paySettingsPatch, policyFrom, policyPatch,
 } from '../../_lib/noshow-policy.js';
@@ -211,10 +215,42 @@ export default handler({
     const tenant = await tenantForUser(user);
     // One part per save: a body carrying two would save the first and drop
     // the second without a word.
-    const parts = ['policy', 'paySettings', 'stylist', 'staff'].filter((k) => body?.[k] !== undefined);
+    const parts = ['policy', 'paySettings', 'stylist', 'staff', 'noShowFee'].filter((k) => body?.[k] !== undefined);
     if (parts.length === 0) throw new HttpError(400, 'Nothing to save.');
     if (parts.length > 1) throw new HttpError(400, 'Save one thing at a time: the policy, the pay settings or one stylist.');
     await ensureSchema();
+
+    if (parts[0] === 'noShowFee') {
+      // The stylist's own fee (2026-12-09: the owner sets it from the policy
+      // card too). Written where the stylist's own box keeps it, their
+      // login's services.noShowFee, and copied onto the chair as roster.js
+      // does, so the two places always show one figure. A chair with no
+      // login has no fee (Luis via Chief, 2026-12-01).
+      const dollars = readNoShowFee(body.noShowFee?.fee);
+      const cents = dollars ? Math.round(dollars * 100) : null;
+      const slug = String(body.noShowFee?.stylist || '');
+      await transaction(async (db) => {
+        const { rows: [s] } = await db.query(
+          `SELECT s.id, s.name,
+                  (SELECT u.id FROM staff_users u
+                    WHERE u.tenant_id = s.tenant_id AND ${stylistLoginSql('s', 'u')}
+                    ORDER BY (u.id = s.staff_user_id) DESC NULLS LAST LIMIT 1) AS login
+             FROM stylists s
+            WHERE s.tenant_id = $1::uuid AND s.slug = $2::text AND s.active AND s.removed_at IS NULL
+            FOR UPDATE OF s`,
+          [tenant.id, slug],
+        );
+        if (!s) throw new HttpError(404, 'No such stylist.');
+        if (!s.login) throw new HttpError(409, `${s.name} needs a login before they can have a no-show fee.`, 'NO_LOGIN');
+        await db.query(
+          `UPDATE staff_users SET services = jsonb_set(coalesce(services, '{}'::jsonb), '{noShowFee}', $2::jsonb)
+            WHERE id = $1::uuid`,
+          [s.login, JSON.stringify(dollars)],
+        );
+        await db.query('UPDATE stylists SET noshow_fee_cents = $2::int WHERE id = $1', [s.id, cents]);
+      });
+      return json(res, 200, { ok: true, stylist: slug, feeCents: cents });
+    }
 
     if (parts[0] === 'policy') {
       const out = await transaction(async (db) => {

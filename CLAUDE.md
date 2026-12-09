@@ -716,7 +716,11 @@ Where it lives in the console (Task 12):
   which stylists. **There is no salon fee** (Luis via Chief, 2026-12-02):
   each stylist types their own No-show & late-cancel fee beside their
   prices (`services.noShowFee`, copied to `stylists.noshow_fee_cents`), and
-  $0 or empty is no fee, so no card is asked for with them. A stylist is
+  (since 2026-12-09, asked for by RJ, the owner and admins also set it from
+  the policy card, a $ box beside each stylist's name, saved with Save
+  policy as `PATCH /api/staff/money {noShowFee: {stylist, fee}}` into the
+  same `services.noShowFee` and the chair; one rule, `noshow-fee.js`; the
+  list is `.ns-pick`, since `.ns-list` is Home's pink no-show list), and $0 or empty is no fee, so no card is asked for with them. A stylist is
   covered only with a login and a fee of $0.50 or more (`policyFor`); a
   booking keeps the fee it agreed to (`agreedFrom`). The website's first
   available names no amount (`firstAvailableText`) and the desk and Karen

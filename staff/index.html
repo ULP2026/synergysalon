@@ -2966,8 +2966,12 @@
   .ns-who { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 0 0 12px; min-width: 0; }
   .ns-who legend { padding: 0 4px; font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
   .ns-who > .cof-radio { display: inline-flex; margin: 4px 16px 6px 0; }
-  .ns-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 14px; margin-top: 6px; }
-  .ns-list.off { opacity: .5; }
+  /* Not .ns-list: that is Home's "Is this a no-show?" list, which tinted this one pink. */
+  .ns-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px 14px; margin-top: 6px; }
+  .ns-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+  .ns-pick.off .cof-tick { opacity: .5; }
+  .ns-fee { flex: none; width: 112px; }
+  .ns-fee > input { padding-top: 7px; padding-bottom: 7px; }
   .ns-consent { border-radius: 12px; padding: 10px 12px; background: var(--raise); }
   .ns-consent small { display: block; font-size: var(--fs-xs); color: var(--muted); font-weight: 600; margin-bottom: 4px; }
   .ns-consent p { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
@@ -6337,7 +6341,7 @@ const I18N_ES = {
   'No-show?': '¿No se presentó?',
   'Is this a no-show?': '¿Es una ausencia?',
   'Not checked in yet, past the grace minutes. Mark a no-show if they did not come.': 'Aún sin registrar, pasados los minutos de gracia. Márcalo como ausencia si no vino.',
-  'There is no salon fee. Each stylist sets their own in their settings, and $0 or empty is none.': 'No hay tarifa del salón. Cada estilista pone la suya en su configuración; $0 o vacía es ninguna.',
+  "There is no salon fee. Each stylist's fee is beside their name, and they can also set it in their own settings. $0 or empty is none.": 'No hay tarifa del salón. La tarifa de cada estilista está junto a su nombre, y también puede ponerla en su configuración. $0 o vacía es ninguna.',
   'Only stylists with a login and a fee of their own are asked for a card.': 'Solo se pide tarjeta para las estilistas con cuenta y tarifa propia.',
   'Pick the stylist to use their card on file: each stylist sets their own fee. Or send a card link.': 'Elige la estilista para usar su tarjeta registrada: cada estilista pone su propia tarifa. O envía un enlace para la tarjeta.',
   'Each stylist sets their own no-show fee. Pick the stylist to use a card on file, or send a card link.': 'Cada estilista pone su propia tarifa por no presentarse. Elige la estilista para usar una tarjeta registrada, o envía un enlace para la tarjeta.',
@@ -8707,6 +8711,12 @@ async function renderMoneyCards() {
 
 // ── the no-show policy ──
 
+/** A chair's own no-show fee as its box shows it: dollars with cents, or empty for none. */
+function feeBoxValue(slug) {
+  const c = moneyCfg?.chairs?.[slug]?.fee;
+  return c ? (c / 100).toFixed(2) : '';
+}
+
 function policyForm() {
   const p = moneyCfg.policy || {};
   if (!moneyEdit) {
@@ -8714,6 +8724,8 @@ function policyForm() {
       on: p.on === true, windowHours: String(p.windowHours ?? ''),
       graceMin: String(p.graceMin ?? ''), every: p.stylists == null,
       stylists: (p.stylists || []).filter((x) => (moneyCfg.stylists || []).some((s) => s.slug === x)),
+      // Each stylist's own fee as the box shows it (2026-12-09).
+      fees: Object.fromEntries((moneyCfg.stylists || []).map((s) => [s.slug, feeBoxValue(s.slug)])),
     };
   }
   return moneyEdit;
@@ -8733,11 +8745,13 @@ function paintPolicyCard() {
     : `<p class="cof-off" id="nsOff">${p.on ? "Card charges are off, so the covered stylists can't be booked until they're back on." : "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists."}</p>`;
   const never = '<p class="cof-fine">A fee is never charged on its own: each one waits in Fees to review for a person to approve it.</p>';
   // No salon fee (Luis via Chief, 2026-12-02): each stylist's own, set beside
-  // their prices, and only those with one are covered.
-  const fees = `<p class="cof-hint">There is no salon fee. Each stylist sets their own in their settings, and $0 or empty is none.</p>
+  // their prices, and only those with one are covered. The owner sets it here
+  // too, beside each name (RJ, 2026-12-09): one fee, two places to change it.
+  const fees = `<p class="cof-hint">There is no salon fee. Each stylist's fee is beside their name, and they can also set it in their own settings. $0 or empty is none.</p>
     <p class="cof-hint">Only stylists with a login and a fee of their own are asked for a card.</p>`;
   if (!c.canEdit) {
-    const names = p.stylists == null ? null : people.filter((s) => p.stylists.includes(s.slug)).map((s) => s.name);
+    const named = (s) => (feeBoxValue(s.slug) ? `${s.name} ($${feeBoxValue(s.slug)})` : s.name);
+    const names = p.stylists == null ? null : people.filter((s) => p.stylists.includes(s.slug)).map(named);
     const row = (k, v) => `<div class="cof-kv"><span>${esc(k)}</span><b>${v}</b></div>`;
     host.innerHTML = `${head}${off}
       <div class="cof-kvs">
@@ -8765,8 +8779,15 @@ function paintPolicyCard() {
       <legend>Stylists covered</legend>
       <label class="cof-radio"><input type="radio" name="nsWho" value="every"${f.every ? ' checked' : ''}><span>Every stylist</span></label>
       <label class="cof-radio"><input type="radio" name="nsWho" value="some"${f.every ? '' : ' checked'}><span>Only these</span></label>
-      <div class="ns-list${f.every ? ' off' : ''}" id="nsList">${people.map((s) => `
-        <label class="cof-tick"><input type="checkbox" value="${esc(s.slug)}"${f.stylists.includes(s.slug) ? ' checked' : ''}${f.every ? ' disabled' : ''}><span>${esc(s.name)}</span></label>`).join('')
+      <div class="ns-pick${f.every ? ' off' : ''}" id="nsList">${people.map((s) => {
+        // No fee until a stylist has a login (Luis via Chief, 2026-12-01).
+        const shut = c.chairs?.[s.slug]?.login !== true;
+        return `<div class="ns-row">
+        <label class="cof-tick"><input type="checkbox" value="${esc(s.slug)}"${f.stylists.includes(s.slug) ? ' checked' : ''}${f.every ? ' disabled' : ''}><span>${esc(s.name)}</span></label>
+        <span class="cof-money ns-fee"${shut ? ' title="Needs a login first"' : ''}><i aria-hidden="true">$</i><input data-ns-fee="${esc(s.slug)}" inputmode="decimal" autocomplete="off"
+          value="${esc(f.fees[s.slug] ?? '')}" placeholder="${shut ? '—' : '0.00'}" aria-label="${esc(s.name)}'s no-show fee, in dollars${shut ? '. Needs a login first' : ''}"${shut ? ' disabled' : ''}></span>
+      </div>`;
+      }).join('')
         || '<p class="small muted">No stylists yet.</p>'}</div>
     </fieldset>
     ${fees}
@@ -8780,6 +8801,7 @@ $('nsCard').addEventListener('input', (e) => {
   const id = e.target.id;
   if (id === 'nsWindow') moneyEdit.windowHours = e.target.value;
   else if (id === 'nsGrace') moneyEdit.graceMin = e.target.value;
+  else if (e.target.dataset.nsFee) moneyEdit.fees[e.target.dataset.nsFee] = e.target.value;
   else return;
   note($('nsNote'), '');
 });
@@ -8791,7 +8813,7 @@ $('nsCard').addEventListener('change', (e) => {
     return;
   }
   if (e.target.closest('#nsList')) {
-    moneyEdit.stylists = [...$('nsList').querySelectorAll('input:checked')].map((x) => x.value);
+    moneyEdit.stylists = [...$('nsList').querySelectorAll('input[type="checkbox"]:checked')].map((x) => x.value);
     note($('nsNote'), '');
   }
 });
@@ -8806,13 +8828,25 @@ $('nsCard').addEventListener('click', async (e) => {
   if (!save || moneyBusy) return;
   const out = policyChanges(moneyCfg.policy, moneyEdit, (moneyCfg.stylists || []).map((s) => s.slug));
   if (out.error) { note($('nsNote'), out.error); return; }
-  if (!Object.keys(out.patch).length) { note($('nsNote'), 'Nothing has changed.', 'ok'); return; }
+  // A fee counts as changed only by its value: "25" and "25.00" are the same.
+  const asCents = (v) => (String(v ?? '').trim() === '' ? 0 : Math.round(Number(v) * 100));
+  const feesChanged = Object.entries(moneyEdit.fees || {})
+    .filter(([slug, v]) => asCents(v) !== asCents(feeBoxValue(slug)));
+  if (!Object.keys(out.patch).length && !feesChanged.length) { note($('nsNote'), 'Nothing has changed.', 'ok'); return; }
   moneyBusy = true;
   save.disabled = true;
   try {
-    const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ policy: out.patch }) });
-    moneyCfg.policy = r.policy;
-    moneyCfg.policyActive = r.policyActive;
+    for (const [slug, fee] of feesChanged) {
+      const name = (moneyCfg.stylists || []).find((s) => s.slug === slug)?.name || slug;
+      const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ noShowFee: { stylist: slug, fee: String(fee).trim() } }) })
+        .catch((err) => { if (err.message !== 'signed out') err.message = `${name}: ${err.message}`; throw err; });
+      moneyCfg.chairs = { ...(moneyCfg.chairs || {}), [slug]: { ...(moneyCfg.chairs?.[slug] || {}), fee: r.feeCents } };
+    }
+    if (Object.keys(out.patch).length) {
+      const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ policy: out.patch }) });
+      moneyCfg.policy = r.policy;
+      moneyCfg.policyActive = r.policyActive;
+    }
     moneyEdit = null;
     paintPolicyCard();
     note($('nsNote'), 'The no-show policy is saved.', 'ok');

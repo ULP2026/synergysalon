@@ -74,10 +74,13 @@ test('the policy save sends only what changed, and never a fee: there is no salo
     { error: 'Choose at least one stylist, or switch the policy off' });
   // Luis via Chief, 2026-12-02: no salon-wide fee, so none is ever sent.
   assert.deepEqual(policyChanges({ ...stored, feeCents: 2500 }, { ...form, fee: '30' }, known), { patch: {} });
-  assert.doesNotMatch(body('policyForm'), /fee/i);
+  // Each stylist's own fee sits on the card since 2026-12-09 (`fees`, by
+  // stylist), but the policy itself never carries a salon-wide one.
+  assert.doesNotMatch(body('policyForm'), /fees*:|feeCents/);
   assert.doesNotMatch(body('paintPolicyCard'), /id="nsFee"|feeCents/);
-  assert.ok(html.includes('There is no salon fee. Each stylist sets their own in their settings, and $0 or empty is none.'));
-  assert.ok(es('There is no salon fee. Each stylist sets their own in their settings, and $0 or empty is none.'));
+  const hint = "There is no salon fee. Each stylist's fee is beside their name, and they can also set it in their own settings. $0 or empty is none.";
+  assert.ok(html.includes(hint));
+  assert.ok(es(hint));
   assert.ok(html.includes('Only stylists with a login and a fee of their own are asked for a card.'));
   assert.ok(es('Only stylists with a login and a fee of their own are asked for a card.'));
 });

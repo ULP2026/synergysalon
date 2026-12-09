@@ -14,6 +14,7 @@ import { hoursFor, readHours, syncStylist } from '../../_lib/roster.js';
 import {
   HttpError, handler, json, readJson, requireEmail, requireString,
 } from '../../_lib/http.js';
+import { readNoShowFee } from '../../_lib/noshow-fee.js';
 import { MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from '../../_lib/password.js';
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
 import { googleStatus } from './calendars.js';
@@ -328,15 +329,9 @@ export function servicesFrom(value) {
   }
   out.notes = notes.trim().slice(0, 2000);
   // Their own no-show and late-cancel fee (Luis, 2026-12-01: "just like they
-  // set a price"), in dollars like the prices. $0 or empty is no fee, and
-  // then no card is asked for (Luis via Chief, 2026-12-02): there is no
-  // salon fee behind it. A fee is at least 50 cents, the smallest Stripe
-  // charges (noshow-policy.js), so a smaller one could never be charged.
-  const fee = src.noShowFee === '' || src.noShowFee == null ? null : Number(src.noShowFee);
-  if (fee != null && (!Number.isFinite(fee) || fee < 0 || (fee > 0 && fee < 0.5) || fee > 1000)) {
-    throw new HttpError(400, 'A no-show fee is $0 (none) or from $0.50 to $1,000.');
-  }
-  out.noShowFee = fee == null ? null : Math.round(fee * 100) / 100;
+  // set a price"), in dollars like the prices; the owner can also set it
+  // from the No-show policy card (money.js), by the same rule.
+  out.noShowFee = readNoShowFee(src.noShowFee);
   // Each service inside a kind (asked for 2026-11-02): whether this person
   // offers it, and how long it takes them. Keyed by the service's slug. A
   // service with no entry is offered whenever its kind is on, as before, so
