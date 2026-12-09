@@ -16113,6 +16113,21 @@ function kAskService() {
   }, `Which ${kind} service would they like? Tap one, or type its name.`, 'service');
 }
 
+/**
+ * Whether a reply keeps the visit as it is ("just cut", "only the men's
+ * cut", or the name of a service already on it) rather than adding to it.
+ * Sydaria, 2026-12-09: at "anything else, or just Men's Cut?", "just cut"
+ * was read as asking for another Cuts service, and "just the mens cut" was
+ * then not understood. Asking to add, naming a service not on the visit, or
+ * a kind it has none of ("just a gloss") is not "just this".
+ */
+function kJustThis(t, have, can) {
+  if (/\b(and|also|add|plus|another|more|too)\b/.test(t)) return false;
+  if (Object.keys(KAREN_KINDS).some((k) => KAREN_KINDS[k].test(t) && !have.some((s) => s.category === k))) return false;
+  if (kFindServices(t, can).length) return false;
+  return /^(just|only)\b/.test(t) || kFindServices(t, have).length > 0;
+}
+
 /** Anything else in the same visit, for one stylist end to end. */
 function kAskExtras() {
   const can = kCombinable();
@@ -16128,6 +16143,8 @@ function kAskExtras() {
     if (list.length > 1) {
       kSay(`<p>And which ${esc(bookKindLabel(k).toLowerCase())} service with it?</p>`);
       kAsk(list.map((s) => ({ label: `${s.name} · ${kMins(s.durationMin)}`, say: s.name, run: () => { karen.extras.push(s); kNext(); } })), (t) => {
+        // "Just the men's cut": the one already on the visit, nothing added.
+        if (kJustThis(t, kAll(), can)) { karen.pendingKinds = []; karen.extrasAsked = true; kNext(); return true; }
         const s = kFindService(t, list);
         if (!s) return false;
         karen.extras.push(s);
@@ -16148,6 +16165,8 @@ function kAskExtras() {
     { label: first ? `Just ${karen.svc.name}` : "No, that's everything", solid: true, run: done },
     ...can.slice(0, 10).map((s) => ({ label: `+ ${s.name}`, say: `Add ${s.name}`, run: () => { karen.extras.push(s); kNext(); } })),
   ], (t) => {
+    // Before any service or kind is read: "just cut" is the visit as it is.
+    if (kJustThis(t, kAll(), can)) { done(); return true; }
     const found = kFindServices(t, can);
     if (found.length) { kTake(found); kNext(); return true; }
     const ks = kFindKinds(t, can);

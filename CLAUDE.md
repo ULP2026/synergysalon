@@ -984,7 +984,10 @@ Where it lives in the console (Task 12):
     read a reply (`KAREN_FIXES`: "thatsall", "nevermind", "tmrw",
     misspelt weekdays, "yea", "cancle", "appt", "womens"), and `kNear`/
     `kClose` let a one-letter slip in a service or first name match when
-    it points at one thing. A reply the step still cannot place, while her
+    it points at one thing.
+    A reply that keeps the visit as it is ("just cut", "only the men's cut")
+    ends "anything else?" before any service or kind is read (`kJustThis`,
+    2026-12-09: "just cut" had been taken as another Cuts service). A reply the step still cannot place, while her
     AI is on, goes to `kInterpret`: POST `/api/staff/karen {interpret}`
     (`interpretReply`, Haiku) answers which of the step's chips it means,
     and that chip runs as if tapped; "other" goes to her as a message.
