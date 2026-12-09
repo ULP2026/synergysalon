@@ -125,6 +125,17 @@ export brings the JPEGs back: after one, `grep -l "2b1e0a12\|82e0ffb4" *.html`
 should find nothing. The old files stay in `assets/` because
 `api/_lib/stylist-photos.js` serves the portraits to the console.
 
+**Safari and the structured data** (2026-12-09, seen live on a call: a red
+"[bundle] TypeError ... r["@context"].toLowerCase" bar at the foot of the
+home page in Safari, extensions off). Safari reads every
+`application/ld+json` block itself and fails on one holding an array
+(WebKit bug 255764); the bundle's error sink then printed that on the page
+for every visitor. Each block on the nine pages is now one object with its
+own `@context` (static head and template; Riverview and its copies already
+used `@graph` in their heads), and the sink shows its bar only on a local
+or `*.vercel.app` address (a visitor's console still gets a warning). An
+export brings both back: `node --test tests/jsonld-safari.test.js`.
+
 Exports also reference files by their name in the design tool
 (`uploads/images/x-team-dina.webp`, `Color Services.html`). None of those are
 published. Repoint them at `/assets/<uuid>` or the real routes, and check every
