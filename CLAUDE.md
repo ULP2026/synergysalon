@@ -946,6 +946,18 @@ Where it lives in the console (Task 12):
   split. Payment is "Not recorded" and there are no transactions: nothing
   records payments until Stripe. Check in, no-show, cancel, done, reopen
   and delete stay on it. Staff move a visit by dragging it (below).
+- **Talking to Karen** (asked for 2026-12-09, RJ). A microphone button sits
+  between Ask Karen's message box and Send (`#karenMic`), shown only where
+  the browser has speech recognition (`KAREN_REC`: Chrome, Edge, Safari;
+  Firefox has none, so no button). `kListen` writes what is heard into the
+  box as it is said, in the page's language (`LOCALE`), and on a pause or a
+  second press sends it through the form (`kVoiceSend`), so speech takes the
+  typed road: the same rules, proposals and Confirm, and nothing new on the
+  server. Silence sends nothing; closing Karen cancels what was half said;
+  a refused or missing microphone is said in her own words. The browser
+  sends the sound to its maker (Google for Chrome and Edge, Apple for
+  Safari) to be written down, as every site's voice typing does.
+  `tests/karen-voice.test.js`.
 - **Karen gets things done, and reads typos** (asked for 2026-11-14, from
   screenshots of Dina's chat: "Thatsall" got "I'm not sure what you mean",
   and "block off my book on November 26th, 27th and 28th" got "I can't add

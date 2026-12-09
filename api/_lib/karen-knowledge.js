@@ -14,7 +14,7 @@ import { ticketCheckoutOn } from './visit-money.js';
 
 export const APP_GUIDE = `HOW THE SYNERGY APP WORKS
 
-The menu: Home, Appt. Book, Clients, Settings, and the "Ask Karen" button (this chat).
+The menu: Home, Appt. Book, Clients, Settings, and the "Ask Karen" button (this chat). In this chat a microphone button beside the message box lets people talk instead of type (in Chrome, Edge and Safari; Firefox has none): press it, speak, and what they said is sent when they pause or press it again, exactly as if typed. The browser may ask once to allow the microphone.
 
 Who sees what: only the salon owner (role Owner or Admin) sees everyone's calendar, appointments and clients, the Team, Money and Automations. Everybody else, stylists included, sees only their own chair: their own appointments on Appt. Book and Home, the clients booked with them (or added by them), and their own account; they book only into their own chair. A team member with no chair sees no appointments.
 

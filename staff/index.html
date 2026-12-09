@@ -2631,10 +2631,19 @@
              background: var(--periwinkle); color: #fff; cursor: pointer; }
   .kd-send:hover { background: var(--indigo); }
   .kd-send .ic { width: 18px; height: 18px; }
+  /* The microphone: quiet until pressed, then red and breathing while Karen
+     listens, so it is plain that the room is being heard. */
+  .kd-mic { flex: none; width: 38px; height: 38px; margin-bottom: 1px; display: grid; place-items: center; border: 1px solid var(--line-2);
+            border-radius: 50%; background: var(--card); color: var(--ink); cursor: pointer; transition: color var(--t) var(--ease), border-color var(--t) var(--ease); }
+  .kd-mic:hover { color: var(--periwinkle); border-color: var(--periwinkle); }
+  .kd-mic:focus-visible { outline: 2px solid var(--periwinkle); outline-offset: 2px; }
+  .kd-mic .ic { width: 18px; height: 18px; }
+  .kd-mic.on, .kd-mic.on:hover { background: #d93a3a; border-color: #d93a3a; color: #fff; animation: kdMic 1.4s ease-in-out infinite; }
+  @keyframes kdMic { 0%, 100% { box-shadow: 0 0 0 0 rgba(217, 58, 58, .45); } 50% { box-shadow: 0 0 0 7px rgba(217, 58, 58, 0); } }
   @media (max-width: 520px) {
     dialog.kd { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; }
   }
-  @media (prefers-reduced-motion: reduce) { .kd-msg, .kd-chip, dialog.kd, .kd-head, dialog.kd[open]::backdrop { animation: none; } .kd-typing i { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .kd-msg, .kd-chip, dialog.kd, .kd-head, dialog.kd[open]::backdrop, .kd-mic.on { animation: none; } .kd-typing i { animation: none; } }
 
   .ka-sec h3 { margin: 6px 0 12px; font-size: var(--fs-sm); font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   .ka-num { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px;
@@ -5290,6 +5299,10 @@
          Shift+Enter starts a new line; 1,000 characters is what the server
          reads of a question (karen.js). -->
     <textarea id="karenText" rows="1" placeholder="Type a message…" aria-label="Message Karen" maxlength="1000"></textarea>
+    <!-- Voice (2026-12-09): shown only where the browser can listen (Chrome,
+         Edge, Safari; not Firefox), so nobody presses a button that cannot
+         work. What is said is sent as if typed (kListen). -->
+    <button type="button" class="kd-mic" id="karenMic" title="Talk to Karen" aria-label="Talk to Karen" aria-pressed="false" hidden><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg></button>
     <button class="kd-send" aria-label="Send"><svg class="ic"><use href="#i-send"/></svg></button>
   </form>
   <!-- Said where it happens, so nobody is surprised (2026-10-31). -->
@@ -6271,6 +6284,11 @@ const I18N_ES = {
   // Karen
   'Karen': 'Karen', 'Booking Assistant · Online': 'Asistente de citas · En línea', 'Start over': 'Empezar de nuevo',
   'Type a message…': 'Escribe un mensaje…', 'Message Karen': 'Escribir a Karen',
+  'Talk to Karen': 'Hablar con Karen', 'Stop listening': 'Dejar de escuchar', 'Listening…': 'Escuchando…',
+  "Your browser isn't letting me use the microphone. Allow it for this site in the browser's settings, or type instead.": 'Tu navegador no me deja usar el micrófono. Permítelo para este sitio en la configuración del navegador, o escribe.',
+  "I couldn't find a microphone on this device. You can type instead.": 'No encontré un micrófono en este dispositivo. Puedes escribir.',
+  'Voice needs an internet connection. You can type instead.': 'La voz necesita conexión a internet. Puedes escribir.',
+  "I didn't catch that. Tap the microphone and try again, or type it.": 'No te entendí. Toca el micrófono e inténtalo de nuevo, o escríbelo.',
   'Help me book an appointment': 'Ayúdame a reservar una cita', 'Who can I book with?': '¿Con quién puedo reservar?',
   'Help me book': 'Ayúdame a reservar', 'Book another': 'Reservar otra',
   'Chats with Karen are saved for the salon owner to review.': 'Los chats con Karen se guardan para que la dueña del salón los revise.',
@@ -15518,6 +15536,88 @@ $('karenText').addEventListener('input', kFit);
 $('karenText').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('karenForm').requestSubmit(); }
 });
+
+/**
+ * Talking to Karen (asked for 2026-12-09). The browser's own speech
+ * recognition writes what is heard into the box as it is said, and when the
+ * person stops (a pause, or the button pressed again) it is sent through the
+ * form, so a spoken "book a men's cut Friday at 2" takes exactly the road a
+ * typed one does: the same rules, the same proposals, the same Confirm.
+ * Nothing new reaches the server. The browser sends the sound to its own
+ * maker to be written down (Google for Chrome and Edge, Apple for Safari),
+ * as every website's voice typing does; the words then come here as text.
+ *
+ * Silence sends nothing; closing Karen mid-sentence sends nothing (cancel).
+ */
+function kListen(Rec, lang, { show, send, fail, end }) {
+  const r = new Rec();
+  r.lang = lang;
+  r.interimResults = true;
+  r.continuous = false;
+  r.maxAlternatives = 1;
+  let said = '';
+  let dropped = false;
+  r.onresult = (e) => {
+    let text = '';
+    for (let i = 0; i < e.results.length; i += 1) text += e.results[i][0].transcript;
+    said = text.replace(/\s+/g, ' ').trim();
+    show(said);
+  };
+  r.onerror = (e) => {
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    said = '';
+    fail(e.error === 'not-allowed' || e.error === 'service-not-allowed'
+      ? "Your browser isn't letting me use the microphone. Allow it for this site in the browser's settings, or type instead."
+      : e.error === 'audio-capture' ? "I couldn't find a microphone on this device. You can type instead."
+        : e.error === 'network' ? 'Voice needs an internet connection. You can type instead.'
+          : "I didn't catch that. Tap the microphone and try again, or type it.");
+  };
+  r.onend = () => {
+    end();
+    if (said && !dropped) send(said);
+    said = '';
+  };
+  r.start();
+  return { stop: () => r.stop(), cancel: () => { dropped = true; r.abort(); } };
+}
+const KAREN_REC = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+let karenHear = null;
+/** What was heard goes as a typed message: the form is the one road in. */
+function kVoiceSend(text) {
+  $('karenText').value = text;
+  kFit();
+  $('karenForm').requestSubmit();
+}
+function kMicPaint(on) {
+  const b = $('karenMic');
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  const label = on ? 'Stop listening' : 'Talk to Karen';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  $('karenText').placeholder = on ? 'Listening…' : 'Type a message…';
+}
+if (KAREN_REC) {
+  $('karenMic').hidden = false;
+  $('karenMic').onclick = () => {
+    if (karenHear) { karenHear.stop(); return; }
+    kMicPaint(true);
+    try {
+      karenHear = kListen(KAREN_REC, LOCALE, {
+        show: (t) => { $('karenText').value = t; kFit(); },
+        send: kVoiceSend,
+        fail: (words) => { kSay(esc(words)); },
+        end: () => { karenHear = null; kMicPaint(false); },
+      });
+    } catch {
+      // A second start while the browser is still closing the last one.
+      karenHear = null;
+      kMicPaint(false);
+    }
+  };
+  // Closing Karen stops her listening, and what was half said is not sent.
+  $('karenDlg').addEventListener('close', () => { karenHear?.cancel(); });
+}
 $('karenForm').onsubmit = (e) => {
   e.preventDefault();
   const raw = $('karenText').value.trim();
