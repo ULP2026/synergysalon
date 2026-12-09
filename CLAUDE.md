@@ -2103,6 +2103,15 @@ Where it lives in the console (Task 12):
   set by the owner, and the phone box formats with `phoneAsTyped` (it used
   `usPhone` on every keystroke, which put the caret at the end and a
   deleted bracket straight back).
+  **How you get paid** (asked for 2026-12-09, optional): after the
+  calendar, a step to connect their own Stripe for Payroll, shown only
+  while payouts are on (`obStepsFor`; Payroll's GET says so). Connect is
+  Payroll's own `{action: 'connect'}`; `/api/staff/payroll` lets somebody
+  still setting up do that and read their Stripe state, nothing else
+  (`ONBOARDING` for a cash out). The step (`payout`) is saved before
+  Stripe's pages, so coming back resumes setup on it; Skip for now goes
+  on, and the review says it is in Settings, Money any time.
+  `tests/onboarding-payroll.integration.test.js`, `onboarding-payroll-ui.test.js`.
   **Hours take up to three time slots a day** everywhere the control is
   (onboarding, My Settings, Team): "Add hours", a remove button, and a
   message on the day for an empty, backwards or overlapping slot

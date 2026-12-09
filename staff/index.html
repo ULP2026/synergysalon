@@ -18232,7 +18232,7 @@ function inviteKarenSay(text) {
 /** A setup step's name, read through a function so callers above the onboarding code can use it. */
 function setupStepName(k) {
   return { details: 'About you', services: 'Services & Pricing', hours: 'Hours & Availability',
-    calendar: 'Connect your calendar', review: 'Review & Finish' }[k] || null;
+    calendar: 'Connect your calendar', payout: 'How you get paid', review: 'Review & Finish' }[k] || null;
 }
 function showInviteLink(name, invite, role = '') {
   if (!invite) { toast(`${name} has been invited.`); return; }
@@ -20176,12 +20176,21 @@ async function showInvite(token) {
 // account is the record and the copy only fills what it does not have.
 // Finishing ({finishOnboarding: true}) is refused by the server until a
 // stylist has a mobile number, a service and some hours (profile.js).
-let ob = { step: 0, steps: [], prof: null, avatar: null, furthest: 0 };
+let ob = { step: 0, steps: [], prof: null, avatar: null, furthest: 0, pay: {} };
 const OB_STEP_NAMES = {
   details: 'About you', services: 'Services & Pricing', hours: 'Hours & Availability',
-  calendar: 'Connect your calendar', review: 'Review & Finish',
+  calendar: 'Connect your calendar', payout: 'How you get paid', review: 'Review & Finish',
 };
-const OB_PATH_NAMES = { ...OB_STEP_NAMES, calendar: 'Calendar (optional)' };
+const OB_PATH_NAMES = { ...OB_STEP_NAMES, calendar: 'Calendar (optional)', payout: 'Payroll (optional)' };
+/**
+ * The steps, in order. "How you get paid" (asked for 2026-12-09, optional,
+ * after the calendar) connects their own Stripe for Payroll, and is there
+ * only while payouts are switched on for the salon: otherwise Payroll's
+ * connect refuses, and there is nothing to connect to.
+ */
+function obStepsFor(stylist, payouts) {
+  return [...(stylist ? ['details', 'services', 'hours'] : ['details']), 'calendar', ...(payouts ? ['payout'] : []), 'review'];
+}
 const obIsStylist = () => ob.prof?.role === 'stylist';
 /** A photo of their own, uploaded and cropped: a data: URI, not a drawn default or an avatar file. */
 const OB_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -20212,7 +20221,9 @@ async function showOnboarding() {
   } catch (err) { if (err.message !== 'signed out') note($('obNote'), err.message); return; }
   // Their own account only; the owner and admins are never here.
   if (!ob.prof.onboarding) { location.reload(); return; }
-  ob.steps = obIsStylist() ? ['details', 'services', 'hours', 'calendar', 'review'] : ['details', 'calendar', 'review'];
+  // Payroll answers somebody setting up with their own Stripe state only.
+  ob.pay = await api('/api/staff/payroll').then((r) => r.stripe || {}).catch(() => ({}));
+  ob.steps = obStepsFor(obIsStylist(), Boolean(ob.pay.configured));
   ob.avatar = ob.prof.avatar || null;
   const kept = obBackupRead();
   if (kept) for (const k of ['name', 'email', 'phone']) if (!ob.prof[k] && kept[k]) ob.prof[k] = kept[k];
@@ -20347,6 +20358,12 @@ function obGuide() {
         tip: miss.length ? `One thing first: ${miss[0].msg}` : 'Have a look over everything. Tap Edit beside anything to change it.' },
     ];
   }
+  if (step === 'payout') {
+    return [
+      { key: 'stripe', label: 'Connect Stripe', opt: true, suggest: true, done: Boolean(ob.pay.connected), el: f.querySelector('[data-ob-stripe]'),
+        tip: "Tap Connect Stripe. Stripe asks for your details and the bank account your pay goes to, then sends you back here." },
+    ];
+  }
   const g = p.google || {};
   return [
     { key: 'google', label: 'Connect Google Calendar', opt: true, suggest: true, done: Boolean(g.connected), el: f.querySelector('[data-ob-google]'),
@@ -20370,6 +20387,9 @@ function obIntro() {
     return "When can guests book you? Switch on the days you work and set your hours. You can change them any time in My Settings, and the owner sees them too.";
   }
   if (step === 'review') return "Nearly done! Here's everything you told me. Tap Edit beside anything to change it, then Finish.";
+  if (step === 'payout') {
+    return "How do you get paid? Connect your own Stripe account and your cash outs go straight to your bank. Not now? Tap Skip for now; it's in Settings, Money any time.";
+  }
   return "Connect your Google Calendar and your salon bookings show up there too. It takes a minute. Not now? Tap Skip for now; it's in My Settings any time.";
 }
 let obAllDone = false;
@@ -20493,6 +20513,12 @@ function obReviewHtml() {
   html += sec('calendar', 'Calendar', g.connected
     ? `<span class="ob-rv-ok">${ic('check')}Google Calendar connected${g.account ? ` as ${esc(g.account)}` : ''}</span>`
     : none('Not connected. That is fine: you can connect it later in My Settings.'));
+  if (ob.steps.includes('payout')) {
+    const pay = ob.pay || {};
+    html += sec('payout', 'How you get paid', pay.connected
+      ? `<span class="ob-rv-ok">${ic('check')}Stripe connected${pay.bank ? `: paid to ${esc(pay.bank)}` : ''}</span>`
+      : none('Not connected. That is fine: you can connect it later in Settings, Money.'));
+  }
   return html;
 }
 
@@ -20516,9 +20542,11 @@ function obPaint() {
   const back = ob.step ? '<button type="button" class="btn quiet" data-ob-back>Back</button>' : '';
   const tip = `<div class="ob-tip" id="obTip" hidden><img src="${KAREN_PIC}" alt=""><span></span></div>`;
   const g = p.google || {};
-  const label = step === 'review' ? 'Finish' : step === 'calendar' && !g.connected ? 'Skip for now' : 'Continue';
+  const pay = ob.pay || {};
+  const skip = (step === 'calendar' && !g.connected) || (step === 'payout' && !pay.connected);
+  const label = step === 'review' ? 'Finish' : skip ? 'Skip for now' : 'Continue';
   const acts = `${tip}
-      <div class="ob-acts">${back}<button class="btn${step === 'calendar' && !g.connected ? ' ob-skip' : ''}">${label}</button></div>
+      <div class="ob-acts">${back}<button class="btn${skip ? ' ob-skip' : ''}">${label}</button></div>
       <div class="ob-foot"><span class="ob-saved" id="obSaved" aria-live="polite"></span>
         ${step === 'review' ? '' : '<button type="button" class="ob-later" data-ob-later>Save &amp; continue later</button>'}</div>`;
   $('obTitle').textContent = OB_STEP_NAMES[step];
@@ -20581,6 +20609,23 @@ function obPaint() {
         ${g.connected ? `<p class="ob-gcal-p">Your salon bookings now go into your Google Calendar, and guests can't book you when you're busy.</p>
           <span class="btn gcal-ok" role="status">${ic('check')}Connected</span>` : `
         <button type="button" class="btn ob-gcal-go" data-ob-google>Connect Google Calendar</button>`}
+      </div>
+      ${acts}`;
+  } else if (step === 'payout') {
+    // Laid out as the calendar's card, with Stripe's mark. Connected means
+    // Stripe has their details; "ready" is when it can pay them (a bank
+    // checked), which can take Stripe a little while.
+    const status = !pay.connected ? 'Optional · takes about five minutes'
+      : pay.ready ? `Connected${pay.bank ? ` · paid to ${esc(pay.bank)}` : ''}` : 'Connected · Stripe is still checking your details';
+    $('obForm').innerHTML = `
+      <div class="ob-gcal${pay.connected ? ' on' : ''}">
+        <div class="ob-gcal-top">
+          <span class="ob-gcal-logo">${STRIPE_LOGO}</span>
+          <div class="ob-gcal-t"><b>Stripe</b><span id="obPay">${status}</span></div>
+        </div>
+        <p class="ob-gcal-p">Your cash outs from Payroll go to your own bank through Stripe. Stripe asks for your details and your bank account, then sends you back here.</p>
+        ${step === 'payout' && !pay.connected ? '<button type="button" class="btn ob-gcal-go" data-ob-stripe>Connect Stripe</button>'
+          : `<span class="btn gcal-ok" role="status">${ic('check')}Connected</span>`}
       </div>
       ${acts}`;
   } else {
@@ -20862,6 +20907,24 @@ $('obForm').addEventListener('click', (e) => {
     if (e.target.closest('.switch, [data-hr-del], [data-hr-add], .svc-tick')) obQueueSave();
     return;
   }
+  const st = e.target.closest('[data-ob-stripe]');
+  if (st) {
+    // Off to Stripe's own pages in this tab: the step is saved first, so
+    // coming back (payroll.js returns them to the app) resumes setup here.
+    st.disabled = true;
+    (async () => {
+      try {
+        await obFlush();
+        await api('/api/staff/profile', { method: 'PATCH', body: JSON.stringify({ onboardingStep: 'payout' }) });
+        const { url } = await api('/api/staff/payroll', { method: 'POST', body: JSON.stringify({ action: 'connect' }) });
+        location.assign(url);
+      } catch (err) {
+        st.disabled = false;
+        if (err.message !== 'signed out') { note($('obNote'), err.message); obSays(err.message); }
+      }
+    })();
+    return;
+  }
   const g = e.target.closest('[data-ob-google]');
   if (g) {
     connectGoogle(g);
@@ -20905,7 +20968,7 @@ $('obForm').addEventListener('focusin', (e) => {
   const f = e.target;
   const key = f.name || (f.dataset.it === 'price' ? 'price' : f.dataset.it === 'duration' ? 'minutes' : null)
     || (f.type === 'time' ? 'times' : f.closest('#memberHours .switch') ? 'days' : null)
-    || (f.closest('.ob-pic') ? 'pic' : f.closest('[data-ob-google]') ? 'google' : null);
+    || (f.closest('.ob-pic') ? 'pic' : f.closest('[data-ob-google]') ? 'google' : f.closest('[data-ob-stripe]') ? 'stripe' : null);
   if (!key || key === obFocusKey) return;
   obFocusKey = key;
   obRefresh({ speak: true });

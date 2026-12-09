@@ -115,7 +115,9 @@ export function needsOnboarding(user) {
  *
  * Somebody who has not finished onboarding is refused everything except the
  * few endpoints that pass `{ onboarding: true }`: who they are (me), their
- * own account (profile) and their own calendar connection (calendars). The
+ * own account (profile), their own calendar connection (calendars) and
+ * connecting their own Stripe for Payroll (payroll, which lets them do
+ * nothing else). The
  * console shows them only the setup screen, but hiding the app is not what
  * keeps them out of it: this is.
  */

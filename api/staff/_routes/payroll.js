@@ -6,6 +6,12 @@
  * POST /api/staff/payroll {action: 'connect'}: a Stripe onboarding link for
  *      their own Express account (made on the first connect).
  * POST /api/staff/payroll {action: 'dashboard'}: a link into it.
+ *
+ * Somebody still setting up their account may connect too (onboarding's
+ * optional "How you get paid" step, asked for 2026-12-09): GET answers them
+ * with their Stripe state alone, and 'connect' is the one action they may
+ * take. Everything else waits until they finish, as every other endpoint
+ * makes them wait (ONBOARDING).
  * POST /api/staff/payroll {action: 'cashout', amount?}: pay out the whole
  *      balance, or `amount` dollars of it (Partial Cashout), by Stripe.
  *
@@ -45,7 +51,7 @@
  *   POST {action: 'staff-pay', staffId, amountCents, note, requestId}
  *   POST {action: 'staff-pay-undo', entryId}   (the owner and admins)
  */
-import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, needsOnboarding, requireStaff } from '../../_lib/auth.js';
 import { query, transaction } from '../../_lib/db.js';
 import { approveRefusal, decidingChairIds } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
@@ -267,7 +273,9 @@ async function settleStuck(user) {
 
 export default handler({
   async GET(req, res) {
-    const user = await requireStaff(req);
+    const user = await requireStaff(req, null, { onboarding: true });
+    // Setting up: only whether their own Stripe is connected, for the step.
+    if (needsOnboarding(user)) return json(res, 200, { stripe: await stripeOf((await storedAccount(user)).acct) });
     await settleStuck(user);
     if (ticketCheckoutOn()) await catchUpChairs(user);
     const { acct } = await storedAccount(user);
@@ -293,10 +301,13 @@ export default handler({
 
   async POST(req, res) {
     assertSameOrigin(req);
-    const user = await requireStaff(req);
+    const user = await requireStaff(req, null, { onboarding: true });
     const tenant = await tenantForUser(user);
     const body = await readJson(req);
     const action = String(body.action || '');
+    if (needsOnboarding(user) && action !== 'connect') {
+      throw new HttpError(403, 'Finish setting up your account first.', 'ONBOARDING');
+    }
 
     if (action === 'connect') {
       if (!payoutsOn()) throw new HttpError(503, 'Payouts are not switched on for the salon yet.', 'NOT_CONFIGURED');

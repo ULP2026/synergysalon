@@ -420,7 +420,7 @@ export function welcomeContent({ name, email, link, appUrl, expiresDays, invited
 export const INVITE_REMINDER_KIND = 'team_invite_reminder';
 export const SETUP_STEP_NAMES = {
   details: 'About you', services: 'Services & Pricing', hours: 'Hours & Availability',
-  calendar: 'Connect your calendar', review: 'Review & Finish',
+  calendar: 'Connect your calendar', payout: 'How you get paid', review: 'Review & Finish',
 };
 export function reminderContent({ name, email, link, appUrl, expiresDays, stage = 'invite', step = null }, shop) {
   const first = String(name || '').trim().split(/\s+/)[0] || 'there';

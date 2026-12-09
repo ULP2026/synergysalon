@@ -158,7 +158,8 @@ function priceFrom(v) {
 }
 
 /** The onboarding steps, in order; the one somebody is on is kept (044). */
-export const ONBOARDING_STEPS = ['details', 'services', 'hours', 'calendar', 'review'];
+// 'payout' is the optional "How you get paid" step (2026-12-09).
+export const ONBOARDING_STEPS = ['details', 'services', 'hours', 'calendar', 'payout', 'review'];
 
 /**
  * A stylist's own services (asked for 2026-11-04), cleaned: a name, which
