@@ -20286,6 +20286,16 @@ const obIsStylist = () => ob.prof?.role === 'stylist';
 /** A photo of their own, uploaded and cropped: a data: URI, not a drawn default or an avatar file. */
 const OB_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const obHasPhoto = () => String(ob.avatar || '').startsWith('data:');
+/**
+ * The face in setup until they upload a photo (asked for 2026-12-09): a
+ * plain head and shoulders, not one of the 3D emoji people. The invite saves
+ * an emoji face drawn from the name (charAvatar), so this replaces it here
+ * and is what setup saves, or the face would change again once setup ends.
+ */
+const OB_AVATAR = '/assets/avatars/person.png';
+function obPic() {
+  return obHasPhoto() ? ob.avatar : OB_AVATAR;
+}
 
 /** This browser's copy of About you and the step, keyed by who is signed in. */
 const obKey = () => `ss-ob-${String(me?.user?.email || '').toLowerCase()}`;
@@ -20541,7 +20551,7 @@ function obReviewHtml() {
       ${body}</section>`;
   const row = (k, v, bad) => `<div class="ob-rv-r${bad ? ' miss' : ''}"><dt>${esc(k)}</dt><dd>${v}</dd></div>`;
   const none = (t, bad) => `<span class="ob-rv-none${bad ? ' miss' : ''}">${esc(t)}</span>`;
-  const pic = ob.avatar || charAvatar(p.name || p.email || 'new');
+  const pic = obPic();
   let html = sec('details', 'About you', `<div class="ob-rv-me"><img src="${esc(pic)}" alt=""><dl>
       ${row('Name', p.name ? esc(p.name) : 'Missing', missing('your name'))}
       ${row('Email', p.email ? esc(p.email) : 'Missing', missing('email'))}
@@ -20625,8 +20635,8 @@ function obPaint() {
   if (step === 'details') {
     // Their own photo, uploaded and cropped (2026-11-04: the avatars were
     // taken out of setup on request). The circle shows the drawn default
-    // until they upload one.
-    const pic = ob.avatar || charAvatar(p.name || p.email || 'new');
+    // until they upload one (OB_AVATAR, a plain head and shoulders).
+    const pic = obPic();
     $('obForm').innerHTML = `
       <div class="ob-pic"><button type="button" class="ob-face" data-ob-pic="upload" aria-label="Upload your photo"><img class="ob-face-img" id="obPic" src="${esc(pic)}" alt=""><span class="ob-face-cam" aria-hidden="true"><svg class="ic"><use href="#i-camera"/></svg></span></button>
         <div><span class="small muted">Your profile photo (optional)</span>
@@ -20729,7 +20739,7 @@ function obPayload(strict) {
     if (OB_EMAIL.test(email) && email.toLowerCase() !== String(ob.prof.email || '').toLowerCase()) body.email = email;
     if (phoneOk) body.phone = phone;
     // The picture only when it changed: it can be most of a request.
-    const avatar = ob.avatar || (strict ? charAvatar(name) : null);
+    const avatar = obHasPhoto() ? ob.avatar : (strict ? OB_AVATAR : null);
     if (avatar && avatar !== ob.prof.avatar) body.avatar = avatar;
     return { errs, body: errs.length ? null : body };
   }
@@ -20980,7 +20990,6 @@ $('obForm').addEventListener('input', (e) => {
   // alone (phoneAsTyped): formatting the whole value on every keystroke put
   // the caret at the end and put a deleted bracket straight back.
   if (e.target.name === 'phone') phoneAsTyped(e);
-  if (e.target.name === 'name' && !ob.avatar) $('obPic').src = charAvatar(e.target.value || 'new');
   if (e.target.getAttribute('aria-invalid') && !e.target.dataset.of) {
     e.target.removeAttribute('aria-invalid');
     const host = e.target.closest('#obForm > label');

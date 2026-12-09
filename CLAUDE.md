@@ -2190,6 +2190,12 @@ Where it lives in the console (Task 12):
   with no chair (front desk) sees no appointments at all: that is what the
   salon asked for, and the place to change it is `seesAll`.
   `tests/onboarding-access.integration.test.js` drives the real endpoints.
+- **A plain face in setup** (asked for 2026-12-09, RJ). Setup shows and
+  saves `assets/avatars/person.png` (`OB_AVATAR`, `obPic`), a plain
+  periwinkle head and shoulders, until a photo is uploaded; it replaces the
+  emoji face the invite drew (`charAvatar`), so the face does not change
+  again when setup ends. Everywhere else keeps the emoji defaults.
+  `tests/onboarding-avatar.test.js`.
 - **Inviting a team member, led by Karen** (asked for 2026-11-04).
   Add Team Member opens its own small form (`#invNewDlg`,
   `openInviteNew`): Name, Phone number, Email, Role and **Send
