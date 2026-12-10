@@ -48,3 +48,20 @@ test('a service is priced by the visit unless the salon marked it by the hour', 
   assert.equal(priceUnit('hour'), 'hour');
   for (const v of ['visit', '', null, undefined, 'day']) assert.equal(priceUnit(v), 'visit');
 });
+
+// The salon's own example (2026-12-10): Dina $65, Kim $45, the website says
+// Women's Cut starting at $45, whichever order the two are read in.
+test('Dina $65 and Kim $45 for a Women\'s Cut: starting at $45', () => {
+  const dina = row(cut, { items: { 'womens-cut': { on: true, price: 65 } } });
+  const kim = row(cut, { items: { 'womens-cut': { on: true, price: 45 } } });
+  assert.equal(startingPrices([dina, kim]).get('womens-cut'), 45);
+  assert.equal(startingPrices([kim, dina]).get('womens-cut'), 45);
+});
+
+// A service nobody offers has no row at all, so no price; and /pricing
+// lists only services somebody bookable offers (2026-12-10).
+test('a service nobody offers is not shown', async () => {
+  assert.equal(startingPrices([]).has('womens-cut'), false);
+  const page = (await import('node:fs')).readFileSync(new URL('../pricing.html', import.meta.url), 'utf8');
+  assert.match(page, /filter\(function \(s\) \{ return s\.stylists && s\.stylists\.length; \}\)/);
+});
