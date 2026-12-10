@@ -2947,6 +2947,35 @@
   .fin-v small { display: block; font-weight: 400; color: var(--faint); font-size: var(--fs-xs); }
   .fin-note { display: flex; gap: 8px; align-items: flex-start; margin: 14px 0 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
   .fin-note .ic { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+  /* Money's Finance and Payroll come in (asked for 2026-12-10): each card
+     rises and fades in as the tab opens, Finance first and Payroll after it
+     in the order they sit; inside them the tiles, rows and payouts follow
+     one by one, the stylists' bars grow from the left and the dollar
+     figures count up (countUpMoney). Both sit below the fold, so each
+     waits until it scrolls into view (onSeen). Finance's body does it
+     again on each period switch. Classes set by renderFinance and paintPayroll, removed
+     once done; nothing moves for reduced motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    .acard.mny-wait { opacity: 0; }
+    .acard.mny-in { animation: mnyCard .6s var(--ease) both; }
+    #cashCard.mny-in { animation-delay: .12s; }
+    @keyframes mnyCard { from { opacity: 0; transform: translateY(14px) scale(.99); } to { opacity: 1; transform: none; } }
+    @keyframes mnyRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes mnyFade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes mnyBar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .fin-anim .fin-tile, .fin-anim .fin-row, .fin-anim .fin-head { animation: mnyRise .5s var(--ease) both; }
+    .fin-anim .fin-tile:nth-child(2) { animation-delay: .06s; }
+    .fin-anim .fin-tile:nth-child(3) { animation-delay: .12s; }
+    .fin-anim .fin-head { animation-delay: .16s; }
+    .fin-anim .fin-row { animation-delay: calc(.2s + var(--i, 0) * .06s); }
+    .fin-anim .fin-bar i { transform-origin: left center; animation: mnyBar .9s var(--ease) both;
+                           animation-delay: calc(.3s + var(--i, 0) * .06s); }
+    .fin-anim .fin-note, .fin-anim .au-empty { animation: mnyFade .5s var(--ease) .3s both; }
+    .pr-anim .pr-top { animation: mnyRise .55s var(--ease) .1s both; }
+    .pr-anim .pr-go { animation: mnyRise .5s var(--ease) .28s both; }
+    .pr-anim .pr-stripe, .pr-anim .pr-h, .pr-anim .co-empty, .pr-anim .asub { animation: mnyFade .5s var(--ease) .25s both; }
+    .pr-anim .co-row { animation: mnyRise .45s var(--ease) both; animation-delay: calc(.3s + var(--i, 0) * .05s); }
+  }
   /* Card on file on Money (2026-11-25): the no-show policy, fees to review
      and stylist pay. Every row wraps rather than overflowing: checked at
      1440, 1024, 768, 390 and 360px. */
@@ -8098,6 +8127,14 @@ function paintPayroll() {
       ? `<div class="co-list">${p.team.map((r) => prRow(r, true)).join('')}</div>`
       : '<p class="muted small co-empty">Nobody has cashed out yet.</p>'}` : ''}
     ${p.staffPay ? staffPayHtml(p.staffPay) : ''}`;
+  if (payrollIntro) {
+    payrollIntro = false;
+    host.querySelectorAll('.co-row').forEach((r, i) => r.style.setProperty('--i', Math.min(i, 8)));
+    onSeen(host, () => {
+      moneyAnim(host, 'pr-anim', 1600);
+      countUpMoney($('prAmt'), b.availableCents);
+    });
+  }
 }
 
 /**
@@ -9284,7 +9321,62 @@ $('feeCard').addEventListener('click', (e) => {
   feeAct(id, act);
 });
 
-async function renderFinance() {
+/**
+ * Count a dollar figure up from $0 (Money's Finance and Payroll,
+ * 2026-12-10), easing out so it settles on the real amount. The element's
+ * text is always the real amount at the end, and stays it for reduced
+ * motion or a zero.
+ */
+function countUpMoney(el, cents, ms = 900) {
+  if (!el || !cents || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const t0 = performance.now();
+  el.textContent = finMoney(0);
+  const step = (t) => {
+    if (!el.isConnected) return;
+    const p = Math.min(1, (t - t0) / ms);
+    el.textContent = finMoney(Math.round(cents * (1 - (1 - p) ** 3)));
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+/**
+ * Run fn once el is on screen: at once when it already is (so nothing
+ * shows for a frame and then jumps), else when it is scrolled to. A newer
+ * call for the same element replaces the waiting one.
+ */
+function onSeen(el, fn) {
+  el._seenIo?.disconnect();
+  const r = el.getBoundingClientRect();
+  if (r.height && r.top < innerHeight * 0.92 && r.bottom > 0) { fn(); return; }
+  const io = new IntersectionObserver((es) => {
+    if (!es.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    el._seenIo = null;
+    fn();
+  }, { threshold: 0.12 });
+  el._seenIo = io;
+  io.observe(el);
+}
+/** Run an entrance once: the class comes off when its animations end. */
+function moneyAnim(el, cls, ms = 1400) {
+  if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+  clearTimeout(el['_t' + cls]);
+  el['_t' + cls] = setTimeout(() => el.classList.remove(cls), ms);
+}
+/** A card held invisible until it is scrolled to, then risen in. */
+function moneyCardIn(el, ms) {
+  if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.classList.add('mny-wait');
+  onSeen(el, () => { el.classList.remove('mny-wait'); moneyAnim(el, 'mny-in', ms); });
+}
+// Set when the Money tab opens, so Payroll comes in then and not after
+// every Cash Out or period switch repaints it.
+let payrollIntro = false;
+
+async function renderFinance(opts = {}) {
   // On Money, above Subscription, since 2026-11-03 (Home before that), for
   // owners, admins and managers only; anybody else never sees the card (and
   // the server answers them 403 anyway).
@@ -9296,6 +9388,7 @@ async function renderFinance() {
   $('subCard').classList.toggle('hidden', !me?.user?.canManageTeam);
   renderSalonStripe();
   renderMoneyCards();
+  if (opts.enter) { moneyCardIn(host, 900); moneyCardIn($('cashCard'), 1000); payrollIntro = true; }
   renderPayroll();
   const periods = [['month', 'This month'], ['last', 'Last month'], ['30', 'Last 30 days'], ['year', 'This year']];
   host.innerHTML = `
@@ -9316,18 +9409,18 @@ async function renderFinance() {
     const f = await api(`/api/staff/business?finance=1&from=${from}&to=${to}`);
     const t = f.total;
     const avg = t.visits - t.unpriced > 0 ? Math.round(t.earnedCents / (t.visits - t.unpriced)) : 0;
-    const tile = (label, value, note) => `<div class="fin-tile"><span class="fin-l">${esc(label)}</span><b>${esc(value)}</b>${note ? `<span class="fin-n">${esc(note)}</span>` : ''}</div>`;
+    const tile = (label, value, note, cents) => `<div class="fin-tile"><span class="fin-l">${esc(label)}</span><b${cents ? ` data-c="${cents}"` : ''}>${esc(value)}</b>${note ? `<span class="fin-n">${esc(note)}</span>` : ''}</div>`;
     const top = Math.max(1, ...f.stylists.map((s) => s.earnedCents));
     $('finBody').innerHTML = `
       <div class="fin-tiles">
-        ${tile('Earned', finMoney(t.earnedCents), `${t.visits} visit${t.visits === 1 ? '' : 's'} so far`)}
-        ${tile('Average visit', avg ? finMoney(avg) : '–', 'priced visits only')}
-        ${tile('Booked ahead', finMoney(t.aheadCents), `${t.aheadVisits} still to come${t.aheadUnpriced ? `, ${t.aheadUnpriced} with no price` : ' in this period'}`)}
+        ${tile('Earned', finMoney(t.earnedCents), `${t.visits} visit${t.visits === 1 ? '' : 's'} so far`, t.earnedCents)}
+        ${tile('Average visit', avg ? finMoney(avg) : '–', 'priced visits only', avg)}
+        ${tile('Booked ahead', finMoney(t.aheadCents), `${t.aheadVisits} still to come${t.aheadUnpriced ? `, ${t.aheadUnpriced} with no price` : ' in this period'}`, t.aheadCents)}
       </div>
       ${f.stylists.length && !f.own ? `
       <div class="fin-head"><span>Stylist</span><span>Visits</span><span>Earned</span><span>Booked ahead</span></div>
-      <div class="fin-list">${f.stylists.map((s) => `
-        <div class="fin-row">
+      <div class="fin-list">${f.stylists.map((s, i) => `
+        <div class="fin-row" style="--i:${i}">
           <span class="fin-who"><b>${esc(s.name)}</b>
             <span class="fin-bar"><i style="width:${(s.earnedCents / top) * 100}%"></i></span></span>
           <span class="fin-v" data-l="Visits">${s.visits}</span>
@@ -9335,6 +9428,11 @@ async function renderFinance() {
           <span class="fin-v" data-l="Booked ahead">${esc(finMoney(s.aheadCents))}${s.aheadUnpriced ? `<small>${s.aheadUnpriced} unpriced</small>` : ''}</span>
         </div>`).join('')}</div>` : f.own && f.stylists.length ? '' : '<div class="au-empty">No visits in this period.</div>'}
       <p class="fin-note">${ic('info')}<span>From each visit’s price as booked, or its service’s price, so this is what visits were worth, not money received. Cancelled visits and no-shows are left out${t.unpriced + t.aheadUnpriced ? `; ${t.unpriced + t.aheadUnpriced} visit${t.unpriced + t.aheadUnpriced === 1 ? ' has' : 's have'} no price yet and count as $0` : ''}.</span></p>`;
+    const body = $('finBody');
+    onSeen(host, () => {
+      moneyAnim(body, 'fin-anim', 2400);
+      for (const b of body.querySelectorAll('.fin-tile b[data-c]')) countUpMoney(b, Number(b.dataset.c));
+    });
   } catch (err) {
     $('finBody').innerHTML = emptyState({ icon: 'info', title: 'Couldn’t load Finance', text: err.message });
   }
@@ -18900,7 +18998,7 @@ function showSetting(name) {
   if (name === 'salon') { loadBusiness(); loadClientPrices(); }
   if (name === 'team') loadAccount();
   if (name === 'karen') { loadKarenSettings(); renderMailHistory(); loadReplyTo(); }
-  if (name === 'payment') renderFinance();
+  if (name === 'payment') renderFinance({ enter: true });
 }
 /** Which sides of a sideways tab row have more tabs past them: the fade in the CSS. */
 function segEdges(seg) {

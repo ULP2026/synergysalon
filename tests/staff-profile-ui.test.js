@@ -25,7 +25,7 @@ test('Finance is on Money, above Subscription, and not on Home', () => {
   assert.ok(!home.includes('id="homeFin"'));
   const money = html.slice(html.indexOf('id="set-payment"'));
   assert.ok(money.indexOf('id="homeFin"') < money.indexOf('id="subCard"'));
-  assert.match(body('showSetting'), /name === 'payment'\) renderFinance\(\)/);
+  assert.match(body('showSetting'), /name === 'payment'\) renderFinance\(\{ enter: true \}\)/);
 });
 
 test('the Salon Profile has no About and no standing Save button', () => {

@@ -2495,6 +2495,12 @@ Where it lives in the console (Task 12):
     (`FIRST_CAP`), one still on its way holds the cap (`FIRST_PENDING`, so
     two presses cannot each send $1), and it lifts once a cash out since
     go-live is `paid`. `tests/payroll-payable.integration.test.js`.
+  - **Finance and Payroll come in** (asked for 2026-12-10): on Money each
+    card rises in as it is scrolled to (`onSeen`, `moneyCardIn`), its tiles,
+    rows and payouts follow one by one, the stylists' bars grow and the
+    dollar figures count up (`countUpMoney`); Finance's body again on each
+    period switch, Payroll only when the tab opens (`payrollIntro`), never
+    after a Cash Out. Nothing moves for reduced motion.
   - **Email History is on Karen AI** (`#mailCard` under Chat and Call
     History); `/marketing/history` opens it there. Automations is the list
     only.
