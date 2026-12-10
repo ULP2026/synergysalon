@@ -903,7 +903,12 @@ Where it lives in the console (Task 12):
   "Past appointments (n)" underneath. Right of the nav is "Call Karen"
   (since 2026-10-30); the person chip that stood there became Settings'
   My settings tab, without its picture, and the count of people waiting
-  for approval rides on the Settings gear. `.main` starts 116px down (108 and 100 on
+  for approval rides on the Settings gear. Since 2026-12-10 (asked for) the
+  gear is not in the menu: a plain grey gear right of Ask Karen
+  (`.grn-gear`, no ring), with the date and time on the salon's clock under
+  the logo (`#navClock`, `paintNavClock`) and "Logged in as <first name>"
+  under Ask Karen (`#navWho`, the agency's whole name); both hidden on a
+  phone. `.main` starts 116px down (108 and 100 on
   smaller screens) so titles clear the fixed nav.
 - **No /staff in the app's addresses** on app.synergysalon.com (asked for
   2026-10-22): Home is `/`, then `/appointments`, `/clients`,

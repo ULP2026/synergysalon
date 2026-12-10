@@ -469,6 +469,16 @@
      The logo chip beside it matches. */
   .grn-pill { position: relative; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 24px; }
   .grn-logo { display: grid; place-items: center; padding: 0 16px; border-radius: 24px; }
+  .grn-cell { position: relative; display: flex; }
+  .grn-cap { position: absolute; top: calc(100% + 7px); left: 50%; transform: translateX(-50%);
+             font-size: .72rem; font-weight: 500; color: var(--muted); white-space: nowrap;
+             font-variant-numeric: tabular-nums; pointer-events: none; }
+  /* The gear, outside the menu: grey, no chip, darker when Settings is open. */
+  .grn .grn-item.grn-gear { align-self: center; padding: 8px; border-radius: 12px; color: var(--faint); }
+  .grn .grn-gear:hover, .grn .grn-gear[aria-current="page"] { color: var(--muted); }
+  .grn .grn-gear .grn-ic { width: 21px; height: 21px; }
+  .grn .grn-gear .count { box-shadow: 0 0 0 2px var(--bg, #fff); }
+  @media (max-width: 720px) { .grn-cap { display: none; } }
   .grn-mark {
     display: block; width: 22px; height: 22px; background: var(--periwinkle);
     -webkit-mask: url(/favicon-512x512.png) center / contain no-repeat;
@@ -4699,9 +4709,15 @@
     <!-- The salon's logo, a chip of its own left of the menu (asked for
          2026-10-26; it sat on the right for an hour first): inside the pill it
          read as a menu item. Phones leave it out so the menu fits. -->
-    <a class="grn-logo glass-strong" id="navLogo" href="/staff" data-page="home" aria-label="Synergy Salon, go to Dashboard">
-      <span class="grn-mark" aria-hidden="true"></span>
-    </a>
+    <!-- The date and time under the logo, and who is signed in under Ask
+         Karen (asked for 2026-12-10). Each sits in a cell with its chip so
+         the line hangs under it without making the bar taller. -->
+    <div class="grn-cell">
+      <a class="grn-logo glass-strong" id="navLogo" href="/staff" data-page="home" aria-label="Synergy Salon, go to Dashboard">
+        <span class="grn-mark" aria-hidden="true"></span>
+      </a>
+      <span class="grn-cap" id="navClock"></span>
+    </div>
     <nav class="grn-pill glass-strong" id="grnPill" aria-label="Main">
       <span class="grn-ring" id="grnRing" aria-hidden="true"><span class="grn-ring-fill"></span></span>
       <!-- "Dashboard" since 2026-11-05 (asked for; it was Home). The page
@@ -4712,16 +4728,12 @@
         <svg class="grn-ic"><use href="#l-calendar"/></svg><span class="lbl">Appt. Book</span></a>
       <a class="grn-item" href="/staff/clients" data-page="clients" title="Clients">
         <svg class="grn-ic"><use href="#l-users"/></svg><span class="lbl">Clients</span></a>
-      <!-- The count of people asking to join rides on the gear: it was on the
-           person chip, which became Settings' My settings tab (2026-10-30). -->
-      <a class="grn-item icon-only" href="/staff/settings" data-page="settings" data-group="settings" title="Settings" aria-label="Settings" id="navSettings">
-        <svg class="grn-ic"><use href="#l-settings"/></svg>
-        <span class="count hidden" id="pendingBadge" aria-label="waiting for approval">0</span></a>
     </nav>
     <!-- Call Karen, the booking assistant, at the top of every page (moved
          here from beside each page's title on request, 2026-10-30, in the
          place the person chip had). On a phone she still floats in the
          bottom-right corner. -->
+    <div class="grn-cell">
     <button type="button" class="btn karen-cta" id="karenBtn" title="Ask Karen, the booking assistant">
       <!-- Her picture is still until the pointer is on the button, then she
            waves (asked for 2026-10-30): the clip sits over the picture and
@@ -4732,6 +4744,14 @@
            until a number is connected in Settings, Karen AI. -->
       <span class="kc-txt"><span>Ask Karen</span><small id="karenBtnNum" hidden></small></span>
     </button>
+      <span class="grn-cap" id="navWho" data-no-i18n hidden></span>
+    </div>
+    <!-- Settings is a plain grey gear right of Ask Karen (asked for
+         2026-12-10; it was the menu's last item). The count of people
+         asking to join still rides on it. -->
+    <a class="grn-item grn-gear" href="/staff/settings" data-page="settings" data-group="settings" title="Settings" aria-label="Settings" id="navSettings">
+      <svg class="grn-ic"><use href="#l-settings"/></svg>
+      <span class="count hidden" id="pendingBadge" aria-label="waiting for approval">0</span></a>
   </header>
 
   <main class="main">
@@ -6959,6 +6979,12 @@ $('requestForm').onsubmit = async (e) => {
     alone: the salon's name was taken off on request the same day. */
 function paintMe() {
   paintKarenNumber();
+  // "Logged in as Dina" under Ask Karen: the first name, or the agency's
+  // whole name, which is a company and has none.
+  const nm = String(me.user.name || '').trim();
+  $('navWho').textContent = nm ? `Logged in as ${me.user.agency ? nm : nm.split(/\s+/)[0]}` : '';
+  $('navWho').hidden = !nm;
+  paintNavClock();
   $('myName').textContent = me.user.name;
   $('mySub').textContent = ROLE_LABEL[me.user.role] || me.user.role;
   // Your picture, as everyone else sees it: photo, portrait, avatar, default.
@@ -6966,6 +6992,17 @@ function paintMe() {
   paintLogo();
   // A new picture shows beside Home's greeting at once.
   if (!$('pageFace').hidden) paintPageFace(true);
+}
+/** The date and time under the logo, on the salon's clock, kept to the minute. */
+let navClockT = 0;
+function paintNavClock() {
+  clearTimeout(navClockT);
+  const tz = me?.salon?.timezone;
+  $('navClock').textContent = new Date().toLocaleString(LOCALE, {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    ...(tz ? { timeZone: tz } : {}),
+  });
+  navClockT = setTimeout(paintNavClock, 60000 - (Date.now() % 60000) + 50);
 }
 $('myEdit').onclick = () => openMember('me');
 $('myFaceBtn').onclick = () => openMember('me');
