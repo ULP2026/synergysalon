@@ -2828,6 +2828,34 @@ Where it lives in the console (Task 12):
   no for a service it does not list. A new design export drops it:
   `tests/survey-who-does-what.test.js` fails until it is back.
 
+- **Settings as Luis laid it out** (his final review, recording of
+  2026-12-10). **Salon Settings** is the first tab (key still `me`; it was
+  My Settings, and the Salon tab is folded into it, old links land there):
+  Salon Profile, Prices clients see, then the salon's Stripe and
+  Subscription side by side (`.set-duo`, `#salonDuo`), then **Pay rules**
+  (`#payCard`: who pays a dispute fee, rent carry-forward; owner and
+  admins), Appearance, Sign out. **Team** opens with My profile (your
+  picture, Edit my profile, My services, pricing & hours) above Team
+  Members, which no longer lists you; each person has a **⋯ menu**
+  (`memberMenu`): Send password reset (`/api/staff/reset {action:
+  'request'}`, the sign-in page's own link) and Remove from team
+  (`removeMember`; it left the window). In somebody's window the owner
+  changes **email and role** only (name, phone and picture are view only),
+  the calendar card only says whether it is connected (only the person
+  connects their own), **Stylist pay** is that person's row
+  (`paintMemberPay`, `memberPayRow`, `savePayRow`, by the server's
+  `canEdit`), and Services & pricing and Available Hours open folded
+  (`setWorkFolds`). After the five kinds, **Other** (`otherGroup`, not a
+  `.svc`, so `readServices` never reads it as a kind) holds their own
+  services and the No-show & late-cancel fee box, moved home before each
+  redraw. **Money** is Payroll and Fees to review side by side
+  (`#moneyDuo`), Finance under them, then the No-show policy, which stays
+  there until Luis decides how much of it is per person.
+  `tests/settings-layout-ui.test.js`. Waiting on Luis (asked through
+  Chief, 2026-12-11): an Admin who is also a stylist (an Admin login has no
+  services or hours today), whether the fee is required, the policy per
+  person, and what stylists see in Salon Settings.
+
 ## Small screens
 
 Checked on 2026-10-22 at 375, 390, 768 and 1440px against the real console

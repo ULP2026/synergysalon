@@ -20,11 +20,16 @@ test('a move redraws Appt. Book in place, never back to a skeleton', () => {
   assert.match(body('loadMonth'), /if \(!quiet\)/);
 });
 
-test('Finance is on Money, above Subscription, and not on Home', () => {
+test('Finance is on Money, under Payroll and Fees to review, and not on Home', () => {
   const home = html.slice(html.indexOf('<section class="view" id="view-home">'), html.indexOf('<!-- Appointments -->'));
   assert.ok(!home.includes('id="homeFin"'));
   const money = html.slice(html.indexOf('id="set-payment"'));
-  assert.ok(money.indexOf('id="homeFin"') < money.indexOf('id="subCard"'));
+  // Luis's final review (2026-12-10): Payroll and Fees to review side by
+  // side at the top, Finance under them; Subscription is on Salon Settings.
+  const duo = money.slice(money.indexOf('id="moneyDuo"'), money.indexOf('</div>', money.indexOf('id="moneyDuo"')));
+  assert.ok(duo.includes('id="cashCard"') && duo.includes('id="feeCard"'));
+  assert.ok(money.indexOf('id="moneyDuo"') < money.indexOf('id="homeFin"'));
+  assert.ok(!money.includes('id="subCard"'));
   assert.match(body('showSetting'), /name === 'payment'\) renderFinance\(\{ enter: true \}\)/);
 });
 
@@ -42,7 +47,8 @@ test('the Salon Profile has no About and no standing Save button', () => {
 });
 
 test('the team window says Available Hours and Special Instructions When Booking Clients', () => {
-  assert.ok(html.includes('<div class="md-sec">Available Hours</div>'));
+  // A folding heading in somebody's window since 2026-12-10.
+  assert.ok(html.includes('<button type="button" class="md-sec md-foldh" aria-expanded="true">Available Hours<span class="md-chev"'));
   // The week's total sits under Lunch break (2026-11-05).
   assert.ok(html.indexOf('id="whTotal"') > html.indexOf('id="memberLunch"'));
   assert.ok(html.includes('Special Instructions When Booking Clients'));
