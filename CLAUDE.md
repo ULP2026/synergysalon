@@ -3209,6 +3209,18 @@ must stay that way: anything committed here is served publicly.
   said "Consultation first. Always."). Both are in the template: a new
   export undoes them.
 
+- **/pricing's menu and footer** (asked for 2026-12-10, to the salon's
+  reference of round photos on menu panels). Each kind is an indigo panel
+  (`.mcat`, `.mpanel`) with a round photo breaking out of its left edge
+  (on top under 640px): the home page's own service-card pictures, and for
+  Skin, which has no photo yet, the salon's color bar (`LOOK` in the
+  page's script; swap it when one exists). Anton titles, a dotted leader to
+  each "Starting at" price, a link to the kind's page. Every name and price
+  still comes from `/api/services`; nothing is typed in. The class is
+  `.pmenu`, since the header's mega menu is `.menu`. Under it the call
+  section (`.ask`, big Call and Book Online), then the home page's black
+  footer, copied (Team and Reviews point at `/#team`, `/#testimonials`).
+  Change the home footer and change this one with it.
 - **/pricing has the home page's whole first screen** (asked for 2026-12-04;
   its own plain bar looked like another site, and a short photo band under the
   home page's header still did). `pricing.html` is not a bundle, so the header,

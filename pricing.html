@@ -34,25 +34,88 @@ gtag('config', 'G-JR6491GP6D');
   .book:hover{background:#e9ebf7}
   .book.big{background:var(--indigo);color:#fff}
   .book.big:hover{background:#2a2b62}
-  main{padding:1.5rem 0 3rem}
-  .kinds{columns:2;column-gap:3.5rem}
-  @media(max-width:760px){.kinds{columns:1}}
-  .kind{break-inside:avoid;padding:1.5rem 0 1rem}
-  h2{font-size:1.25rem;font-weight:600;letter-spacing:-0.02em;margin:0 0 .25rem;padding-bottom:.6rem;border-bottom:2px solid var(--indigo);color:var(--indigo)}
-  ul.plist{list-style:none;margin:0;padding:0}
-  ul.plist li{display:flex;align-items:baseline;justify-content:space-between;gap:1.25rem;padding:.8rem 0;border-bottom:1px solid var(--line)}
-  .nm b{display:block;font-weight:600;line-height:1.35}
-  .nm span{display:block;font-size:.875rem;color:var(--muted);line-height:1.45}
-  .pr{flex:none;max-width:48%;text-align:right;font-size:.8125rem;color:var(--muted);line-height:1.35}
-  .pr b{display:block;font-size:1.125rem;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
-  .after{margin-top:2rem;padding:1.5rem;border-radius:16px;background:var(--wash);display:flex;align-items:center;justify-content:space-between;gap:1rem 2rem;flex-wrap:wrap}
-  .after p{margin:0;max-width:38rem}
-  .wait{color:var(--muted)}
+  /* The price menu (2026-12-10, to the salon's reference: a round photo
+     breaking out of each category's panel). Synergy's indigo panels, Anton
+     titles as the home page sets its headings, Geist for the services. */
+  main{padding:clamp(2.5rem,6vw,4.5rem) 0 clamp(3rem,7vw,5rem)}
+  .pmenu{max-width:60rem;margin:0 auto;display:flex;flex-direction:column;gap:clamp(2rem,4vw,3rem)}
+  .mcat{position:relative;display:grid;grid-template-columns:clamp(9rem,17vw,12.5rem) 1fr;align-items:start}
+  .mcat > .mpic{margin-top:clamp(1rem,2.5vw,1.75rem)}
+  .mpic{position:relative;z-index:2;width:100%;aspect-ratio:1;border-radius:50%;overflow:hidden;
+    box-shadow:0 0 0 .4rem #fff,0 0 0 .55rem rgba(85,96,166,.55),0 18px 40px -18px rgba(20,20,40,.45);background:var(--wash)}
+  .mpic img{width:100%;height:100%;object-fit:cover;display:block}
+  .mpanel{margin-left:calc(clamp(9rem,17vw,12.5rem) / -2);padding:clamp(1.5rem,3vw,2.25rem) clamp(1.5rem,3.5vw,2.75rem) clamp(1.25rem,2.5vw,1.75rem) calc(clamp(9rem,17vw,12.5rem) / 2 + clamp(1.5rem,3vw,2.25rem));
+    background:var(--indigo);color:#fff;border-radius:28px}
+  .mhead{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem 1.5rem;flex-wrap:wrap;margin-bottom:.75rem}
+  .mpanel h2{margin:0;font-family:'Anton','Geist',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;line-height:1;font-size:clamp(1.75rem,1.2rem + 1.6vw,2.4rem);color:#fff;border:0;padding:0}
+  .mhead a{color:#c9cdf0;font-size:.9375rem;font-weight:500;text-decoration:underline;text-decoration-color:rgba(201,205,240,.45)}
+  .mhead a:hover{color:#fff}
+  ul.mlist{list-style:none;margin:0;padding:0}
+  .mlist li{padding:.7rem 0;border-top:1px solid rgba(255,255,255,.12)}
+  .mlist li:first-child{border-top:0}
+  .mrow{display:flex;align-items:baseline;gap:.75rem}
+  .mrow b{font-weight:600;font-size:1.0625rem;letter-spacing:-0.01em;line-height:1.35}
+  .mdots{flex:1;min-width:1.5rem;border-bottom:2px dotted rgba(255,255,255,.35);transform:translateY(-.3em)}
+  .mpr{flex:none;white-space:nowrap;font-size:.8125rem;color:#c9cdf0}
+  .mpr strong{margin-left:.35rem;font-size:1.1875rem;font-weight:650;color:#fff;font-variant-numeric:tabular-nums}
+  .mlist small{display:block;margin-top:.15rem;font-size:.875rem;line-height:1.45;color:#c9cdf0;max-width:34rem}
+  @media(max-width:640px){
+    .mcat{grid-template-columns:1fr;justify-items:center}
+    .mcat > .mpic{width:9.5rem;margin-top:0}
+    .mpanel{width:100%;margin:-4.75rem 0 0;padding:5.75rem 1.25rem 1rem;border-radius:22px}
+    .mhead{justify-content:center;text-align:center;flex-direction:column;align-items:center}
+  }
+  .wait{color:var(--muted);text-align:center;font-size:1.0625rem}
   [hidden]{display:none!important}
-  footer.site{border-top:1px solid var(--line)}
-  footer.site .wrap{padding-top:2rem;padding-bottom:2.5rem;font-size:.875rem;color:var(--muted)}
-  footer.site p{margin:0}
-  .fnav{margin-top:.75rem;display:flex;gap:.5rem 1.25rem;flex-wrap:wrap}
+
+  /* Questions about a service or its price (2026-12-10): the one call to
+     action under the menu, big enough to read at arm's length. */
+  .ask{max-width:60rem;margin:clamp(3rem,7vw,5rem) auto 0;padding:clamp(2rem,5vw,3.5rem);border-radius:28px;background:var(--wash);
+    display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:2rem clamp(2rem,5vw,4rem);align-items:center}
+  .ask h2{margin:0;font-family:'Anton','Geist',sans-serif;font-weight:400;text-transform:uppercase;line-height:1;letter-spacing:.01em;font-size:clamp(2rem,1.3rem + 2.4vw,3.25rem);color:var(--indigo);border:0;padding:0}
+  .ask p{margin:1rem 0 0;font-size:clamp(1.0625rem,1rem + .3vw,1.25rem);line-height:1.55;color:#3d3d4d;max-width:32rem}
+  .ask-go{display:flex;flex-direction:column;gap:.875rem}
+  .ask-call{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:4.25rem;padding:0 .5rem 0 1.75rem;border-radius:999px;
+    background:var(--indigo);color:#fff;text-decoration:none;font-size:clamp(1.125rem,1rem + .5vw,1.375rem);font-weight:600;letter-spacing:-0.02em;transition:background .25s}
+  .ask-call:hover{background:#2a2b62}
+  .ask-call .arr{flex:none;width:3.25rem;height:3.25rem;border-radius:50%;background:var(--indigo2);display:grid;place-items:center}
+  .ask-call .arr svg{width:1.25rem;height:1.25rem;fill:#fff}
+  .ask-book{display:flex;align-items:center;justify-content:center;min-height:3.5rem;border-radius:999px;box-shadow:inset 0 0 0 2px var(--indigo);
+    color:var(--indigo);text-decoration:none;font-size:1.0625rem;font-weight:600;transition:background .25s,color .25s}
+  .ask-book:hover{background:var(--indigo);color:#fff}
+  .ask-call:focus-visible,.ask-book:focus-visible{outline:3px solid var(--indigo2);outline-offset:3px}
+  @media(max-width:760px){.ask{grid-template-columns:1fr;text-align:center}.ask p{margin-inline:auto}}
+
+  /* The footer: the home page's own, copied (this page is not a bundle). */
+  .footer{padding:0 1.25rem 1.25rem;background:#000}
+  .footer-card{background:#000;color:#fff;border-radius:32px;padding:4rem 4rem 2.5rem;overflow:hidden}
+  .footer-grid,.fbottom{max-width:1312px;margin-inline:auto}
+  .footer-grid{display:grid;grid-template-columns:1.5fr 1fr 1fr 1.4fr;gap:3rem}
+  .fbrand{display:flex;flex-direction:column;gap:1.25rem;color:#fff}
+  .fbrand .logo{height:4.5rem;width:auto}
+  .fblurb{margin:0;max-width:20rem;color:#fff;font-size:.9375rem;line-height:1.6;letter-spacing:-0.01em;font-weight:500}
+  .fcol{display:flex;flex-direction:column;gap:.75rem;color:#fff}
+  .fhead{margin:0 0 .25rem;font-weight:700;font-size:1rem;color:#fff}
+  .fcol a{font-size:.9375rem;color:#fff;text-decoration:none;transition:color .3s;padding:.35rem 0;display:inline-block}
+  .fcol a:hover{color:#b9c0e8}
+  .fcol a.fcontact{display:flex;align-items:center;gap:.75rem;line-height:1.45;padding:0}
+  .fcontact.multi{align-items:flex-start}
+  .fcontact.multi .fic{margin-top:.2rem}
+  .fic{width:1.75rem;height:1.75rem;border-radius:50%;background:#5560A6;display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .fic svg{width:.875rem;height:.875rem;fill:#fff;display:block}
+  .fsocial{display:flex;gap:.75rem;margin-top:.5rem}
+  .fcol a.fso{position:relative;display:block;width:2.75rem;height:2.75rem;padding:0;border-radius:50%;background:#5560A6;transition:background .3s,transform .3s}
+  .fso svg{position:absolute;top:50%;left:50%;width:1.125rem;height:1.125rem;transform:translate(-50%,-50%);fill:#fff}
+  .fcol a.fso:hover{background:#7785AC;transform:translateY(-2px)}
+  .fbottom{display:flex;justify-content:space-between;align-items:center;gap:1.5rem;flex-wrap:wrap;margin-top:3.5rem;padding-top:1.75rem;border-top:1px solid rgba(255,255,255,.12);font-size:.875rem;color:#fff}
+  .fbottom p{margin:0}
+  .fbottom a{color:#fff;text-decoration:underline;text-underline-offset:.2em;text-decoration-color:rgba(255,255,255,.35);padding:.35rem 0;display:inline-block}
+  .fbottom a:hover{color:#b9c0e8}
+  .footer a:focus-visible{outline:2px solid #b9c0e8;outline-offset:3px}
+  @media(max-width:991.98px){.footer-card{padding:2.5rem 2.5rem 2rem}.footer-grid{grid-template-columns:1fr 1fr;gap:2.5rem}}
+  @media(max-width:767.98px){.footer-card{padding:1.5rem 1.25rem 1.25rem;border-radius:20px}.footer-grid{grid-template-columns:1fr;gap:1.75rem}.fblurb{max-width:none}
+    .fbottom{flex-direction:column;align-items:flex-start;gap:.75rem;margin-top:2.5rem;padding-top:1.25rem}}
+  @media(max-width:479.98px){.footer-card{border-radius:16px;padding:1.25rem 1rem 1rem}}
 </style>
 <!-- The home page's first screen, copied: its header and menus, the photo, the
      title with the chair in front, the rating and the Call button (RJ, 2026-12-04). The home page is a design bundle and
@@ -557,32 +620,51 @@ a.btn.hero-bk{animation:auto ease 0s 1 normal none running none}
 <div class="wrap">
   <main>
     <div id="list"><p class="wait" role="status">Loading our services&hellip;</p>
-      <noscript><p>Call us at <a href="tel:8136542055">813.654.2055</a> for our services and prices.</p></noscript></div>
+      <noscript><p class="wait">Call us at <a href="tel:8136542055">813.654.2055</a> for our services and prices.</p></noscript></div>
 
-    <div class="after">
-      <p id="note">Questions about a service or its price? Call us at <a href="tel:8136542055">813.654.2055</a>.</p>
-      <a class="book big" href="/book">Book Online</a>
-    </div>
+    <section class="ask" aria-labelledby="askTitle">
+      <div>
+        <h2 id="askTitle">Questions about a service or its price?</h2>
+        <p id="note">Call the salon and we&rsquo;ll talk it through with you, or book online and go over it at your complimentary consultation.</p>
+      </div>
+      <div class="ask-go">
+        <a class="ask-call" href="tel:8136542055">Call 813.654.2055<span class="arr" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg></span></a>
+        <a class="ask-book" href="/book">Book Online</a>
+      </div>
+    </section>
   </main>
 </div>
 
-<footer class="site">
-  <div class="wrap">
-    <p>3212 Lithia Pinecrest Rd, Suite 101, Valrico, FL 33594</p>
-    <p>&copy; 2026 Synergy Salon of Tampa Bay, Inc. All rights reserved.</p>
-    <div class="fnav">
-      <a href="/">Home</a>
-      <a href="/privacy-policy">Privacy Policy</a>
-      <a href="/terms">Terms &amp; Conditions</a>
-      <a href="/sms-opt-in">Contact &amp; Text Updates</a>
-      <a href="tel:8136542055">813.654.2055</a>
-    </div>
-  </div>
+<footer class="footer" data-screen-label="Footer">
+<div class="footer-card">
+<div class="footer-grid">
+<div class="fbrand"><a class="brand" href="/" aria-label="Synergy Salon home"><img class="logo" src="/assets/0502ac51-868b-4827-b615-5ef85253d5b6.png" alt="Synergy Salon" loading="lazy" decoding="async"></a><p class="fblurb">Certified master colorists serving Valrico, Brandon, Lithia, FishHawk, and Bloomingdale since 2004. Se habla español.</p></div>
+<div class="fcol"><p class="fhead">Services</p><a href="/hair-color-valrico">Color</a><a href="/hair-treatments-valrico">Treatments</a><a href="/haircuts-valrico">Cuts</a><a href="/hair-styling-valrico">Styling</a><a href="/scalp-analysis-valrico">Scalp Analysis</a></div>
+<div class="fcol"><p class="fhead">Our Salon</p><a href="/#team">Team</a><a href="/#testimonials">Reviews</a><a href="/hair-salon-riverview">Riverview</a><a href="/hair-salon-brandon">Brandon</a><a href="/hair-salon-fishhawk">FishHawk</a><a href="https://join.synergysalon.com/">Join Our Team</a></div>
+<div class="fcol"><p class="fhead">Contact Us</p>
+<a class="fcontact" href="mailto:hair@synergysalon.com"><span class="fic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5z"></path></svg></span>hair@synergysalon.com</a>
+<a class="fcontact" href="tel:8136542055"><span class="fic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"></path></svg></span>813.654.2055</a>
+<a class="fcontact multi" href="https://www.google.com/maps/search/?api=1&amp;query=3212+Lithia+Pinecrest+Rd+Suite+101+Valrico+FL+33594" target="_blank" rel="noopener"><span class="fic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"></path></svg></span>3212 Lithia Pinecrest Rd, Suite 101,<br>Valrico, FL 33594</a>
+<div class="fsocial"><a class="fso" href="https://www.facebook.com/SynergySalonValrico" target="_blank" rel="noopener" aria-label="Facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.6 22v-8.2h2.8l.4-3.3h-3.2V8.4c0-.9.3-1.6 1.6-1.6H17V3.9c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3v2.4H7.5v3.3h2.8V22z"></path></svg></a><a class="fso" href="https://www.instagram.com/synergythesalon?vrfl=bWdiZXBzcGZvbnp6" target="_blank" rel="noopener" aria-label="Instagram"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.2A4.8 4.8 0 1 0 12 16.8 4.8 4.8 0 1 0 12 7.2zm0 7.9a3.1 3.1 0 1 1 0-6.2 3.1 3.1 0 0 1 0 6.2zM17 5.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zM12 3.7c2.7 0 3 0 4.1.1 1 0 1.5.2 1.9.3.5.2.8.4 1.2.8.4.4.6.7.8 1.2.1.4.3.9.3 1.9.1 1.1.1 1.4.1 4.1s0 3-.1 4.1c0 1-.2 1.5-.3 1.9-.2.5-.4.8-.8 1.2-.4.4-.7.6-1.2.8-.4.1-.9.3-1.9.3-1.1.1-1.4.1-4.1.1s-3 0-4.1-.1c-1 0-1.5-.2-1.9-.3-.5-.2-.8-.4-1.2-.8-.4-.4-.6-.7-.8-1.2-.1-.4-.3-.9-.3-1.9C3.7 15 3.7 14.7 3.7 12s0-3 .1-4.1c0-1 .2-1.5.3-1.9.2-.5.4-.8.8-1.2.4-.4.7-.6 1.2-.8.4-.1.9-.3 1.9-.3 1.1-.1 1.4-.1 4-.1zM12 2C9.3 2 8.9 2 7.9 2.1c-1.1 0-1.8.2-2.4.5-.7.2-1.2.6-1.8 1.1-.5.6-.9 1.1-1.1 1.8-.3.6-.5 1.3-.5 2.4C2 8.9 2 9.3 2 12s0 3.1.1 4.1c0 1.1.2 1.8.5 2.4.2.7.6 1.2 1.1 1.8.6.5 1.1.9 1.8 1.1.6.3 1.3.5 2.4.5C8.9 22 9.3 22 12 22s3.1 0 4.1-.1c1.1 0 1.8-.2 2.4-.5.7-.2 1.2-.6 1.8-1.1.5-.6.9-1.1 1.1-1.8.3-.6.5-1.3.5-2.4.1-1 .1-1.4.1-4.1s0-3.1-.1-4.1c0-1.1-.2-1.8-.5-2.4-.2-.7-.6-1.2-1.1-1.8-.6-.5-1.1-.9-1.8-1.1-.6-.3-1.3-.5-2.4-.5C15.1 2 14.7 2 12 2z"></path></svg></a></div>
+</div>
+</div>
+<div class="fbottom"><p>© 2026 Synergy Salon of Tampa Bay, Inc. All rights reserved.</p><p><a href="/pricing">Pricing</a> · <a href="/terms">Terms &amp; Conditions</a> · <a href="/privacy-policy">Privacy Policy</a> · <a href="/sms-opt-in">Contact &amp; Text Updates</a></p></div>
+</div>
 </footer>
 
 <script>
 (function () {
   var KINDS = [['color', 'Color'], ['cuts', 'Cuts'], ['treatments', 'Treatments'], ['styling', 'Styling'], ['skin', 'Skin']];
+  // Each kind's photo (the home page's own service-card pictures) and its
+  // service page. The site has no waxing photo yet, so Skin shows the salon.
+  var LOOK = {
+    color: ['/assets/d6ff19c3-7379-486c-a885-33abba17f498.webp', 'A Synergy colorist painting balayage', '/hair-color-valrico'],
+    cuts: ['/assets/26e3fe57-19b1-491c-ac69-900727cd00e8.webp', 'A Synergy stylist finishing a precision cut', '/haircuts-valrico'],
+    treatments: ['/assets/512d96dc-af27-40e8-8332-89c7e3d4ac5a.webp', 'Smooth, glossy hair after a treatment at Synergy Salon', '/hair-treatments-valrico'],
+    styling: ['/assets/8e82b704-74ad-4428-af3b-17276f1a4632.webp', 'A polished blowout at Synergy Salon', '/hair-styling-valrico'],
+    skin: ['/assets/d6b58db6-d5c3-4d96-b2d9-1e649ec7118a.webp', 'The styling stations at Synergy Salon', ''],
+    '': ['/assets/6ccc6b96-4836-4586-a7de-ecb529f2e198.webp', 'Inside Synergy Salon', '']
+  };
   var list = document.getElementById('list');
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   // A stylist names their own services as they type them ("fringe trim"):
@@ -612,27 +694,39 @@ a.btn.hero-bk{animation:auto ease 0s 1 normal none running none}
     if (!all.length) return fail();
     var known = KINDS.map(function (k) { return k[0]; }), priced = false;
     var kinds = KINDS.concat(all.some(function (s) { return known.indexOf(s.category) < 0; }) ? [['', 'More services']] : []);
-    var box = el('div', 'kinds');
+    var box = el('div', 'pmenu');
     kinds.forEach(function (k) {
       var mine = all.filter(function (s) { return k[0] ? s.category === k[0] : known.indexOf(s.category) < 0; });
       if (!mine.length) return;
-      var sec = el('section', 'kind');
-      sec.appendChild(el('h2', '', k[1]));
-      var ul = el('ul', 'plist');
+      var look = LOOK[k[0]] || LOOK[''];
+      var sec = el('section', 'mcat');
+      sec.setAttribute('aria-label', k[1]);
+      var pic = el('div', 'mpic'), img = el('img');
+      img.src = look[0]; img.alt = look[1]; img.loading = 'lazy'; img.decoding = 'async';
+      pic.appendChild(img);
+      sec.appendChild(pic);
+      var panel = el('div', 'mpanel'), head = el('div', 'mhead');
+      head.appendChild(el('h2', '', k[1]));
+      if (look[2]) { var more = el('a', '', 'About our ' + k[1].toLowerCase()); more.href = look[2]; head.appendChild(more); }
+      panel.appendChild(head);
+      var ul = el('ul', 'mlist');
       mine.forEach(function (s) {
-        var li = el('li'), nm = el('div', 'nm');
-        nm.appendChild(el('b', '', tidy(s.name)));
-        if (tidy(s.blurb)) nm.appendChild(el('span', '', tidy(s.blurb)));
-        li.appendChild(nm);
+        var li = el('li'), row = el('div', 'mrow');
+        row.appendChild(el('b', '', tidy(s.name)));
+        // A price only where a stylist has typed one; never one made up here.
         if (s.startingAt > 0) {
           priced = true;
-          var pr = el('div', 'pr', 'Starting at');
-          pr.appendChild(el('b', '', dollars(s.startingAt) + (s.priceUnit === 'hour' ? ' per hour' : '')));
-          li.appendChild(pr);
+          row.appendChild(el('span', 'mdots'));
+          var pr = el('span', 'mpr', 'Starting at');
+          pr.appendChild(el('strong', '', dollars(s.startingAt) + (s.priceUnit === 'hour' ? ' per hour' : '')));
+          row.appendChild(pr);
         }
+        li.appendChild(row);
+        if (tidy(s.blurb)) li.appendChild(el('small', '', tidy(s.blurb)));
         ul.appendChild(li);
       });
-      sec.appendChild(ul);
+      panel.appendChild(ul);
+      sec.appendChild(panel);
       box.appendChild(sec);
     });
     list.textContent = '';
