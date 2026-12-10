@@ -470,9 +470,25 @@
   .grn-pill { position: relative; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 24px; }
   .grn-logo { display: grid; place-items: center; padding: 0 16px; border-radius: 24px; }
   .grn-cell { position: relative; display: flex; }
-  .grn-cap { position: absolute; top: calc(100% + 7px); left: 50%; transform: translateX(-50%);
-             font-size: .72rem; font-weight: 500; color: var(--muted); white-space: nowrap;
+  /* The date and time, and who is signed in, are small glass cards hung
+     under their chips (2026-12-10, asked for: cleaner, separated from the
+     page as it scrolls under the fixed bar). Same glass and line as the
+     bar, a softer shadow, one height for both. */
+  .grn-cap { position: absolute; top: calc(100% + 8px); left: 0;
+             display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px;
+             border-radius: 999px; border: 1px solid var(--line);
+             background: color-mix(in srgb, var(--card) 86%, transparent);
+             backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
+             box-shadow: 0 4px 14px rgba(30, 31, 92, .08);
+             font-size: .75rem; font-weight: 500; line-height: 1; color: var(--muted); white-space: nowrap;
              font-variant-numeric: tabular-nums; pointer-events: none; }
+  .grn-cap[hidden] { display: none; }
+  .grn-cap .ic { width: 14px; height: 14px; flex: none; color: var(--periwinkle); }
+  .grn-cap b { font-weight: 600; color: var(--ink); }
+  .grn-cap .sep { width: 1px; height: 12px; background: var(--line-2); }
+  .grn-cap.who { padding-left: 3px; }
+  .grn-cap.who img { width: 22px; height: 22px; flex: none; border-radius: 50%; object-fit: cover;
+                     box-shadow: 0 0 0 1.5px var(--periwinkle); }
   /* The gear, outside the menu: grey, no chip, darker when Settings is open. */
   .grn .grn-item.grn-gear { align-self: center; padding: 8px; border-radius: 12px; color: var(--faint); }
   .grn .grn-gear:hover, .grn .grn-gear[aria-current="page"] { color: var(--muted); }
@@ -551,7 +567,7 @@
        client list, narrow enough that nothing leaves a band of empty page. */
     /* 116px: the fixed nav, then about 40px of air before the title. 88
        left the title pressed against the nav. */
-    width: 100%; max-width: 960px; margin: 0 auto; padding: 116px 32px 32px;
+    width: 100%; max-width: 960px; margin: 0 auto; padding: 128px 32px 32px;
   }
   /* Settings and Marketing are forms and lists, not a diary: they take the nav's own width (--nav-w,
      measured in fitSettings()), so its edges line up with the menu above. */
@@ -972,7 +988,7 @@
 
   /* ───────────── responsive ───────────── */
   @media (max-width: 1100px) {
-    .main { padding: 108px 24px 28px; }
+    .main { padding: 122px 24px 28px; }
   }
   @media (max-width: 720px) {
     .main { padding: 100px 16px 24px; }
@@ -3037,7 +3053,8 @@
   .fee-ref label { margin: 0; }
   .fee-ref .cof-money { max-width: 220px; }
   .pay-list { display: grid; gap: 10px; }
-  .pay-row { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .pay-row { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; background: var(--card);
+             box-shadow: 0 2px 8px rgba(30, 31, 92, .05); }
   .pay-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
   .pay-name { font-size: .92rem; overflow-wrap: anywhere; }
   .pay-st { display: inline-flex; align-items: center; gap: 6px; }
@@ -3045,7 +3062,16 @@
   .pay-figs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 10px; font-size: var(--fs-xs); color: var(--muted); }
   .pay-figs em { font-style: normal; margin-right: 6px; }
   .pay-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
-  .pay-form label { margin: 0; flex: 1 1 140px; min-width: 0; }
+  /* 120px a field (2026-12-10): at 140 a booth renter's four fields
+     pushed Save onto a line of its own, a band of empty card under them. */
+  .pay-form label { margin: 0; flex: 1 1 120px; min-width: 0; }
+  .pay-form > label:first-child, .pay-form > label:has([data-pay-start]) { flex-basis: 150px; }
+  .pay-form > label:has([data-pay-period]) { flex-basis: 96px; }
+  .pay-form select { white-space: nowrap; text-overflow: ellipsis; }
+  @media (max-width: 640px) {
+    /* Pay on its own line; Rent with Every, then Starting with Save. */
+    .pay-form > label:first-child { flex-basis: 100%; }
+  }
   .pay-form select, .pay-form input { width: 100%; }
   .pay-form .cof-money { margin: 0; }
   .pay-form .btn { flex: none; }
@@ -4734,7 +4760,7 @@
            until a number is connected in Settings, Karen AI. -->
       <span class="kc-txt"><span>Ask Karen</span><small id="karenBtnNum" hidden></small></span>
     </button>
-      <span class="grn-cap" id="navWho" data-no-i18n hidden></span>
+      <span class="grn-cap who" id="navWho" hidden><img id="navWhoPic" alt=""><span>Logged in as <b id="navWhoName" data-no-i18n></b></span></span>
     </div>
     <!-- Settings is a plain grey gear right of Ask Karen (asked for
          2026-12-10; it was the menu's last item). The count of people
@@ -6538,6 +6564,7 @@ const I18N_ES = {
   'Chosen when they were invited. It starts once they offer a service.': 'Elegido al invitarle. Empieza cuando ofrezca un servicio.',
   'Payment cannot be taken for their visits until this is set in Settings, Money, Stylist pay.': 'No se pueden cobrar sus visitas hasta elegirlo en Configuración, Dinero, Pago de estilistas.',
   'Staff pay': 'Pago del equipo',
+  'Logged in as': 'Sesión de',
   'Add pay for team members without a chair. They cash it out here themselves.': 'Agrega pago para quienes no tienen silla. Ellos mismos lo cobran aquí.',
   'Who': 'Quién',
   'What for': 'Por qué',
@@ -6967,7 +6994,8 @@ function paintMe() {
   // "Logged in as Dina" under Ask Karen: the first name, or the agency's
   // whole name, which is a company and has none.
   const nm = String(me.user.name || '').trim();
-  $('navWho').textContent = nm ? `Logged in as ${me.user.agency ? nm : nm.split(/\s+/)[0]}` : '';
+  $('navWhoName').textContent = nm ? (me.user.agency ? nm : nm.split(/\s+/)[0]) : '';
+  $('navWhoPic').src = personPhoto(me.user);
   $('navWho').hidden = !nm;
   paintNavClock();
   $('myName').textContent = me.user.name;
@@ -6983,10 +7011,12 @@ let navClockT = 0;
 function paintNavClock() {
   clearTimeout(navClockT);
   const tz = me?.salon?.timezone;
-  $('navClock').textContent = new Date().toLocaleString(LOCALE, {
-    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-    ...(tz ? { timeZone: tz } : {}),
-  });
+  // The day and the time as two parts, a hairline between them.
+  const now = new Date();
+  const z = tz ? { timeZone: tz } : {};
+  const day = now.toLocaleDateString(LOCALE, { weekday: 'short', month: 'short', day: 'numeric', ...z });
+  const time = now.toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit', ...z });
+  $('navClock').innerHTML = `${ic('calendar')}<b>${esc(day)}</b><i class="sep" aria-hidden="true"></i><span>${esc(time)}</span>`;
   navClockT = setTimeout(paintNavClock, 60000 - (Date.now() % 60000) + 50);
 }
 $('myEdit').onclick = () => openMember('me');
