@@ -14,7 +14,7 @@ import { DateTime } from 'luxon';
 import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { assertClientInChair, chairOf, clientInChairSql, seesAll } from '../../_lib/scope.js';
 import { query } from '../../_lib/db.js';
-import { GOOGLE_CONNECTED_SQL, googleOptional } from '../../_lib/google-busy.js';
+import { GOOGLE_CONNECTED_SQL, googleOptional, onlineHidden } from '../../_lib/google-busy.js';
 import {
   HOLD_RELEASED_KIND, INVITE_KIND, INVITE_REMINDER_KIND, MESSAGE_KINDS, RECEIPT_KIND, automationOn, previewHoldReleased, previewInvite,
   previewReceipt,
@@ -607,9 +607,10 @@ async function clientPrices(tenant) {
       `SELECT v.slug, v.name, v.category, to_jsonb(v) ->> 'price_unit' AS price_unit,
               EXISTS (SELECT 1 FROM stylist_services ss JOIN stylists s ON s.id = ss.stylist_id AND s.active
                         LEFT JOIN staff_users u ON u.id = s.staff_user_id
-                       WHERE ss.service_id = v.id AND (${GOOGLE_CONNECTED_SQL} OR s.slug = ANY($2::text[]))) AS online
+                       WHERE ss.service_id = v.id AND (${GOOGLE_CONNECTED_SQL} OR s.slug = ANY($2::text[]))
+                         AND NOT (s.slug = ANY($3::text[]))) AS online
          FROM services v WHERE v.tenant_id = $1 AND v.active ORDER BY v.sort_order`,
-      [tenant.id, googleOptional(tenant)],
+      [tenant.id, googleOptional(tenant), onlineHidden(tenant)],
     ),
   ]);
   return {

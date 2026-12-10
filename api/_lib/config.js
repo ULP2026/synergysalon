@@ -64,6 +64,18 @@ export const GOOGLE_OPTIONAL_STYLISTS = {
 };
 
 /**
+ * Slugs of stylists kept on the team but never offered to guests online
+ * (asked for 2026-12-10). Sydaria tests the app's booking; with her Google
+ * Calendar connected she was bookable on the website, and a real guest
+ * booked her. She stays on the team, on Appt. Book and bookable by the desk
+ * and Karen for the team; the website, the guest's own reschedule and Karen
+ * for clients leave her out (availability.js, services.js, starting prices).
+ */
+export const ONLINE_HIDDEN_STYLISTS = {
+  synergy: ['sydaria-davila'],
+};
+
+/**
  * Logins that may open and change other team members' accounts, as well as
  * the salon's owners. This is the agency that runs the app for the salon, so
  * it can set people up and help them without being made an owner. Matched on

@@ -15,7 +15,7 @@
  * miss a booking over risking a clash. Answers are kept for a minute per warm
  * function, because the booking survey asks for the same month repeatedly.
  */
-import { GOOGLE_OPTIONAL_STYLISTS } from './config.js';
+import { GOOGLE_OPTIONAL_STYLISTS, ONLINE_HIDDEN_STYLISTS } from './config.js';
 import { busyBetween, googleConfigured } from './google.js';
 import { icsBusyBetween, openLink } from './google-ics.js';
 
@@ -33,6 +33,11 @@ export function setGoogleReaderForTests(fn) { reader = fn; cache.clear(); }
 /** Slugs of this salon's stylists offered online without a Google Calendar. */
 export function googleOptional(tenant) {
   return GOOGLE_OPTIONAL_STYLISTS[tenant?.slug] ?? [];
+}
+
+/** Slugs of this salon's stylists never offered online, Google or not (config.js). */
+export function onlineHidden(tenant) {
+  return ONLINE_HIDDEN_STYLISTS[tenant?.slug] ?? [];
 }
 
 /**

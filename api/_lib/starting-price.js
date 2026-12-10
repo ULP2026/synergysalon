@@ -9,7 +9,7 @@
  * service nobody has priced has no starting price and shows none.
  */
 import { query } from './db.js';
-import { GOOGLE_CONNECTED_SQL, googleOptional } from './google-busy.js';
+import { GOOGLE_CONNECTED_SQL, googleOptional, onlineHidden } from './google-busy.js';
 import { chairHasLoginSql } from './noshow-chairs.js';
 import { ownPrice, withoutOwnPrices } from './timing.js';
 
@@ -46,14 +46,14 @@ export async function salonStartingPrices(tenant) {
   const { rows } = await query(
     `SELECT v.slug, v.name, v.category, v.price_cents,
             COALESCE(to_jsonb(u) -> 'services', to_jsonb(s) -> 'service_details', '{}'::jsonb) AS details,
-            (${GOOGLE_CONNECTED_SQL} OR s.slug = ANY($2::text[])) AS bookable,
+            ((${GOOGLE_CONNECTED_SQL} OR s.slug = ANY($2::text[])) AND NOT (s.slug = ANY($3::text[]))) AS bookable,
             ${chairHasLoginSql('s')} AS has_login
        FROM stylist_services ss
        JOIN stylists s ON s.id = ss.stylist_id AND s.active
        JOIN services v ON v.id = ss.service_id AND v.active
        LEFT JOIN staff_users u ON u.id = s.staff_user_id
       WHERE s.tenant_id = $1`,
-    [tenant.id, googleOptional(tenant)],
+    [tenant.id, googleOptional(tenant), onlineHidden(tenant)],
   );
   return startingPrices(rows.map((r) => ({ service: r, details: r.has_login ? r.details : withoutOwnPrices(r.details), bookable: r.bookable })));
 }

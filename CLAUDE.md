@@ -459,7 +459,15 @@ in or pasted address. The exception is the salon's four current stylists
 (Dina, Tami, Kim: `GOOGLE_OPTIONAL_STYLISTS` in `config.js`, by
 slug), kept on request: they are offered from their Synergy Calendar hours
 alone until they connect, then Google takes its busy time out as for anyone.
-Empty that list once all four have connected. The desk still books anyone. Google only ever takes
+Empty that list once all four have connected. The opposite list,
+`ONLINE_HIDDEN_STYLISTS` (asked for 2026-12-10, Sydaria: she tests the
+app's booking and a real guest booked her from the website), keeps a
+stylist on the team but never offers them online, Google or not: not in
+the survey's list (`/api/services`), no guest times or online booking
+(`availableSlots` with `google: true`, so the guest's reschedule and Karen
+for clients too), no starting price. The desk, Appt. Book and Karen for
+the team book them as before. `tests/online-hidden.integration.test.js`.
+The desk still books anyone. Google only ever takes
 time away: for guests (`google: true`
 on the public paths: `/api/availability`, `/api/enquiry`, `/api/book`
 through `createBooking` with `channel: 'online'`, and the guest's own

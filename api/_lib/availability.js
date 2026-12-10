@@ -16,7 +16,7 @@ import { DateTime, Interval } from 'luxon';
 import { centroWindows, fitsIn } from './centro-hours.js';
 import { MAX_ADVANCE_DAYS, MIN_LEAD_MIN, SLOT_STEP_MIN } from './config.js';
 import { releaseExpiredHolds } from './card-hold.js';
-import { googleBusyFor, googleOptional } from './google-busy.js';
+import { googleBusyFor, googleOptional, onlineHidden } from './google-busy.js';
 import { chairHasLoginSql } from './noshow-chairs.js';
 import { HttpError } from './http.js';
 import {
@@ -297,7 +297,9 @@ export async function availableSlots(client, tenant, {
     // their shift while their real diary was invisible to us. The salon's
     // current stylists are the exception until they connect (config.js).
     const optional = googleOptional(tenant);
-    stylists = stylists.filter((s) => gbusy.has(s.id) || optional.includes(s.slug));
+    // Some are on the team but never offered to guests at all (config.js).
+    const hidden = onlineHidden(tenant);
+    stylists = stylists.filter((s) => !hidden.includes(s.slug) && (gbusy.has(s.id) || optional.includes(s.slug)));
     if (!stylists.length) {
       throw new HttpError(404, stylistSlug
         ? 'That stylist is not taking online bookings yet. Please call the salon.'

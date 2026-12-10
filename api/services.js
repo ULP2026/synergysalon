@@ -1,7 +1,7 @@
 /** GET /api/services — the menu the booking form is built from. */
 import { websiteHours } from './_lib/hours.js';
 import { query } from './_lib/db.js';
-import { GOOGLE_CONNECTED_SQL, googleOptional } from './_lib/google-busy.js';
+import { GOOGLE_CONNECTED_SQL, googleOptional, onlineHidden } from './_lib/google-busy.js';
 import { consentText, firstAvailableText, policyFor, policyFrom } from './_lib/noshow-policy.js';
 import { stylistPhoto } from './_lib/stylist-photos.js';
 import { handler, json } from './_lib/http.js';
@@ -76,8 +76,11 @@ export default handler({
            JOIN stylists s ON s.id = ss.stylist_id AND s.active
            JOIN services v ON v.id = ss.service_id AND v.active
            LEFT JOIN staff_users u ON u.id = s.staff_user_id
-          WHERE s.tenant_id = $1`,
-        [tenant.id, googleOptional(tenant)],
+          WHERE s.tenant_id = $1
+            -- Kept on the team but never offered online, not even as a name
+            -- to call about (config.js, 2026-12-10).
+            AND NOT (s.slug = ANY($3::text[]))`,
+        [tenant.id, googleOptional(tenant), onlineHidden(tenant)],
       ),
       // Starting prices, only where the salon's owner shows them (Settings,
       // Salon): with the switch off they are not in this answer at all.
