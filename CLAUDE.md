@@ -3213,8 +3213,9 @@ must stay that way: anything committed here is served publicly.
   reference of round photos on menu panels). Each kind is an indigo panel
   (`.mcat`, `.mpanel`) with a round photo breaking out of its left edge
   (on top under 640px): the home page's own service-card pictures, and for
-  Skin, which has no photo yet, the salon's color bar (`LOOK` in the
-  page's script; swap it when one exists). Anton titles, a dotted leader to
+  Skin a generated photo of a brow shaping (`ee7f6c11…webp`, asked for
+  2026-12-10; swap it for a real one of the salon when there is one,
+  `LOOK` in the page's script). Anton titles, a dotted leader to
   each "Starting at" price, a link to the kind's page. Every name and price
   still comes from `/api/services`; nothing is typed in. The class is
   `.pmenu`, since the header's mega menu is `.menu`. Under it the call
