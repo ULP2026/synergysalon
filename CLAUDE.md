@@ -908,13 +908,13 @@ Where it lives in the console (Task 12):
   (`.grn-gear`, no ring), with the date and time on the salon's clock under
   the logo (`#navClock`, `paintNavClock`) and "Logged in as <first name>"
   under Ask Karen (`#navWho`, the agency's whole name); both hidden on a
-  phone. Later that day (asked for) each is a small glass card (`.grn-cap`)
-  lined up with the left edge of its chip: a calendar mark, the day in bold
-  and the time after a hairline; your headshot (`personPhoto`), then
-  "Logged in as" and the name in bold. `.main` is 128px down (122 under
-  1100px) to clear them. The same round, a booth renter's Stylist pay row
+  phone. Later that day (asked for) the logo's line became one small glass
+  card (`#navMe`, `.grn-cap.me`) lined up with the logo's left edge: your
+  headshot (`personPhoto`), your name over the day in bold and the time
+  after a hairline. "Logged in as" stays a plain line (`.grn-cap.plain`).
+  `.main` is 142px down (136 under 1100px) to clear the card. The same round, a booth renter's Stylist pay row
   fits on one line (fields 120px, Pay and Starting 150, Every 96); at 140
-  its Save button wrapped onto a line of its own. `.main` starts 128px down (122 and 100 on
+  its Save button wrapped onto a line of its own. `.main` starts 142px down (136 and 100 on
   smaller screens) so titles clear the fixed nav.
 - **No /staff in the app's addresses** on app.synergysalon.com (asked for
   2026-10-22): Home is `/`, then `/appointments`, `/clients`,

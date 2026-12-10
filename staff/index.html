@@ -486,9 +486,17 @@
   .grn-cap .ic { width: 14px; height: 14px; flex: none; color: var(--periwinkle); }
   .grn-cap b { font-weight: 600; color: var(--ink); }
   .grn-cap .sep { width: 1px; height: 12px; background: var(--line-2); }
-  .grn-cap.who { padding-left: 3px; }
-  .grn-cap.who img { width: 22px; height: 22px; flex: none; border-radius: 50%; object-fit: cover;
-                     box-shadow: 0 0 0 1.5px var(--periwinkle); }
+  /* Under the logo: the signed-in person's headshot, their name, then the
+     day and the time under it (asked for 2026-12-10). */
+  .grn-cap.me { height: auto; gap: 9px; padding: 5px 14px 5px 5px; border-radius: 16px; }
+  .grn-cap.me img { width: 32px; height: 32px; flex: none; border-radius: 50%; object-fit: cover;
+                    box-shadow: 0 0 0 1.5px var(--periwinkle); }
+  .grn-cap.me .nc-txt { display: grid; gap: 3px; }
+  .grn-cap.me .nc-name { font-size: .8rem; font-weight: 600; color: var(--ink); }
+  .grn-cap.me .nc-when { display: inline-flex; align-items: center; gap: 6px; }
+  /* "Logged in as" under Ask Karen stays a plain line. */
+  .grn-cap.plain { height: auto; padding: 0; border: 0; background: none; box-shadow: none;
+                   backdrop-filter: none; -webkit-backdrop-filter: none; left: 50%; transform: translateX(-50%); }
   /* The gear, outside the menu: grey, no chip, darker when Settings is open. */
   .grn .grn-item.grn-gear { align-self: center; padding: 8px; border-radius: 12px; color: var(--faint); }
   .grn .grn-gear:hover, .grn .grn-gear[aria-current="page"] { color: var(--muted); }
@@ -567,7 +575,7 @@
        client list, narrow enough that nothing leaves a band of empty page. */
     /* 116px: the fixed nav, then about 40px of air before the title. 88
        left the title pressed against the nav. */
-    width: 100%; max-width: 960px; margin: 0 auto; padding: 128px 32px 32px;
+    width: 100%; max-width: 960px; margin: 0 auto; padding: 142px 32px 32px;
   }
   /* Settings and Marketing are forms and lists, not a diary: they take the nav's own width (--nav-w,
      measured in fitSettings()), so its edges line up with the menu above. */
@@ -988,7 +996,7 @@
 
   /* ───────────── responsive ───────────── */
   @media (max-width: 1100px) {
-    .main { padding: 122px 24px 28px; }
+    .main { padding: 136px 24px 28px; }
   }
   @media (max-width: 720px) {
     .main { padding: 100px 16px 24px; }
@@ -4732,7 +4740,7 @@
       <a class="grn-logo glass-strong" id="navLogo" href="/staff" data-page="home" aria-label="Synergy Salon, go to Dashboard">
         <span class="grn-mark" aria-hidden="true"></span>
       </a>
-      <span class="grn-cap" id="navClock"></span>
+      <span class="grn-cap me" id="navMe"><img id="navMePic" alt="" hidden><span class="nc-txt"><span class="nc-name" id="navMeName" data-no-i18n hidden></span><span class="nc-when" id="navClock"></span></span></span>
     </div>
     <nav class="grn-pill glass-strong" id="grnPill" aria-label="Main">
       <span class="grn-ring" id="grnRing" aria-hidden="true"><span class="grn-ring-fill"></span></span>
@@ -4760,7 +4768,7 @@
            until a number is connected in Settings, Karen AI. -->
       <span class="kc-txt"><span>Ask Karen</span><small id="karenBtnNum" hidden></small></span>
     </button>
-      <span class="grn-cap who" id="navWho" hidden><img id="navWhoPic" alt=""><span>Logged in as <b id="navWhoName" data-no-i18n></b></span></span>
+      <span class="grn-cap plain" id="navWho" data-no-i18n hidden></span>
     </div>
     <!-- Settings is a plain grey gear right of Ask Karen (asked for
          2026-12-10; it was the menu's last item). The count of people
@@ -6564,7 +6572,6 @@ const I18N_ES = {
   'Chosen when they were invited. It starts once they offer a service.': 'Elegido al invitarle. Empieza cuando ofrezca un servicio.',
   'Payment cannot be taken for their visits until this is set in Settings, Money, Stylist pay.': 'No se pueden cobrar sus visitas hasta elegirlo en Configuración, Dinero, Pago de estilistas.',
   'Staff pay': 'Pago del equipo',
-  'Logged in as': 'Sesión de',
   'Add pay for team members without a chair. They cash it out here themselves.': 'Agrega pago para quienes no tienen silla. Ellos mismos lo cobran aquí.',
   'Who': 'Quién',
   'What for': 'Por qué',
@@ -6994,9 +7001,13 @@ function paintMe() {
   // "Logged in as Dina" under Ask Karen: the first name, or the agency's
   // whole name, which is a company and has none.
   const nm = String(me.user.name || '').trim();
-  $('navWhoName').textContent = nm ? (me.user.agency ? nm : nm.split(/\s+/)[0]) : '';
-  $('navWhoPic').src = personPhoto(me.user);
+  $('navWho').textContent = nm ? `Logged in as ${me.user.agency ? nm : nm.split(/\s+/)[0]}` : '';
   $('navWho').hidden = !nm;
+  // The card under the logo: their headshot and whole name over the day and time.
+  $('navMeName').textContent = nm;
+  $('navMeName').hidden = !nm;
+  $('navMePic').src = personPhoto(me.user);
+  $('navMePic').hidden = !nm;
   paintNavClock();
   $('myName').textContent = me.user.name;
   $('mySub').textContent = ROLE_LABEL[me.user.role] || me.user.role;
