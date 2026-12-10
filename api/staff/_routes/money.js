@@ -301,7 +301,7 @@ export default handler({
           [body.staff, tenant.id])).rows[0] : null;
         if (!who) throw new HttpError(404, 'No such stylist.');
         const { rows } = await db.query('SELECT 1 FROM stylists WHERE staff_user_id = $1::uuid', [who.id]);
-        if (rows.length) throw new HttpError(409, `${who.name} has a chair now. Change their pay under Stylist pay.`, 'HAS_CHAIR');
+        if (rows.length) throw new HttpError(409, `${who.name} has a chair now. Change their pay in their window under Team.`, 'HAS_CHAIR');
         await keepForChair(db, who.id, a, timeZone);
         return;
       }

@@ -150,7 +150,8 @@ test('removing somebody with a balance asks first, and the answer follows to the
 });
 
 test('pay chosen for somebody with no chair yet is shown and saved by their login', () => {
-  assert.match(body('paintPayCard'), /pendingPay/);
+  // In their own Team window since Luis's final review (2026-12-10).
+  assert.match(body('memberPayRow'), /pendingPay/);
   assert.match(html, /row\.dataset\.staff \? \{ staff: row\.dataset\.staff, arrangement/);
 });
 

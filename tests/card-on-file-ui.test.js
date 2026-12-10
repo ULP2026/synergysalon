@@ -33,9 +33,13 @@ const es = (t) => {
   return null;
 };
 
-test('Money has the three card-on-file cards, painted when the tab opens', () => {
-  const money = html.slice(html.indexOf('id="set-payment"'), html.indexOf('id="subCard"'));
-  for (const id of ['nsCard', 'payCard', 'feeCard']) assert.ok(money.includes(`id="${id}"`), `#${id} is on Money`);
+test('Money has the no-show policy and the fees; the pay rules are on Salon Settings', () => {
+  // Luis's final review (2026-12-10): each person's pay is in their own Team
+  // window; the salon-wide pay rules moved to Salon Settings.
+  const money = html.slice(html.indexOf('id="set-payment"'));
+  for (const id of ['nsCard', 'feeCard']) assert.ok(money.includes(`id="${id}"`), `#${id} is on Money`);
+  const salon = html.slice(html.indexOf('id="set-me"'), html.indexOf('id="set-team"'));
+  assert.ok(salon.includes('id="payCard"'), '#payCard is on Salon Settings');
   assert.match(body('renderFinance'), /renderMoneyCards\(\)/);
 });
 

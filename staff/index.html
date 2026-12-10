@@ -3430,6 +3430,42 @@
 
   /* ── Team Settings: RocketOS's stacked settings column ───────────────── */
   .acct { width: 100%; display: flex; flex-direction: column; gap: 16px; }
+  /* Luis's final review (2026-12-10): two cards side by side, half each
+     (Salon Settings: Stripe and Subscription; Money: Payroll and Fees to
+     review), one under the other on a narrow screen. A hidden card leaves
+     the other the whole row. */
+  .set-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .set-duo > .acard { margin: 0; min-width: 0; }
+  .set-duo > .acard.hidden + .acard, .set-duo > .acard:has(+ .acard.hidden) { grid-column: 1 / -1; }
+  @media (max-width: 860px) { .set-duo { grid-template-columns: minmax(0, 1fr); } }
+  /* Services & pricing and Available Hours fold in somebody's window. */
+  .md-foldh { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+              background: none; border-left: 0; border-right: 0; border-bottom: 0; font-family: inherit; text-align: left; cursor: pointer; }
+  .md-foldh:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .md-chev { display: grid; place-items: center; width: 22px; height: 22px; color: var(--muted); transition: transform var(--t) var(--ease); }
+  .md-chev .ic { width: 15px; height: 15px; }
+  .md-foldh[aria-expanded="true"] .md-chev { transform: rotate(90deg); }
+  .mw-svc.folded > :not(.md-foldh), .mw-hrs.folded > :not(.md-foldh) { display: none !important; }
+  /* Other: own services and the no-show fee, after the five kinds. */
+  .svc-other { display: grid; gap: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); }
+  .svc-other .so-exp { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; margin: -4px -6px 0 50px;
+                       border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .svc-other .so-exp:hover { background: var(--raise); }
+  .svc-other .so-exp:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .svc-other b { display: block; font-size: .88rem; font-weight: 600; }
+  .svc-other small { display: block; font-size: .75rem; color: var(--muted); }
+  .svc-other .svc-nm { flex: 1; min-width: 0; }
+  .svc-other .svc-chev { flex: none; display: grid; place-items: center; width: 22px; height: 22px; color: var(--muted);
+                         transition: transform var(--t) var(--ease); }
+  .svc-other .svc-chev .ic { width: 15px; height: 15px; }
+  .svc-other.open .svc-chev { transform: rotate(90deg); }
+  .svc-other .so-bd { display: none; gap: 12px; padding-top: 10px; }
+  .svc-other.open .so-bd { display: grid; }
+  .svc-other .so-bd > .svc-notes { margin: 0; }
+  /* A team row and its ⋯ menu (2026-12-10). */
+  .tm-item { position: relative; display: flex; align-items: center; gap: 4px; }
+  .tm-item > .tm-row { flex: 1; min-width: 0; }
+  .tm-item > .tm-more { flex: none; }
   .acard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; box-shadow: var(--e1); }
   .ahead { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .95rem; font-weight: 650; color: var(--ink); }
   .ahead .ic { width: 17px; height: 17px; color: var(--periwinkle); }
@@ -4873,8 +4909,7 @@
 
     <section class="view hidden" id="view-settings">
       <div class="seg wrapseg" id="setSeg" role="group" aria-label="Settings sections">
-        <button type="button" data-set="me" aria-pressed="true">My Settings</button>
-        <button type="button" data-set="salon" aria-pressed="false">Salon</button>
+        <button type="button" data-set="me" aria-pressed="true">Salon Settings</button>
         <button type="button" data-set="team" aria-pressed="false">Team</button>
         <button type="button" data-set="marketing" aria-pressed="false">Automations</button>
         <button type="button" data-set="payment" aria-pressed="false" data-admin>Money</button>
@@ -4885,7 +4920,78 @@
            what the person chip in the top corner held. It is you alone: your
            own profile, how the app looks in this browser, and signing out,
            which moved here from Team. Text only, no picture, as asked. -->
+      <!-- Salon Settings (Luis's final review, 2026-12-10): the first tab
+           and where the gear opens. The salon's own things: its profile,
+           the prices clients see, its Stripe and its subscription side by
+           side, then Appearance and Sign out. Your own profile, services and
+           hours moved to the top of Team; the separate Salon tab is gone
+           (old links to it land here). Everyone opens it; Stripe, the
+           subscription and the pay rules are the owner's and admins'. -->
       <div class="setpane" id="set-me">
+      <div class="acct">
+          <section class="acard">
+            <h2 class="ahead"><svg class="ic"><use href="#i-store"/></svg>Salon Profile</h2>
+            <p class="asub">What clients see: the salon&rsquo;s name, logo and how to reach you. The logo
+              is also the mark in the menu at the top of this app.</p>
+            <div id="business"></div>
+          </section>
+
+          <!-- Prices clients see (070): the owner's switch, and what each
+               service shows. Filled by loadClientPrices for the owner and
+               admins; nobody else gets the card. -->
+          <section class="acard hidden" id="cpCard" aria-labelledby="cpTitle"></section>
+
+          <div class="set-duo" id="salonDuo">
+          <section class="acard sst-card hidden" id="stripeCard" aria-labelledby="sstTitle"></section>
+
+          <section class="acard sub-card" id="subCard" data-admin aria-labelledby="subTitle">
+            <h2 class="ahead" id="subTitle"><svg class="ic"><use href="#i-zap"/></svg>Subscription</h2>
+            <p class="asub">Your plan for the Synergy app: Appt. Book, Clients, Karen AI, Automations and the team, for the whole salon.</p>
+            <div class="sub-plan">
+              <div class="sub-name"><small>Plan</small><b>Synergy Salon App</b></div>
+              <div class="sub-price" id="subPrice"></div>
+            </div>
+            <div class="sub-acts">
+              <button type="button" class="btn" id="subActivate" disabled aria-describedby="subSoon">Activate subscription</button>
+              <span class="chip" id="subSoon">Coming soon</span>
+            </div>
+            <p class="small muted" style="margin:10px 0 0">Nothing is charged today. Activating opens once card payments are connected.</p>
+          </section>
+          </div>
+
+          <!-- The salon's pay rules (who pays a dispute fee, unpaid rent
+               carrying forward): the whole salon's, so they sit here, not in
+               any one person's window. Owner and admins; paintPayCard(). -->
+          <section class="acard cof-card hidden" id="payCard" aria-labelledby="payTitle"></section>
+
+          <section class="acard">
+            <h2 class="ahead"><svg class="ic"><use href="#i-sun"/></svg>Appearance</h2>
+            <div class="arow">
+              <div><b>Dark Mode</b><span>Toggle between light and dark theme</span></div>
+              <button type="button" class="switch" id="darkSwitch" role="switch" aria-checked="false" aria-label="Dark Mode"><span></span></button>
+            </div>
+            <!-- Language (asked for 2026-10-31): English or Spanish, per
+                 browser like Dark Mode. Each name in its own language. -->
+            <div class="arow">
+              <div><b>Language</b><span>The app’s menus, buttons and labels, and Karen’s answers.</span></div>
+              <select id="langSel" class="lang-sel" aria-label="Language" data-no-i18n>
+                <option value="en">English</option>
+                <option value="es">Español</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- Sign out, at the foot of your own settings. It once lived only in
+               your own profile dialog, which nobody thinks to open to leave. -->
+          <button type="button" class="btn signout" id="signOutBtn">
+            <svg class="ic"><use href="#i-signout"/></svg>Sign out</button>
+      </div>
+      </div>
+
+      <!-- Team (Luis's final review, 2026-12-10): My profile first (your
+           picture and name, Edit my profile, and your own services, prices
+           and hours, which were on My Settings), then the team. -->
+      <div class="setpane hidden" id="set-team">
       <div class="acct">
           <section class="acard">
             <h2 class="ahead"><svg class="ic"><use href="#i-user"/></svg>My Profile</h2>
@@ -4923,56 +5029,6 @@
             </div>
           </section>
 
-          <section class="acard">
-            <h2 class="ahead"><svg class="ic"><use href="#i-sun"/></svg>Appearance</h2>
-            <div class="arow">
-              <div><b>Dark Mode</b><span>Toggle between light and dark theme</span></div>
-              <button type="button" class="switch" id="darkSwitch" role="switch" aria-checked="false" aria-label="Dark Mode"><span></span></button>
-            </div>
-            <!-- Language (asked for 2026-10-31): English or Spanish, per
-                 browser like Dark Mode. Each name in its own language. -->
-            <div class="arow">
-              <div><b>Language</b><span>The app’s menus, buttons and labels, and Karen’s answers.</span></div>
-              <select id="langSel" class="lang-sel" aria-label="Language" data-no-i18n>
-                <option value="en">English</option>
-                <option value="es">Español</option>
-              </select>
-            </div>
-          </section>
-
-          <!-- Sign out, at the foot of your own settings. It once lived only in
-               your own profile dialog, which nobody thinks to open to leave. -->
-          <button type="button" class="btn signout" id="signOutBtn">
-            <svg class="ic"><use href="#i-signout"/></svg>Sign out</button>
-      </div>
-      </div>
-
-      <!-- Salon: what clients see of the salon (where their replies go moved
-           to Karen AI, 2026-11-06). Everyone reads it; owner and admins edit.
-           Salon and Team were one "Salon & Team" tab from 2026-10-15 until
-           they were split again on request on 2026-10-23. -->
-      <div class="setpane hidden" id="set-salon">
-      <div class="acct">
-          <!-- Salon Profile first (asked for 2026-10-30); the reply-to card
-               had been first since it was short and easy to miss below. -->
-          <section class="acard">
-            <h2 class="ahead"><svg class="ic"><use href="#i-store"/></svg>Salon Profile</h2>
-            <p class="asub">What clients see: the salon&rsquo;s name, logo and how to reach you. The logo
-              is also the mark in the menu at the top of this app.</p>
-            <div id="business"></div>
-          </section>
-
-          <!-- Prices clients see (070): the owner's switch, and what each
-               service shows. Filled by loadClientPrices for the owner and
-               admins; nobody else gets the card. -->
-          <section class="acard hidden" id="cpCard" aria-labelledby="cpTitle"></section>
-
-      </div>
-      </div>
-
-      <!-- Team: the people. Appearance and Sign out moved to My settings. -->
-      <div class="setpane hidden" id="set-team">
-      <div class="acct">
           <section class="acard">
             <h2 class="ahead"><svg class="ic"><use href="#i-shield"/></svg>Team Members</h2>
             <p class="asub" id="teamSub">Your profile and the people who work here. Click your picture to edit it and your prices.</p>
@@ -5108,59 +5164,23 @@
            Billing moved here from Salon. Owners, admins and managers only.
            Billing was a tab of its own until 2026-10-26, then a card on
            Salon; Payroll shows only "Coming soon" since 2026-10-30. -->
+      <!-- Money (Luis's final review, 2026-12-10): Payroll and Fees to
+           review side by side, Finance under them. The salon's Stripe and
+           Subscription moved to Salon Settings, Stylist pay into each
+           person's window under Team. -->
       <div class="setpane hidden" id="set-payment">
       <div class="acct">
-          <!-- Subscription (asked for 2026-11-02, when the tab became Money):
-               what the Synergy app costs, shown before anyone activates. The
-               price is not set yet, so it says so rather than showing a
-               figure, and Activate cannot be pressed until payments are
-               connected (Stripe). Put the price in SUBSCRIPTION below. -->
-          <!-- Finance, above Subscription (moved here from Home on request,
-               2026-11-03; it was on Home from 2026-10-24, and on Marketing
-               before that). Owners, admins and managers only, as the tab is,
-               and on the server; filled by renderFinance(). -->
-          <!-- The salon's Stripe (Synergy App 1.0, asked for 2026-11-13: "connect
-               like Centro does"): Connect with Stripe opens Stripe's own
-               sign-in, the owner approves, and the salon's own account is
-               linked (api/staff/_routes/stripe.js). Owner and admins only;
-               renderSalonStripe(). Saved cards and no-show fees will use it. -->
-          <section class="acard sst-card hidden" id="stripeCard" aria-labelledby="sstTitle"></section>
-
-          <!-- Card on file (2026-11-25): the no-show policy (everyone reads
-               it, the owner and admins change it), the fees waiting for a
-               person (the owner and admins every fee, a manager their own
-               chair, a stylist their own read-only) and how each stylist is
-               paid (the owner and admins). Who may do what comes from the
-               server's answer, never a role check here. renderMoneyCards(). -->
-          <section class="acard cof-card" id="nsCard" aria-labelledby="nsTitle"></section>
+          <div class="set-duo" id="moneyDuo">
+          <section class="acard pr-card" id="cashCard" aria-labelledby="cashTitle"></section>
           <section class="acard cof-card hidden" id="feeCard" aria-labelledby="feeTitle"></section>
-          <section class="acard cof-card hidden" id="payCard" aria-labelledby="payTitle"></section>
+          </div>
 
           <section class="acard hm-fin hidden" id="homeFin" aria-label="Finance"></section>
 
-          <!-- Payroll (2026-11-05; "Cash out" from 2026-11-04, renamed on
-               request, and the separate "Payroll · Coming soon" card that sat
-               under Subscription taken off as a duplicate): the balance of
-               earned income, Cash Out, and every payout. Paid by Stripe
-               Connect (payroll.js); renderPayroll(). -->
-          <section class="acard pr-card" id="cashCard" aria-labelledby="cashTitle"></section>
-
-          <section class="acard sub-card" id="subCard" data-admin aria-labelledby="subTitle">
-            <h2 class="ahead" id="subTitle"><svg class="ic"><use href="#i-zap"/></svg>Subscription</h2>
-            <p class="asub">Your plan for the Synergy app: Appt. Book, Clients, Karen AI, Automations and the team, for the whole salon.</p>
-            <div class="sub-plan">
-              <div class="sub-name"><small>Plan</small><b>Synergy Salon App</b></div>
-              <div class="sub-price" id="subPrice"></div>
-            </div>
-            <div class="sub-acts">
-              <button type="button" class="btn" id="subActivate" disabled aria-describedby="subSoon">Activate subscription</button>
-              <span class="chip" id="subSoon">Coming soon</span>
-            </div>
-            <p class="small muted" style="margin:10px 0 0">Nothing is charged today. Activating opens once card payments are connected.</p>
-          </section>
-
-          <!-- No Billing card (taken off on request, 2026-11-03), and no
-               Payroll card here since 2026-11-05: Payroll is the card above. -->
+          <!-- The no-show policy stays here until Luis decides how much of it
+               each person sets (cancel window and grace, or only their fee);
+               each person's fee is already in their own window. -->
+          <section class="acard cof-card" id="nsCard" aria-labelledby="nsTitle"></section>
       </div>
       </div>
     </section>
@@ -5368,6 +5388,15 @@
       <div class="md-sec">Connect your tools</div>
       <div id="memberToolsList"></div>
 
+      <!-- How this person is paid (Luis's final review, 2026-12-10: "each one
+           is individual"): commission or booth rent, set here by the owner
+           and admins only, one person at a time. It was a list of everyone
+           on Money, Stylist pay. paintMemberPay(). -->
+      <div id="memberPayWrap" hidden>
+        <div class="md-sec">Stylist pay</div>
+        <div id="memberPay" class="pay-list"></div>
+      </div>
+
       <!-- The work: services, prices and hours, for everybody, the owner
            included; an owner can be a stylist too. Your own are in My
            Settings (2026-11-03): this block moves there while that tab is
@@ -5376,7 +5405,10 @@
       <div id="memberWork">
         <div class="mw-svc">
         <!-- Services and prices: four switches, a price beside each one that is on. -->
-        <div class="md-sec">Services &amp; pricing</div>
+        <!-- Folded when the owner opens somebody (Luis's final review,
+             2026-12-10): there, open with a click. Hidden in My profile,
+             whose own tabs do the same job. -->
+        <button type="button" class="md-sec md-foldh" aria-expanded="true">Services &amp; pricing<span class="md-chev" aria-hidden="true"><svg class="ic"><use href="#i-right"/></svg></span></button>
         <p class="small muted mw-long" style="margin:-6px 0 10px">Turn on each kind of work offered. It opens to its services: choose exactly which are offered, with each one's own price and how many minutes it takes. Guests are booked for exactly these times. For color, the Break is processing time, when you are free to take somebody else.</p>
         <div class="svcs" id="memberSvcs"></div>
         <p class="cof-hint" id="memberNoPrices" hidden>No prices or no-show fee until this stylist has a login. Their services and minutes still count.</p>
@@ -5399,7 +5431,7 @@
              schedules: only the admin sets a stylist's hours (hoursOpen()). -->
         <!-- "Available Hours" since 2026-11-03 (on request; it was Working
              hours): the times a guest can be booked with this person. -->
-        <div class="md-sec">Available Hours</div>
+        <button type="button" class="md-sec md-foldh" aria-expanded="true">Available Hours<span class="md-chev" aria-hidden="true"><svg class="ic"><use href="#i-right"/></svg></span></button>
         <p class="small muted wh-note" id="whNote">The times guests can book with this person. A day switched off is closed.</p>
         <div id="memberHoursWrap" class="wh wh-off">
           <div class="hrs" id="memberHours"></div>
@@ -6262,7 +6294,8 @@ const I18N_ES = {
   'Add': 'Agregar', 'Cancel': 'Cancelar', 'Save': 'Guardar', 'Close': 'Cerrar', 'Back': 'Atrás', 'Open': 'Abrir',
   'Confirm': 'Confirmar', 'Optional': 'Opcional', 'Loading…': 'Cargando…', 'Copy': 'Copiar', 'Copy link': 'Copiar enlace',
   // Settings
-  'My Settings': 'Mi configuración', 'Salon': 'Salón', 'Team': 'Equipo', 'Karen AI': 'Karen IA',
+  'My Settings': 'Mi configuración', 'Salon Settings': 'Configuración del salón', 'Pay rules': 'Reglas de pago',
+  'Send password reset': 'Enviar cambio de contraseña', 'Salon': 'Salón', 'Team': 'Equipo', 'Karen AI': 'Karen IA',
   'My Profile': 'Mi perfil', 'Change my picture': 'Cambiar mi foto', 'Edit my profile': 'Editar mi perfil', 'Appearance': 'Apariencia', 'Dark Mode': 'Modo oscuro',
   'Toggle between light and dark theme': 'Cambia entre tema claro y oscuro', 'Sign out': 'Cerrar sesión',
   'Language': 'Idioma', 'The app’s menus, buttons and labels, and Karen’s answers.': 'Los menús, botones y etiquetas de la app, y las respuestas de Karen.',
@@ -8909,6 +8942,52 @@ function payRow(s) {
   </div>`;
 }
 
+/**
+ * One person's pay in their Team window (Luis's final review, 2026-12-10):
+ * the owner and admins only, for somebody else. Their chair's row from the
+ * money settings; a stylist with no chair yet has the pay kept for them
+ * until they have one. Front desk and others with no chair have none.
+ */
+let payFor = null;
+async function paintMemberPay(m, self) {
+  payFor = m;
+  const wrap = $('memberPayWrap');
+  const host = $('memberPay');
+  wrap.hidden = true;
+  host.innerHTML = '';
+  if (!m || self || !me?.user?.canManageTeam || m.status === 'pending') return;
+  if (!m.stylistSlug && m.role !== 'stylist') return;
+  wrap.hidden = false;
+  host.innerHTML = skeleton(1);
+  if (!moneyCfg || Date.now() - moneyAt > 60000 || !moneyCfg.canEdit) {
+    try {
+      moneyCfg = await api('/api/staff/money');
+      moneyAt = Date.now();
+    } catch (err) {
+      if (payFor === m) host.innerHTML = `<p class="muted small">${esc(err.message === 'signed out' ? '' : err.message)}</p>`;
+      return;
+    }
+  }
+  // Another person opened meanwhile: theirs is drawn by their own call.
+  if (payFor !== m) return;
+  memberPayRow();
+}
+/** Draws the open person's pay row from moneyCfg; returns its host. */
+function memberPayRow() {
+  const m = payFor;
+  const host = $('memberPay');
+  // Who may set pay is the server's answer (canEdit), as on every money card.
+  if (!m || !moneyCfg) return host;
+  if (!moneyCfg.canEdit) { $('memberPayWrap').hidden = true; return host; }
+  const row = (m.stylistSlug && (moneyCfg.stylists || []).find((x) => x.slug === m.stylistSlug))
+    || (moneyCfg.pendingPay || []).filter((x) => String(x.staffId) === String(m.id)).map((x) => ({ ...x, slug: `staff-${x.staffId}` }))[0]
+    || (!m.stylistSlug && !m.noLogin ? { slug: `staff-${m.id}`, staffId: m.id, name: m.name, arrangement: null } : null);
+  host.innerHTML = row ? payRow(row)
+    : '<p class="small muted">Their chair is switched off, so there is no pay to set. Turn on a service they offer first.</p>';
+  return host;
+}
+$('memberPay').addEventListener('click', (e) => savePayRow(e, memberPayRow));
+
 function paintPayCard() {
   const host = $('payCard');
   const c = moneyCfg;
@@ -8917,9 +8996,11 @@ function paintPayCard() {
   host.classList.toggle('hidden', !c.canEdit);
   if (!c.canEdit) { host.innerHTML = ''; return; }
   const ps = c.paySettings || {};
-  host.innerHTML = `<h2 class="ahead" id="payTitle">${ic('users-plus')}Stylist pay</h2>
-    <p class="asub">How each stylist is paid decides how a fee is split: a commission share, or booth rent the salon takes from their share.</p>
-    <div class="pay-list">${[...(c.stylists || []), ...(c.pendingPay || []).map((x) => ({ ...x, slug: `staff-${x.staffId}` }))].map(payRow).join('') || '<p class="small muted">No stylists yet.</p>'}</div>
+  // Only the salon's rules here since Luis's final review (2026-12-10): how
+  // each stylist is paid is set in their own window under Team
+  // (paintMemberPay), one person at a time.
+  host.innerHTML = `<h2 class="ahead" id="payTitle">${ic('users-plus')}Pay rules</h2>
+    <p class="asub">The salon's rules for every stylist's pay. Each stylist's own commission or booth rent is set in their window under Team.</p>
     <div class="pay-set">
       <label><span>Who pays a dispute fee</span><select id="payDispute">
         ${[['salon', 'The salon'], ['stylist', 'The stylist'], ['platform', 'The platform']].map(([k, l]) =>
@@ -8931,6 +9012,19 @@ function paintPayCard() {
       <p class="note hidden" id="payNote"></p>
       <div class="cof-acts"><button type="button" class="btn quiet" id="paySetSave">Save pay settings</button></div>
     </div>`;
+}
+
+/** Salon Settings, Pay rules: the money settings, read if not already. */
+async function loadPayRules() {
+  if (moneyCfg && Date.now() - moneyAt < 60000) { paintPayCard(); return; }
+  try {
+    moneyCfg = await api('/api/staff/money');
+    moneyAt = Date.now();
+  } catch (err) {
+    if (err.message !== 'signed out') $('payCard').classList.add('hidden');
+    return;
+  }
+  paintPayCard();
 }
 
 /** The arrangement as typed in one stylist's row, or { error }. */
@@ -8950,8 +9044,10 @@ function payFromRow(row) {
   return { arrangement: { payType: 'booth_renter', rentCents, rentPeriod: row.querySelector('[data-pay-period]').value, rentStartsOn: start } };
 }
 
-$('payCard').addEventListener('change', (e) => {
-  const sel = e.target.closest('[data-pay-type]');
+// A pay row's form shows the boxes for the kind of pay chosen (one person's
+// row in their Team window since 2026-12-10).
+document.addEventListener('change', (e) => {
+  const sel = e.target.closest?.('[data-pay-type]');
   if (sel) sel.closest('.pay-form').dataset.type = sel.value;
 });
 $('payCard').addEventListener('click', async (e) => {
@@ -8979,6 +9075,13 @@ $('payCard').addEventListener('click', async (e) => {
     } finally { moneyBusy = false; btn.disabled = false; }
     return;
   }
+});
+
+/**
+ * Save one stylist's pay from their row, then read the figures again (the
+ * rent owed may have moved with it) and draw the row afresh with repaint().
+ */
+async function savePayRow(e, repaint) {
   const save = e.target.closest('[data-pay-save]');
   if (!save) return;
   const row = save.closest('[data-pay]');
@@ -8996,18 +9099,18 @@ $('payCard').addEventListener('click', async (e) => {
     payBusy.delete(slug);
     moneyCfg = await api('/api/staff/money');
     moneyAt = Date.now();
-    paintPayCard();
-    const again = $('payCard').querySelector(`[data-pay="${CSS.escape(slug)}"] [data-pay-note]`);
+    const host = repaint();
+    const again = host?.querySelector(`[data-pay-note]`);
     if (again) note(again, 'Saved.', 'ok');
   } catch (err) {
     if (err.message === 'signed out') return;
     note(say, err.message);
   } finally {
     payBusy.delete(slug);
-    const b = $('payCard').querySelector(`[data-pay="${CSS.escape(slug)}"] [data-pay-save]`);
+    const b = document.querySelector(`[data-pay="${CSS.escape(slug)}"] [data-pay-save]`);
     if (b) b.disabled = false;
   }
-});
+}
 
 // ── fees to review ──
 
@@ -9293,8 +9396,6 @@ async function renderFinance() {
   // anyone else their own income (the server scopes it to their chair).
   const own = !me?.user?.canAdmin;
   host.classList.remove('hidden');
-  $('subCard').classList.toggle('hidden', !me?.user?.canManageTeam);
-  renderSalonStripe();
   renderMoneyCards();
   renderPayroll();
   const periods = [['month', 'This month'], ['last', 'Last month'], ['30', 'Last 30 days'], ['year', 'This year']];
@@ -17047,6 +17148,9 @@ function paintServices(services = {}, own = []) {
   const items = services.items && typeof services.items === 'object' ? services.items : {};
   svcOwn = (own || []).map((x) => ({ ...x }));
   svcOwnEditing = null;
+  // The fee box lives in Other (below), which is redrawn with the list:
+  // bring it home first, or replacing the list would throw it away.
+  $('memberNotesWrap').after($('memberFeeWrap'));
   $('memberSvcs').innerHTML = SERVICE_KINDS.map(([key, label, hint]) => {
     const v = services[key] || {};
     const list = svcOfKind(key);
@@ -17172,14 +17276,46 @@ function ownForm(x, at) {
   </div>`;
 }
 
-function paintOwn() {
-  let box = $('svcOwn');
-  if (!box) {
-    $('memberSvcs').insertAdjacentHTML('beforeend', '<div class="svc-own" id="svcOwn"></div>');
-    box = $('svcOwn');
+/**
+ * Other (Luis's final review, 2026-12-10): a folding group after the five
+ * kinds holding the person's own services and their No-show & late-cancel
+ * fee. It has no switch: the fee is not a kind of work to turn off.
+ */
+function otherGroup() {
+  let other = $('svcOther');
+  if (!other) {
+    $('memberSvcs').insertAdjacentHTML('beforeend', `<div class="svc-other" id="svcOther">
+      <button type="button" class="so-exp" aria-expanded="false" aria-controls="svcOtherBd">
+        <span class="svc-nm"><b>Other</b><small>Own services, and the no-show &amp; late-cancel fee</small></span>
+        <span class="svc-chev" aria-hidden="true">${ic('right')}</span></button>
+      <div class="so-bd" id="svcOtherBd" inert><div class="svc-own" id="svcOwn"></div></div>
+    </div>`);
+    other = $('svcOther');
   }
+  const fee = $('memberFeeWrap');
+  if (fee.parentElement !== $('svcOtherBd')) $('svcOtherBd').appendChild(fee);
+  return other;
+}
+function setOtherOpen(open) {
+  const other = $('svcOther');
+  if (!other) return;
+  other.classList.toggle('open', open);
+  other.querySelector('.so-exp').setAttribute('aria-expanded', String(open));
+  $('svcOtherBd').inert = !open;
+}
+/** Other shows while it holds something: own services, or the fee box. */
+function paintOtherVisibility() {
+  const other = $('svcOther');
+  if (other) other.hidden = $('svcOwn').hidden && $('memberFeeWrap').hidden;
+}
+
+function paintOwn() {
+  otherGroup();
+  // Writing a service: Other is open, or its form would sit folded away.
+  if (svcOwnEditing !== null) setOtherOpen(true);
+  const box = $('svcOwn');
   const edit = ownEditable();
-  if (!edit && !svcOwn.length) { box.hidden = true; box.innerHTML = ''; return; }
+  if (!edit && !svcOwn.length) { box.hidden = true; box.innerHTML = ''; paintOtherVisibility(); return; }
   box.hidden = false;
   const rows = svcOwn.map((x, i) => (svcOwnEditing === i ? ownForm(x, i) : `
     <div class="own-r${x.on ? '' : ' off'}" data-own="${i}">
@@ -17197,6 +17333,7 @@ function paintOwn() {
     ${rows}
     ${svcOwnEditing === 'new' ? ownForm({ on: true }, 'new') : ''}
     ${edit && svcOwnEditing === null ? `<button type="button" class="btn quiet sm own-add" data-own-add>${ic('plus')}Add a service</button>` : ''}`;
+  paintOtherVisibility();
 }
 
 /** Their own services as the server takes them (profile.js, ownServicesFrom). */
@@ -17311,6 +17448,8 @@ function svcOpen(row, open) {
   row.querySelector('.svc-bd').inert = !open;
 }
 $('memberSvcs').onclick = (e) => {
+  const so = e.target.closest('.so-exp');
+  if (so) { setOtherOpen(so.getAttribute('aria-expanded') !== 'true'); return; }
   // A greyed box in a kind that is off (2026-11-04): tapping it switches the
   // kind on and puts the cursor in it. Boxes that did nothing when tapped
   // read as a form that was broken.
@@ -17542,6 +17681,8 @@ function workTo(ctx) {
   const w = $('memberWork');
   if (ctx === 'self') $('myWorkSlot').appendChild(w);
   else $('memberWorkHome').after(w);
+  // My profile has its own two tabs, so nothing there is folded.
+  if (ctx === 'self') setWorkFolds(false);
   // Your own settings always show your prices: you have a login.
   if (ctx === 'self') {
     $('memberSvcs').classList.remove('no-prices');
@@ -17551,7 +17692,26 @@ function workTo(ctx) {
     ? 'When guests can book you. A day switched off is closed.'
     : 'The times guests can book with this person. A day switched off is closed.';
 }
-/** My Settings: your own services, prices and hours, from your own account. */
+/**
+ * Services & pricing and Available Hours, folded or open (Luis's final
+ * review, 2026-12-10: folded when the owner opens somebody, a click opens
+ * each). Folded parts are out of the tab order too.
+ */
+function setWorkFolds(folded) {
+  for (const h of document.querySelectorAll('#memberWork .md-foldh')) setWorkFold(h, !folded);
+}
+function setWorkFold(head, open) {
+  const sec = head.parentElement;
+  sec.classList.toggle('folded', !open);
+  head.setAttribute('aria-expanded', String(open));
+  for (const el of sec.children) if (el !== head) el.inert = !open;
+}
+$('memberWork').addEventListener('click', (e) => {
+  const h = e.target.closest('.md-foldh');
+  if (h) setWorkFold(h, h.getAttribute('aria-expanded') !== 'true');
+});
+
+/** Team, My profile: your own services, prices and hours, from your own account. */
 async function loadMyWork() {
   if ($('memberDlg').open) return;
   workTo('self');
@@ -17590,7 +17750,7 @@ $('myWorkSave').onclick = async () => {
 };
 // Back to My Settings after the owner's Team window closes over it.
 $('memberDlg').addEventListener('close', () => {
-  if (page === 'settings' && setTab === 'me') loadMyWork();
+  if (page === 'settings' && setTab === 'team') loadMyWork();
 });
 
 /**
@@ -17862,6 +18022,9 @@ async function openMember(who) {
   paintHoursState();
   loadHoursWeek();
   paintWorkVisibility();
+  // Somebody else's work opens folded; adding somebody shows it all.
+  setWorkFolds(Boolean(m && !self));
+  paintMemberPay(m, self);
 
   // Who may change what. Nobody changes their own role, which is how a salon
   // ends up with no owner; an owner's details are an owner's to change.
@@ -17875,6 +18038,10 @@ async function openMember(who) {
   $('memberRoleNote').textContent = roleNote;
   $('memberRoleNote').classList.toggle('hidden', !roleNote);
   for (const k of ['name', 'username', 'email', 'phone']) f.elements[k].disabled = Boolean(viewOnly);
+  // The owner changes somebody's email and role, and nothing else about who
+  // they are (Luis's final review, 2026-12-10): their name, phone and
+  // picture are their own, changed in their own profile.
+  if (m && !self) for (const k of ['name', 'username', 'phone']) f.elements[k].disabled = true;
   for (const pen of document.querySelectorAll('#memberDlg .md-pen')) {
     const input = f.elements[pen.dataset.edit];
     pen.classList.toggle('hidden', input.disabled || input.readOnly);
@@ -17890,9 +18057,10 @@ async function openMember(who) {
   // keeps no price sent for it either (syncStandalone).
   const noPrices = Boolean(noLogin && !m?.feeLogin);
   $('memberFeeWrap').hidden = noPrices;
+  paintOtherVisibility();
   $('memberSvcs').classList.toggle('no-prices', noPrices);
   $('memberNoPrices').hidden = !noPrices;
-  $('memberPic').disabled = Boolean(viewOnly || noLogin);
+  $('memberPic').disabled = Boolean(viewOnly || noLogin || (m && !self));
 
   $('memberCreate').classList.toggle('hidden', Boolean(m));
   // No password field to require any more: a new member chooses their own
@@ -17914,10 +18082,12 @@ async function openMember(who) {
   const danger = $('memberDanger');
   danger.dataset.act = '';
   if (self) { danger.textContent = 'Sign out'; danger.dataset.act = 'signout'; }
-  else if (m && !viewOnly && admin) {
-    const act = m.status === 'pending' ? 'reject' : 'delete';
-    danger.textContent = { reject: 'Decline request', delete: 'Remove from team' }[act];
-    danger.dataset.act = act;
+  // Remove from team is on the person's ⋯ menu in the Team list (Luis's
+  // final review, 2026-12-10), not in this window; a request to join is
+  // still declined here.
+  else if (m && !viewOnly && admin && m.status === 'pending') {
+    danger.textContent = 'Decline request';
+    danger.dataset.act = 'reject';
   }
   danger.classList.toggle('hidden', !danger.dataset.act);
   // Resend Invitation (2026-11-04): while the link is unused (a fresh link)
@@ -18148,11 +18318,47 @@ $('cropUse').onclick = () => {
   closeDialog($('picDlg'));
 };
 
+/**
+ * A team row's ⋯ menu (Luis's final review, 2026-12-10): Send password reset
+ * and Remove from team, for the owner and admins. Removing was in the
+ * person's window until then.
+ */
+function memberMenu(btn) {
+  const m = teamOthers.find((x) => String(x.id) === btn.dataset.moreMember);
+  if (!m) return;
+  const items = [];
+  // Only somebody who has chosen a password can reset it; an invite not
+  // used yet is sent again from their window (Resend Invitation).
+  if (!m.noLogin && !m.invited && m.email) {
+    items.push({ label: 'Send password reset', run: () => sendMemberReset(m) });
+  }
+  items.push({ label: 'Remove from team', danger: true, run: () => removeMember(m, 'delete', (msg) => toast(msg, 'bad')) });
+  showMenu(btn, items);
+}
+/**
+ * Emails them the same link as Forgot Password? on the sign-in page
+ * (reset.js): it works once, for an hour, and asking again within two
+ * minutes sends nothing new. The answer never says whether it went, so the
+ * toast says what to expect.
+ */
+async function sendMemberReset(m) {
+  if (!confirm(`Email ${m.name} a link to choose a new password?\n\nIt goes to ${m.email}, works once, for an hour. Their current password keeps working until they use it.`)) return;
+  try {
+    await api('/api/staff/reset', { method: 'POST', body: JSON.stringify({ action: 'request', email: m.email }) });
+    toast(`A password reset link is on its way to ${m.name}.`, 'good');
+  } catch (err) { fail(err); }
+}
+
 $('memberDanger').onclick = async () => {
   const act = $('memberDanger').dataset.act;
   if (act === 'signout') { closeDialog($('memberDlg')); signOutNow(); return; }
   const m = memberEdit;
   if (!m || m === 'me') return;
+  await removeMember(m, act, (msg) => note($('memberNote'), msg));
+};
+
+/** Remove somebody from the team (or decline a request to join), with its warnings. */
+async function removeMember(m, act, say) {
   if (act === 'delete' && !confirm(`Remove ${m.name} from the team for good?
 
 `
@@ -18172,20 +18378,22 @@ $('memberDanger').onclick = async () => {
       leaveBalance = true;
       return send();
     });
-    closeDialog($('memberDlg'));
+    if ($('memberDlg').open) closeDialog($('memberDlg'));
     await loadTeam();
+    if (act === 'delete') toast(`${m.name} was removed from the team.`);
   } catch (err) {
+    if (err.message === 'signed out') return;
     // Still booked (2026-11-04): who takes their clients is chosen first.
     if (err.code === 'HAS_APPOINTMENTS' && err.data?.upcoming?.length) {
-      closeDialog($('memberDlg'));
+      if ($('memberDlg').open) closeDialog($('memberDlg'));
       setTimeout(() => openReassign({
         from: err.data.upcoming[0].stylistSlug, name: m.name, upcoming: err.data.upcoming, removeId: m.id, leaveBalance,
       }), 180);
       return;
     }
-    note($('memberNote'), err.message);
+    say(err.message);
   }
-};
+}
 
 // ── Moving a stylist's upcoming appointments (2026-11-04) ────────────────
 //
@@ -18654,7 +18862,8 @@ function memberRow(m, self) {
  * they have connected, no phone or email (the server sends none).
  */
 function renderRoster(members) {
-  const rows = members.map((m) => `<div class="tm-row ro${m.you ? ' me' : ''}" aria-disabled="true">
+  // You are My profile, above (2026-12-10).
+  const rows = members.filter((m) => !m.you).map((m) => `<div class="tm-row ro${m.you ? ' me' : ''}" aria-disabled="true">
       <span class="tm-pic"><img src="${esc(personPhoto(m))}" alt=""></span>
       <span class="tm-who"><span class="tm-line"><b>${esc(m.name)}</b><span class="chip role">${esc(ROLE_LABEL[m.role] || m.role || 'Team')}</span>${m.you ? '<i class="tm-you">You</i>' : ''}</span></span>
     </div>`).join('');
@@ -18664,14 +18873,18 @@ function renderRoster(members) {
 }
 
 function renderTeam(current, others = [], pending = []) {
-  $('teamSub').textContent = 'Your profile and the people who work here. Click your picture to edit it and your prices.';
+  // You are My profile, above (Luis's final review, 2026-12-10); this is
+  // everybody else, each with a ⋯ menu for the owner and admins.
+  $('teamSub').textContent = 'The people who work here. Click somebody to see their details, set their role and pay.';
   teamCurrent = current;
   teamOthers = others;
   const admin = me?.user?.canManageTeam;
   $('team').innerHTML = `
     <div class="tm-list">
-      ${memberRow(current, true)}
-      ${others.map((m) => memberRow(m, false)).join('')}
+      ${others.map((m) => `<div class="tm-item">${memberRow(m, false)}${admin ? `<button type="button" class="iconbtn tm-more"
+        data-more data-more-member="${esc(m.id)}" aria-haspopup="menu" aria-expanded="false"
+        aria-label="More for ${esc(m.name)}">${ic('more')}</button>` : ''}</div>`).join('')
+        || '<p class="muted small">Nobody else on the team yet.</p>'}
     </div>
     <div class="tm-addrow">
       <span class="tm-addic">${ic('users-plus')}</span>
@@ -18699,6 +18912,8 @@ function roleControl(m) {
 
 $('team').onclick = async (e) => {
   if (e.target.closest('#teamAdd')) { openInviteNew(); return; }
+  const more = e.target.closest('[data-more-member]');
+  if (more) { memberMenu(more); return; }
   const row = e.target.closest('.tm-row[data-member]');
   if (row) {
     openMember(row.dataset.member === 'me' ? 'me' : teamOthers.find((m) => String(m.id) === row.dataset.member));
@@ -18857,7 +19072,7 @@ function loadAccount() {
 
 // Settings opens on My settings, its first tab; /account opens Team.
 let setTab = 'me';
-const SET_TABS = ['me', 'salon', 'team', 'marketing', 'payment', 'karen'];
+const SET_TABS = ['me', 'team', 'marketing', 'payment', 'karen'];
 
 /**
  * What the Synergy app costs, shown on Money, Subscription before anyone
@@ -18878,7 +19093,9 @@ function showSetting(name) {
   // Payroll and Billing are both on Money now (named Payments, then Money,
   // 2026-11-02; the key is still payment); an old link to either lands there.
   if (name === 'payroll' || name === 'billing' || name === 'money') name = 'payment';
-  if (!SET_TABS.includes(name)) name = 'salon';
+  // The Salon tab is part of Salon Settings now (Luis's final review,
+  // 2026-12-10): an old link to it, or anything unknown, opens there.
+  if (!SET_TABS.includes(name)) name = 'me';
   // The salon's profile is the owner's: typed or bookmarked, it opens My
   // Settings for anyone else (2026-11-04; every tab but My Settings did,
   // from 2026-11-03).
@@ -18896,9 +19113,17 @@ function showSetting(name) {
   }
   segEdges(seg);
   for (const k of SET_TABS) $('set-' + k).classList.toggle('hidden', k !== name);
-  if (name === 'me') { paintDarkSwitch(); setMyWorkOpen(false); loadMyWork(); }
-  if (name === 'salon') { loadBusiness(); loadClientPrices(); }
-  if (name === 'team') loadAccount();
+  if (name === 'me') {
+    paintDarkSwitch(); loadBusiness(); loadClientPrices();
+    // The salon's Stripe, its subscription and its pay rules: the owner's
+    // and admins'. With neither card the row takes no room.
+    const admin = Boolean(me?.user?.canManageTeam);
+    $('subCard').classList.toggle('hidden', !admin);
+    $('salonDuo').classList.toggle('hidden', !admin);
+    renderSalonStripe();
+    if (admin) loadPayRules();
+  }
+  if (name === 'team') { setMyWorkOpen(false); loadMyWork(); loadAccount(); }
   if (name === 'karen') { loadKarenSettings(); renderMailHistory(); loadReplyTo(); }
   if (name === 'payment') renderFinance();
 }
@@ -19852,7 +20077,10 @@ function paintTools() {
   const m = toolsFor;
   const self = memberEdit === 'me';
   const g = (m && m.google) || { connected: false, account: null };
-  const canAct = Boolean(m && !m.noLogin && m.status !== 'pending' && (self || me?.user?.canManageTeam));
+  // Only the person connects or disconnects their own calendar, signed in
+  // as themselves (Luis's final review, 2026-12-10); for anybody else this
+  // card only says whether it is connected.
+  const canAct = Boolean(m && !m.noLogin && m.status !== 'pending' && self);
   const logo = GOOGLE_LOGO.replace('class="conn-logo"', '');
   // Each card is the service as its headline and what it is for under it,
   // "Google" over "Calendar", "Stripe" over "Payroll", with Google's state
@@ -19887,10 +20115,10 @@ function paintTools() {
     why = 'Available once they are added. Save, then open them again.';
   } else if (m.status === 'pending') {
     why = 'They can connect it once their request is approved.';
+  } else if (!self) {
+    why = 'They connect it themselves, signed in to the app.';
   } else if (canAct) {
-    why = self
-      ? 'Your busy times show on Appt. Book beside the salon calendar.'
-      : 'Their busy times show on Appt. Book beside the salon calendar.';
+    why = 'Your busy times show on Appt. Book beside the salon calendar.';
     act = `<button type="button" class="btn sm gbtn" data-tool="google-open">${GCAL_LOGO}Connect Google Calendar</button>`;
   }
   // Connected shows which Google account under the badge (asked for
@@ -21191,7 +21419,8 @@ async function start(landing) {
   // Back from Connect with Stripe (stripe.js): Money, and what happened.
   const salonBack = new URLSearchParams(location.search).get('salon-stripe');
   const salonWhy = new URLSearchParams(location.search).get('why') || '';
-  if (salonBack && target === 'settings') setTab = 'payment';
+  // The salon's Stripe is on Salon Settings since 2026-12-10.
+  if (salonBack && target === 'settings') setTab = 'me';
   go(target, { push: false });
   if (target === 'clients') backFromCard();
   if (fromStripe === 'return') toast('Welcome back! Checking your Stripe account…');
