@@ -149,16 +149,11 @@ test('the app\'s own booking page shows the same starting price', () => {
   assert.match(html, /per hour/);
 });
 
-test('Settings, Salon: the owner switches prices on and marks a service per hour', () => {
+test('Settings, Salon has no Prices clients see card (removed 2026-12-10): prices are set in Services & pricing', () => {
   const html = read('staff/index.html');
-  assert.match(html, /Prices clients see/);
-  assert.match(html, /\/api\/staff\/business\?prices=1/);
-  assert.match(html, /showPrices:/);
-  assert.match(html, /priceUnit: \{ slug:/);
-  for (const en of ['Prices clients see', 'Show starting prices to clients', 'Per visit', 'Per hour', 'No price yet']) {
-    assert.ok(html.includes(`'${en}': '`), `${en} has Spanish`);
-  }
-  assert.match(read('api/_lib/karen-knowledge.js'), /Prices clients see/);
+  assert.ok(!/Prices clients see|id="cpCard"|loadClientPrices/.test(html));
+  assert.ok(!/Prices clients see/.test(read('api/_lib/karen-knowledge.js')));
+  assert.match(read('pricing.html'), /tidy\(s\.name\)/, 'a stylist\'s own service name is tidied on /pricing');
 });
 
 /**

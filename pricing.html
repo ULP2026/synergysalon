@@ -585,6 +585,9 @@ a.btn.hero-bk{animation:auto ease 0s 1 normal none running none}
   var KINDS = [['color', 'Color'], ['cuts', 'Cuts'], ['treatments', 'Treatments'], ['styling', 'Styling'], ['skin', 'Skin']];
   var list = document.getElementById('list');
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  // A stylist names their own services as they type them ("fringe trim"):
+  // a capital first, spaces tidied, so the list reads as one menu.
+  function tidy(t) { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); }
   function dollars(n) { n = Number(n); return '$' + (n % 1 ? n.toFixed(2) : n); }
   function fail() {
     list.textContent = '';
@@ -618,8 +621,8 @@ a.btn.hero-bk{animation:auto ease 0s 1 normal none running none}
       var ul = el('ul', 'plist');
       mine.forEach(function (s) {
         var li = el('li'), nm = el('div', 'nm');
-        nm.appendChild(el('b', '', s.name));
-        if (s.blurb) nm.appendChild(el('span', '', s.blurb));
+        nm.appendChild(el('b', '', tidy(s.name)));
+        if (tidy(s.blurb)) nm.appendChild(el('span', '', tidy(s.blurb)));
         li.appendChild(nm);
         if (s.startingAt > 0) {
           priced = true;

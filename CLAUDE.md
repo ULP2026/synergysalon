@@ -2775,7 +2775,13 @@ Where it lives in the console (Task 12):
   unpriced service shows none, and a 0 counts as none. Off per salon until
   the owner turns on **Show starting prices to clients** in Settings, Salon,
   Prices clients see (`tenants.show_prices`, migration 070, also in
-  ensure-schema); while off the prices are not in the answer at all. The same
+  ensure-schema); while off the prices are not in the answer at all.
+  **The Prices clients see card is gone** (asked for 2026-12-10): prices
+  are set only in each person's Services & pricing, and the switch stays
+  as stored (on for Synergy; `PATCH /business {showPrices}` and
+  `?prices=1` still answer). A stylist's own added service shows on
+  /pricing under its kind once it is on and priced, its name and
+  description given a capital first there (`tidy` in pricing.html). The same
   card lists every service with the price clients see and Per visit / Per
   hour (`services.price_unit`, Corrective Color at Synergy set to hour once,
   with the column). A per-hour service is booked at its rate as one price, as
