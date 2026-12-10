@@ -2780,6 +2780,16 @@ Where it lives in the console (Task 12):
   The service pages still describe event styling: they say what the salon
   does, not what is bookable. A new design export drops this; the same test
   file fails until it is back.
+- **The survey offers only who does what was picked** (asked for
+  2026-12-10, from a screenshot: Sydaria, who does cuts only, offered for
+  Color). Step 2 lists only stylists with a service of every kind picked
+  in step 1 (`bkDoesCat`), step 4 only the chosen stylist's services
+  (`bkMine`, never an empty list); a kind they do not offer clears the
+  stylist, and a new stylist drops services they do not offer. Who offers
+  what is `/api/services`' own answer, read by `window.__ssDoes` in
+  `ss-prices` (all nine pages): yes before the app answers and for "Other",
+  no for a service it does not list. A new design export drops it:
+  `tests/survey-who-does-what.test.js` fails until it is back.
 
 ## Small screens
 
