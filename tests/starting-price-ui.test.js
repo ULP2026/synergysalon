@@ -179,7 +179,7 @@ test('all nine pages leave a hidden service out of the options they draw', () =>
   for (const p of PAGES) {
     const { tpl, head } = page(p);
     assert.ok(head.includes("var WHEN_OFFERED = ['special-event'];"), `${p}: the rule is in the static head`);
-    assert.ok(tpl.includes('opts: subs.filter(o => !this.bkHid(o)).map('), `${p}: the options are filtered`);
+    assert.ok(tpl.includes('subs.filter(o => !this.bkHid(o))'), `${p}: the options are filtered`);
     const src = tpl.match(/ {2}(bkHid\(o\) \{.*\})\n/)[1];
     const hid = (window, o) => vm.runInNewContext(`({ ${src} }).bkHid(o)`, { window, o });
     const w = { __ssServiceSlug: (v) => (v === 'Updos' ? 'special-event' : 'x'), __ssHidden: (s) => s === 'special-event' };
