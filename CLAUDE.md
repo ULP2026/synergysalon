@@ -136,6 +136,16 @@ used `@graph` in their heads), and the sink shows its bar only on a local
 or `*.vercel.app` address (a visitor's console still gets a warning). An
 export brings both back: `node --test tests/jsonld-safari.test.js`.
 
+**The home page's opening photos** (2026-12-10, Sydaria's Mac: the site
+stuck on a photo of foils in Safari and Chrome). The loader's three
+photos (`.hero-flash`) cover the hero, and only the end of the opening
+animation hid them, so whenever it did not run they stayed for good: with
+Reduce motion on, or when the animation library was not ready within 1.8
+seconds (the arming script then drops `js-anim`, which a slow connection
+does). They are now `display:none` unless `.js-anim` is on. Only the home
+page had it (the other pages and join hide them already). An export
+brings it back: `node --test tests/hero-flash-reduced-motion.test.js`.
+
 Exports also reference files by their name in the design tool
 (`uploads/images/x-team-dina.webp`, `Color Services.html`). None of those are
 published. Repoint them at `/assets/<uuid>` or the real routes, and check every
