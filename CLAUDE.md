@@ -2831,7 +2831,7 @@ Where it lives in the console (Task 12):
 - **Settings as Luis laid it out** (his final review, recording of
   2026-12-10). **Salon Settings** is the first tab (key still `me`; it was
   My Settings, and the Salon tab is folded into it, old links land there):
-  Salon Profile, Prices clients see, then the salon's Stripe and
+  Salon Profile, then the salon's Stripe and
   Subscription side by side (`.set-duo`, `#salonDuo`), then **Pay rules**
   (`#payCard`: who pays a dispute fee, rent carry-forward; owner and
   admins), Appearance, Sign out. **Team** opens with My profile (your
