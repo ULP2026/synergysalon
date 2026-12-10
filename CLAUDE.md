@@ -2500,12 +2500,16 @@ Where it lives in the console (Task 12):
     (`FIRST_CAP`), one still on its way holds the cap (`FIRST_PENDING`, so
     two presses cannot each send $1), and it lifts once a cash out since
     go-live is `paid`. `tests/payroll-payable.integration.test.js`.
+  - **Payroll first on Money, Finance under it** (asked for 2026-12-10),
+    then the Stripe card and the rest.
   - **Finance and Payroll come in** (asked for 2026-12-10): on Money each
     card rises in as it is scrolled to (`onSeen`, `moneyCardIn`), its tiles,
     rows and payouts follow one by one, the stylists' bars grow and the
     dollar figures count up (`countUpMoney`); Finance's body again on each
     period switch, Payroll only when the tab opens (`payrollIntro`), never
-    after a Cash Out. Nothing moves for reduced motion.
+    after a Cash Out. Nothing moves for reduced motion. `onSeen` queues every wait on an element under one observer: when
+    a second wait replaced the first, a card that opened below the screen
+    stayed invisible (`mny-wait`) for good.
   - **Email History is on Karen AI** (`#mailCard` under Chat and Call
     History); `/marketing/history` opens it there. Automations is the list
     only.

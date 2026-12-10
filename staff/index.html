@@ -2968,7 +2968,7 @@
   @media (prefers-reduced-motion: no-preference) {
     .acard.mny-wait { opacity: 0; }
     .acard.mny-in { animation: mnyCard .6s var(--ease) both; }
-    #cashCard.mny-in { animation-delay: .12s; }
+    #homeFin.mny-in { animation-delay: .12s; }
     @keyframes mnyCard { from { opacity: 0; transform: translateY(14px) scale(.99); } to { opacity: 1; transform: none; } }
     @keyframes mnyRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
     @keyframes mnyFade { from { opacity: 0; } to { opacity: 1; } }
@@ -5168,6 +5168,16 @@
                2026-11-03; it was on Home from 2026-10-24, and on Marketing
                before that). Owners, admins and managers only, as the tab is,
                and on the server; filled by renderFinance(). -->
+          <!-- Payroll first on Money and Finance under it (asked for 2026-12-10).
+               Payroll (2026-11-05; "Cash out" from 2026-11-04, renamed on
+               request, and the separate "Payroll · Coming soon" card that sat
+               under Subscription taken off as a duplicate): the balance of
+               earned income, Cash Out, and every payout. Paid by Stripe
+               Connect (payroll.js); renderPayroll(). -->
+          <section class="acard pr-card" id="cashCard" aria-labelledby="cashTitle"></section>
+
+          <section class="acard hm-fin hidden" id="homeFin" aria-label="Finance"></section>
+
           <!-- The salon's Stripe (Synergy App 1.0, asked for 2026-11-13: "connect
                like Centro does"): Connect with Stripe opens Stripe's own
                sign-in, the owner approves, and the salon's own account is
@@ -5185,14 +5195,6 @@
           <section class="acard cof-card hidden" id="feeCard" aria-labelledby="feeTitle"></section>
           <section class="acard cof-card hidden" id="payCard" aria-labelledby="payTitle"></section>
 
-          <section class="acard hm-fin hidden" id="homeFin" aria-label="Finance"></section>
-
-          <!-- Payroll (2026-11-05; "Cash out" from 2026-11-04, renamed on
-               request, and the separate "Payroll · Coming soon" card that sat
-               under Subscription taken off as a duplicate): the balance of
-               earned income, Cash Out, and every payout. Paid by Stripe
-               Connect (payroll.js); renderPayroll(). -->
-          <section class="acard pr-card" id="cashCard" aria-labelledby="cashTitle"></section>
 
           <section class="acard sub-card" id="subCard" data-admin aria-labelledby="subTitle">
             <h2 class="ahead" id="subTitle"><svg class="ic"><use href="#i-zap"/></svg>Subscription</h2>
@@ -9378,18 +9380,21 @@ function countUpMoney(el, cents, ms = 900) {
 }
 /**
  * Run fn once el is on screen: at once when it already is (so nothing
- * shows for a frame and then jumps), else when it is scrolled to. A newer
- * call for the same element replaces the waiting one.
+ * shows for a frame and then jumps), else when it is scrolled to. Several
+ * waits on one element all run (the card's own rise and its contents'):
+ * one replacing the other left a card held invisible for good.
  */
 function onSeen(el, fn) {
-  el._seenIo?.disconnect();
   const r = el.getBoundingClientRect();
   if (r.height && r.top < innerHeight * 0.92 && r.bottom > 0) { fn(); return; }
+  (el._seenFns ||= []).push(fn);
+  if (el._seenIo) return;
   const io = new IntersectionObserver((es) => {
     if (!es.some((e) => e.isIntersecting)) return;
     io.disconnect();
     el._seenIo = null;
-    fn();
+    const fns = el._seenFns; el._seenFns = [];
+    fns.forEach((f) => f());
   }, { threshold: 0.12 });
   el._seenIo = io;
   io.observe(el);
