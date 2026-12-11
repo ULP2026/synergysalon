@@ -44,4 +44,8 @@ export const TIME_CLOCK_SCHEMA = [
   reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300)
 )`,
   'CREATE INDEX IF NOT EXISTS time_entry_changes_entry ON time_entry_changes (entry_id, at)',
+  // How an entry ended (076): 'pause' is a break and the day goes on,
+  // 'stop' is done for the day. NULL before Pause existed, or closed by
+  // the owner. The CHECK comes with the column, so this stays safe to rerun.
+  "ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS ended_by text CHECK (ended_by IN ('pause', 'stop'))",
 ];

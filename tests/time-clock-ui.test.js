@@ -17,19 +17,27 @@ const between = (a, b) => {
 };
 
 test('the pieces are on the page', () => {
-  for (const id of ['clockBtn', 'clockDlg', 'myHoursCard', 'tcCard', 'tcFixDlg', 'memberClockWrap', 'memberClock']) {
+  for (const id of ['clockBtn', 'clockGo', 'clockPause', 'clockStop', 'clockDlg', 'myHoursCard', 'tcCard', 'tcFixDlg', 'memberClockWrap', 'memberClock']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
 });
 
-test('clocking in and out sends no time of its own, and clocking out is confirmed first', () => {
+test('Start, Pause and Stop send no time of their own, and Stop is confirmed first', () => {
+  // RJ, 2026-12-11: "play pause stop like ClickUp".
   const js = between('/* time clock: start */', '/* time clock: end */');
-  assert.match(js, /JSON\.stringify\(\{ action: 'in' \}\)/);
-  assert.match(js, /JSON\.stringify\(\{ action: 'out' \}\)/);
-  assert.doesNotMatch(js, /action: '(in|out)', /);
-  const click = between("$('clockBtn').addEventListener('click'", '});\n');
-  assert.match(click, /clockDlg/);
-  assert.doesNotMatch(click, /action: 'out'/);
+  // Start and Pause go through clockAct, which sends the action alone.
+  assert.match(between('async function clockAct(action, said)', '\n}\n'), /JSON\.stringify\(\{ action \}\)/);
+  assert.match(js, /clockAct\('in'/);
+  assert.match(js, /clockAct\('pause'/);
+  assert.match(js, /JSON\.stringify\(\{ action: 'stop' \}\)/);
+  assert.doesNotMatch(js, /action: '(in|out|pause|stop)', /);
+  const stop = between("$('clockStop').addEventListener('click'", '});\n');
+  assert.match(stop, /clockDlg/);
+  assert.doesNotMatch(stop, /action: 'stop'/);
+  // The timer keeps the day's total across a pause.
+  assert.match(between('function paintClock()', '\n}\n'), /today\?\.workedMin/);
+  // A clock-in left from an earlier day can only be stopped, never paused.
+  assert.match(between('function paintClock()', '\n}\n'), /clockPause'\)\.hidden = [^;]*stale/);
 });
 
 test('the Time clock card is the owner\'s and admins\'; the switch is never the agency\'s', () => {
@@ -49,7 +57,7 @@ test('the CSV is a link to the server\'s own download', () => {
 
 test('every new phrase has its Spanish', () => {
   const es = between('const I18N_ES = {', '\n};');
-  for (const p of ['Clock in', 'Clock out', 'Time clock', 'My hours', 'Uses the time clock',
+  for (const p of ['Start', 'Pause', 'Stop', 'Paused', 'Stop for the day', 'Clock in', 'Time clock', 'My hours', 'Uses the time clock',
     'Add missed entry', 'Download week (CSV)', 'Still clocked in', 'Fix', 'Reason']) {
     assert.ok(es.includes(`'${p}':`), p);
   }
@@ -59,7 +67,7 @@ test('only a forgotten clock-out is amber; clocking it out says how long it reco
   const row = between('function tcEntryRow(e', '\n}\n');
   assert.match(row, /e\.stale/);
   assert.match(row, /e\.overnight/);
-  const click = between("$('clockBtn').addEventListener('click'", "btn.disabled = true;");
-  assert.match(click, /stale/);
-  assert.match(click, /tell the owner/);
+  const stop = between("$('clockStop').addEventListener('click'", '});\n');
+  assert.match(stop, /stale/);
+  assert.match(stop, /tell the owner/);
 });

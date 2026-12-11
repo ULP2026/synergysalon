@@ -9,7 +9,12 @@
  *                             entry with its history of fixes, plus the
  *                             current team for Add missed entry.
  * GET ?team=1&week=&csv=1   : the same as a CSV for payroll.
- * POST {action:'in'|'out'}  : clock in or out, at the server's time. The
+ * POST {action:'in'|'pause'|'stop'} : Start (or resume), Pause, Stop
+ *                             (RJ: "play pause stop like ClickUp"); 'out'
+ *                             is Stop for tabs opened before Pause existed.
+ *                             Pause closes the open entry as a break; Stop
+ *                             ends the day, running or paused. At the
+ *                             server's time. The
  *                             request never names a time: a phone with the
  *                             wrong clock must not decide when someone
  *                             started. One open entry per person is the
@@ -23,6 +28,8 @@
  * Times in a PATCH are the salon's local date and HH:MM; an end on the next
  * day is sent with endDate.
  */
+import { DateTime } from 'luxon';
+
 import { assertSameOrigin, canManageTeam, isAgency, requireStaff } from '../../_lib/auth.js';
 import { UNIQUE_VIOLATION, query, transaction } from '../../_lib/db.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
@@ -69,6 +76,37 @@ async function openOf(userId, zone) {
   } : null;
 }
 
+/**
+ * Today on the salon's clock, for the button: minutes in closed entries
+ * that started today (the running one is counted by the browser from its
+ * start), and whether the day is paused: no open entry and the latest
+ * entry ended today by Pause. A pause left from an earlier day is not
+ * paused: the next day starts fresh.
+ */
+async function todayOf(userId, zone) {
+  const from = DateTime.now().setZone(zone).startOf('day');
+  const { rows } = await query(
+    `SELECT started_at, ended_at, to_jsonb(e) ->> 'ended_by' AS ended_by
+       FROM time_entries e
+      WHERE staff_user_id = $1::uuid AND started_at >= $2::timestamptz AND started_at < $3::timestamptz
+      ORDER BY started_at`,
+    [userId, from.toISO(), from.plus({ days: 1 }).toISO()]);
+  const workedMin = rows.reduce((n, r) => n + (entryMinutes(r.started_at, r.ended_at) || 0), 0);
+  // Seconds too, for the button's running timer: in whole minutes a pause
+  // would set it back by up to 59 seconds.
+  const workedSec = rows.reduce((n, r) => n + (r.ended_at
+    ? Math.floor((new Date(r.ended_at) - new Date(r.started_at)) / 1000) : 0), 0);
+  // Paused is judged by the latest entry whenever it started (a stretch
+  // that began before midnight and was paused after it still pauses today).
+  const { rows: last } = await query(
+    `SELECT ended_at, to_jsonb(e) ->> 'ended_by' AS ended_by
+       FROM time_entries e WHERE staff_user_id = $1::uuid ORDER BY started_at DESC LIMIT 1`, [userId]);
+  const l = last[0];
+  const paused = l?.ended_at && l.ended_by === 'pause' && new Date(l.ended_at) >= from.toJSDate()
+    ? { at: l.ended_at } : null;
+  return { workedMin, workedSec, paused };
+}
+
 async function ownWeek(user, tenant, url) {
   const zone = tenant.timezone;
   const w = weekOf(url.searchParams.get('week'), zone);
@@ -83,6 +121,7 @@ async function ownWeek(user, tenant, url) {
   return {
     enabled: await clockOn(user),
     open: await openOf(user.id, zone),
+    today: await todayOf(user.id, zone),
     week: { key: w.key, from: w.from.toISO(), to: w.to.toISO(), entries, totalMin: summarize(entries, zone).totalMin },
   };
 }
@@ -215,20 +254,32 @@ export default handler({
         e.extra = { open: await openOf(user.id, tenant.timezone) };
         throw e;
       }
-      return json(res, 200, { ok: true, open: await openOf(user.id, tenant.timezone) });
+      return json(res, 200, {
+        ok: true, open: await openOf(user.id, tenant.timezone), today: await todayOf(user.id, tenant.timezone),
+      });
     }
 
-    if (body.action === 'out') {
+    if (body.action === 'pause' || body.action === 'stop' || body.action === 'out') {
+      const how = body.action === 'pause' ? 'pause' : 'stop';
       // Allowed even if the clock was switched off since, so nobody is left open.
       const { rows } = await query(
-        `UPDATE time_entries SET ended_at = now(), updated_at = now()
+        `UPDATE time_entries SET ended_at = now(), ended_by = $2::text, updated_at = now()
           WHERE staff_user_id = $1::uuid AND ended_at IS NULL AND started_at < now()
-          RETURNING id`, [user.id]);
-      if (!rows[0]) throw new HttpError(409, 'You are not clocked in.', 'NOT_IN');
-      return json(res, 200, { ok: true, open: null });
+          RETURNING id`, [user.id, how]);
+      if (!rows[0]) {
+        // Stop while paused: the day ends, no time is added.
+        const today = how === 'stop' ? await todayOf(user.id, tenant.timezone) : null;
+        if (!today?.paused) throw new HttpError(409, 'You are not on the clock.', 'NOT_IN');
+        await query(
+          `UPDATE time_entries SET ended_by = 'stop', updated_at = now()
+            WHERE id = (SELECT id FROM time_entries WHERE staff_user_id = $1::uuid
+                         ORDER BY started_at DESC LIMIT 1)
+              AND ended_by = 'pause'`, [user.id]);
+      }
+      return json(res, 200, { ok: true, open: null, today: await todayOf(user.id, tenant.timezone) });
     }
 
-    throw new HttpError(400, 'Clock in or clock out?');
+    throw new HttpError(400, 'Start, pause or stop?');
   },
 
   async PATCH(req, res) {

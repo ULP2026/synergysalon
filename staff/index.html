@@ -2420,24 +2420,45 @@
     .main { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
     .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
   }
-  /* The time clock (2026-12-11): grey to clock in, green while on the
-     clock, amber when a clock-in from an earlier day is still open. */
-  .clock-cta { align-self: center; gap: 7px; font-weight: 650; border: 1px solid var(--line-2); box-shadow: var(--e1);
+  /* The time clock (2026-12-11): Start, Pause and Stop like ClickUp's
+     timer (asked for the same day). Grey with a play button before the
+     day starts, green while running, periwinkle while paused, amber when a
+     clock-in from an earlier day is still open (Stop only). */
+  .clock-cta { display: inline-flex; align-items: center; align-self: center; gap: 6px; height: 42px; padding: 0 5px;
+               border-radius: 999px; font-weight: 650; border: 1px solid var(--line-2); box-shadow: var(--e1);
                background: var(--card); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .clock-cta .ic { color: var(--periwinkle); }
-  .clock-cta:hover:not(:disabled) { color: var(--ink); }
-  .clock-cta.on, .clock-cta.on:hover:not(:disabled) { background: #e7f6ee; color: #17663f; border-color: #9fd8b8; }
-  .clock-cta.stale, .clock-cta.stale:hover:not(:disabled) { background: #fff4e0; color: #8a5200; border-color: #f0c879; }
-  .clock-cta.on .ic, .clock-cta.stale .ic { color: currentColor; }
-  :root[data-theme="dark"] .clock-cta.on, :root[data-theme="dark"] .clock-cta.on:hover:not(:disabled) { background: #12321f; color: #8fe0b1; border-color: #2c6b46; }
-  :root[data-theme="dark"] .clock-cta.stale, :root[data-theme="dark"] .clock-cta.stale:hover:not(:disabled),
+  .clock-cta .clock-t { padding: 0 4px 0 8px; font-size: .92rem; }
+  .clock-cta .clock-t:has(#clockTxt:empty) { display: none; }
+  /* The dot is drawn, so the word alone is what the Spanish layer swaps. */
+  .clock-cta .clock-pl::after { content: ' · '; white-space: pre; }
+  .clock-b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; min-width: 32px;
+             padding: 0; border: 0; border-radius: 999px; cursor: pointer; font: inherit; color: #fff; }
+  .clock-b .ic { width: 16px; height: 16px; }
+  .clock-b:disabled { opacity: .55; cursor: default; }
+  .clock-b:focus-visible { outline: 2px solid var(--periwinkle); outline-offset: 2px; }
+  .clock-b.go { background: #1f8a52; }
+  .clock-b.go:hover:not(:disabled) { background: #187344; }
+  .clock-b.go #clockGoTxt { padding-right: 4px; }
+  .clock-b.go:has(#clockGoTxt:not(:empty)) { padding: 0 12px 0 10px; }
+  .clock-b.pause { background: var(--periwinkle); }
+  .clock-b.pause:hover:not(:disabled) { opacity: .88; }
+  .clock-b.stop { background: #c0392b; }
+  .clock-b.stop:hover:not(:disabled) { background: #a5301f; }
+  .clock-cta.on { background: #e7f6ee; color: #17663f; border-color: #9fd8b8; }
+  .clock-cta.paused { background: #eef0fb; color: #3d4690; border-color: #c4c9ef; }
+  .clock-cta.stale { background: #fff4e0; color: #8a5200; border-color: #f0c879; }
+  :root[data-theme="dark"] .clock-cta.on { background: #12321f; color: #8fe0b1; border-color: #2c6b46; }
+  :root[data-theme="dark"] .clock-cta.paused { background: #1f2347; color: #c4c9ef; border-color: #3d4690; }
+  :root[data-theme="dark"] .clock-cta.stale,
   :root[data-theme="dark"] .tc-tag.open { background: #3a2a0c; color: #f3c46d; border-color: #7a5a1c; }
   @media (max-width: 720px) {
+    /* Karen floats beside it: the colour and the play button say paused. */
+    #clockBtn .clock-pl { display: none; }
     #clockBtn {
       position: fixed; z-index: 40;
       left: max(16px, calc(env(safe-area-inset-left, 0px) + 12px));
       bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 12px));
-      height: 52px; padding: 0 18px; border-radius: 999px; font-size: .95rem;
+      height: 52px; padding: 0 7px; border-radius: 999px; font-size: .95rem;
       box-shadow: 0 8px 24px -6px rgba(30, 31, 92, .35), 0 2px 6px rgba(30, 31, 92, .12);
     }
   }
@@ -4646,6 +4667,9 @@
   <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></symbol>
   <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9ZM17 10.5h1.5a2.5 2.5 0 0 1 0 5H17M8 3.5v2M12 3.5v2"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="3.8" height="13" rx="1" fill="currentColor"/><rect x="13.7" y="5.5" width="3.8" height="13" rx="1" fill="currentColor"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
   <!-- Lucide (ISC), the set RocketOS's nav draws from. -->
   <symbol id="l-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
   <symbol id="l-calendar" viewBox="0 0 24 24"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/></symbol>
@@ -4847,8 +4871,15 @@
     <!-- The time clock (RJ, 2026-12-11): only for people marked "Uses the
          time clock". Clock in is one tap; clocking out is confirmed. On a
          phone it floats bottom-left, opposite Karen. loadClock(). -->
-    <button type="button" class="btn clock-cta" id="clockBtn" hidden>
-      <svg class="ic"><use href="#i-clock"/></svg><span id="clockTxt">Clock in</span></button>
+    <div class="clock-cta" id="clockBtn" role="group" aria-label="Time clock" hidden>
+      <button type="button" class="clock-b go" id="clockGo" title="Start" aria-label="Start">
+        <svg class="ic"><use href="#i-play"/></svg><span id="clockGoTxt">Start</span></button>
+      <span class="clock-t"><span class="clock-pl" id="clockLbl" hidden>Paused</span><span id="clockTxt"></span></span>
+      <button type="button" class="clock-b pause" id="clockPause" title="Pause" aria-label="Pause" hidden>
+        <svg class="ic"><use href="#i-pause"/></svg></button>
+      <button type="button" class="clock-b stop" id="clockStop" title="Stop" aria-label="Stop" hidden>
+        <svg class="ic"><use href="#i-stop"/></svg></button>
+    </div>
     <div class="grn-cell">
     <button type="button" class="btn karen-cta" id="karenBtn" title="Ask Karen, the booking assistant">
       <!-- Her picture is still until the pointer is on the button, then she
@@ -6140,14 +6171,14 @@
 <dialog id="clockDlg" class="au tc-dlg" aria-labelledby="clockDlgTitle">
   <header class="au-head">
     <span class="au-ic"><svg class="ic"><use href="#i-clock"/></svg></span>
-    <div class="grow"><h2 id="clockDlgTitle">Clock out</h2><p id="clockDlgSub"></p></div>
+    <div class="grow"><h2 id="clockDlgTitle">Stop for the day</h2><p id="clockDlgSub"></p></div>
     <button type="button" class="iconbtn lg" data-close="clockDlg" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
   </header>
   <form class="off-body" id="clockDlgForm" method="dialog">
     <p class="off-warn" id="clockDlgQ"></p>
     <div class="off-actions">
       <button type="button" class="btn quiet" data-close="clockDlg">Cancel</button>
-      <button type="submit" class="btn primary" id="clockDlgGo">Clock out</button>
+      <button type="submit" class="btn primary" id="clockDlgGo">Stop</button>
     </div>
   </form>
 </dialog>
@@ -6387,7 +6418,8 @@ const LANG = (() => { try { return localStorage.getItem('ss-lang') === 'es' ? 'e
 const LOCALE = LANG === 'es' ? 'es-US' : 'en-US';
 const I18N_ES = {
   // The time clock (2026-12-11)
-  'Clock in': 'Marcar entrada', 'Clock out': 'Marcar salida', 'Time clock': 'Reloj de asistencia', 'My hours': 'Mis horas',
+  'Clock in': 'Marcar entrada', 'Clock out': 'Marcar salida', 'Pause': 'Pausa', 'Stop': 'Terminar',
+  'Paused': 'En pausa', 'Stop for the day': 'Terminar el día', 'Resume': 'Seguir', 'Time clock': 'Reloj de asistencia', 'My hours': 'Mis horas',
   'Uses the time clock': 'Usa el reloj de asistencia', 'Add missed entry': 'Agregar registro olvidado',
   'Download week (CSV)': 'Descargar semana (CSV)', 'Still clocked in': 'Sigue con entrada marcada', 'Fix': 'Corregir',
   'Reason': 'Motivo', 'Person': 'Persona', 'On the clock': 'Trabajando', 'Ran past midnight': 'Pasó de medianoche', 'Check': 'Revisar', 'In': 'Entrada', 'Out': 'Salida', 'Added': 'Agregado', 'Fixed': 'Corregido',
@@ -17671,58 +17703,91 @@ async function loadClock() {
   try { clockState = await api('/api/staff/clock'); } catch { clockState = null; }
   paintClock();
 }
+// H:MM:SS, as a running timer reads.
+const tcTick = (sec) => `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+/**
+ * Start, Pause and Stop (RJ, 2026-12-11: "play pause stop like ClickUp").
+ * The timer is the day's total: the closed stretches today (today.workedMin,
+ * from the server) plus the running one, so a pause holds it and Start
+ * carries on from there.
+ */
 function paintClock() {
-  const btn = $('clockBtn');
+  const box = $('clockBtn');
   const st = clockState;
-  btn.hidden = !st || !(st.enabled || st.open);
-  if (btn.hidden) return;
-  btn.classList.remove('on', 'stale');
-  if (!st.open) { $('clockTxt').textContent = 'Clock in'; btn.title = 'Clock in'; return; }
-  const start = new Date(st.open.startedAt);
-  // A clock-in from an earlier day still open: a forgotten clock-out, shown so it is seen.
-  if (tcDate(st.open.startedAt) !== tcDate(new Date().toISOString())) {
-    btn.classList.add('stale');
-    $('clockTxt').textContent = `On the clock since ${tcFmt({ weekday: 'short' }).format(start)} ${tcTime(st.open.startedAt)}`;
+  box.hidden = !st || !(st.enabled || st.open || st.today?.paused);
+  if (box.hidden) return;
+  const open = st.open;
+  // A clock-in from an earlier day still open: a forgotten clock-out, shown
+  // so it is seen. It can only be stopped: a pause would keep the night.
+  const stale = Boolean(open) && tcDate(open.startedAt) !== tcDate(new Date().toISOString());
+  const paused = !open && Boolean(st.today?.paused);
+  box.classList.toggle('on', Boolean(open) && !stale);
+  box.classList.toggle('stale', stale);
+  box.classList.toggle('paused', paused);
+  $('clockGo').hidden = Boolean(open);
+  $('clockPause').hidden = !open || stale;
+  $('clockStop').hidden = !open && !paused;
+  // Before the day starts the play button carries the word; after, the
+  // timer does.
+  $('clockGoTxt').textContent = paused ? '' : 'Start';
+  $('clockGo').title = paused ? 'Resume' : 'Start';
+  $('clockGo').setAttribute('aria-label', $('clockGo').title);
+  const worked = st.today?.workedSec ?? (st.today?.workedMin || 0) * 60;
+  $('clockLbl').hidden = !paused;
+  if (stale) {
+    $('clockTxt').textContent = `On the clock since ${tcFmt({ weekday: 'short' }).format(new Date(open.startedAt))} ${tcTime(open.startedAt)}`;
+  } else if (open) {
+    const run = Math.max(0, Math.floor((Date.now() - new Date(open.startedAt).getTime()) / 1000));
+    $('clockTxt').textContent = tcTick(worked + run);
+  } else if (paused) {
+    $('clockTxt').textContent = tcTick(worked);
   } else {
-    btn.classList.add('on');
-    const min = Math.max(0, Math.floor((Date.now() - start.getTime()) / 60000));
-    $('clockTxt').textContent = `On the clock · ${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`;
+    $('clockTxt').textContent = '';
   }
-  btn.title = 'Clock out';
 }
-setInterval(() => { if (clockState?.open) paintClock(); }, 30000);
+setInterval(() => { if (clockState?.open && !$('clockBtn').hidden) paintClock(); }, 1000);
 window.addEventListener('focus', () => { if (me && !$('app').classList.contains('hidden')) loadClock(); });
 
-$('clockBtn').addEventListener('click', async () => {
-  const btn = $('clockBtn');
-  if (clockState?.open) {
-    $('clockDlgSub').textContent = `In since ${tcTime(clockState.open.startedAt)}`;
-    $('clockDlgQ').textContent = `Clock out at ${tcTime(new Date().toISOString())}?`;
-    // Open since an earlier day: say what this records, so a forgotten
-    // clock-out is not quietly kept as a 24-hour shift.
-    if (clockState.open.stale) {
-      const min = Math.max(0, Math.floor((Date.now() - new Date(clockState.open.startedAt).getTime()) / 60000));
-      $('clockDlgQ').textContent += ` This records ${tcLen(min)} since ${tcDayLabel(clockState.open.startedAt)}. If you forgot to clock out, tell the owner so they can fix it.`;
-    }
-    $('clockDlg').showModal();
-    return;
-  }
-  btn.disabled = true;
+/** Start or Pause at the server's time; then the button and My hours redraw. */
+async function clockAct(action, said) {
+  const btns = ['clockGo', 'clockPause', 'clockStop'].map((id) => $(id));
+  for (const b of btns) b.disabled = true;
   try {
-    await api('/api/staff/clock', { method: 'POST', body: JSON.stringify({ action: 'in' }) });
-    toast('Clocked in.');
+    const r = await api('/api/staff/clock', { method: 'POST', body: JSON.stringify({ action }) });
+    if (clockState) clockState = { ...clockState, open: r.open, today: r.today };
+    toast(said);
   } catch (err) { fail(err); }
-  btn.disabled = false;
+  for (const b of btns) b.disabled = false;
   await loadClock();
   if (!$('myHoursCard').hidden) loadMyHours(myHoursWeek);
+}
+$('clockGo').addEventListener('click', () => {
+  if (clockState?.today?.paused) clockAct('in', 'Back on the clock.');
+  else clockAct('in', 'Clocked in.');
+});
+$('clockPause').addEventListener('click', () => clockAct('pause', 'Paused. Press play when you are back.'));
+$('clockStop').addEventListener('click', () => {
+  const st = clockState;
+  if (!st?.open && !st?.today?.paused) return;
+  const runMin = st.open ? Math.max(0, Math.floor((Date.now() - new Date(st.open.startedAt).getTime()) / 60000)) : 0;
+  $('clockDlgSub').textContent = st.open ? `On the clock since ${tcTime(st.open.startedAt)}` : 'Paused';
+  $('clockDlgQ').textContent = `Stop for the day at ${tcTime(new Date().toISOString())}?`;
+  // Open since an earlier day: say what this records, so a forgotten
+  // clock-out is not quietly kept as a 24-hour shift.
+  if (st.open?.stale) {
+    $('clockDlgQ').textContent += ` This records ${tcLen(runMin)} since ${tcDayLabel(st.open.startedAt)}. If you forgot to clock out, tell the owner so they can fix it.`;
+  } else {
+    $('clockDlgQ').textContent += ` Today: ${tcLen((st.today?.workedMin || 0) + runMin)}.`;
+  }
+  $('clockDlg').showModal();
 });
 $('clockDlgForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('clockDlgGo').disabled = true;
   try {
-    await api('/api/staff/clock', { method: 'POST', body: JSON.stringify({ action: 'out' }) });
+    await api('/api/staff/clock', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
     $('clockDlg').close();
-    toast('Clocked out.');
+    toast('Stopped for the day.');
   } catch (err) { $('clockDlg').close(); fail(err); }
   $('clockDlgGo').disabled = false;
   await loadClock();

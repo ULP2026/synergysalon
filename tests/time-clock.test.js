@@ -84,7 +84,9 @@ test('075 runs with ensure-schema, and the open-entry rule is the database\'s', 
   assert.match(all, /UNIQUE INDEX IF NOT EXISTS time_entries_one_open ON time_entries \(staff_user_id\) WHERE ended_at IS NULL/);
   assert.match(all, /ended_at IS NULL OR ended_at > started_at/);
   assert.doesNotMatch(all, /REFERENCES staff_users/);
-  const mig = readFileSync(new URL('../db/migrations/075-time-clock.sql', import.meta.url), 'utf8');
+  // 075, and 076 for how an entry ended (Pause and Stop).
+  const mig = ['075-time-clock.sql', '076-time-clock-pause.sql']
+    .map((f) => readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8')).join('\n');
   for (const sql of TIME_CLOCK_SCHEMA) assert.ok(mig.replace(/\r\n/g, '\n').includes(sql), sql.split('\n')[0]);
 });
 

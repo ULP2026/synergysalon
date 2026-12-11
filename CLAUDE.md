@@ -2922,10 +2922,21 @@ Where it lives in the console (Task 12):
   no shift limits, no automatic close, no pay week, nothing in Payroll or
   Stripe. Only a login marked **Uses the time clock** (the person's window,
   under Role, owner and admins, `/api/staff/team {action: 'update',
-  timeClock}`; never the agency's login) sees **Clock in** in the top bar
-  (`#clockBtn`, bottom-left on a phone): green "On the clock · 2:14" while
-  in, amber "On the clock since Tue 9:02 AM" for a clock-in left open from
-  an earlier day, and clocking out is confirmed (`#clockDlg`). The time is
+  timeClock}`; never the agency's login) sees the clock in the top bar
+  (`#clockBtn`, bottom-left on a phone). It is **Start, Pause and Stop**
+  like ClickUp's timer (asked for the same day, "play pause stop like
+  ClickUp instead of manual time in time out"): a green Start, then green
+  with the day's running total (H:MM:SS, `today.workedSec` plus the open
+  stretch) and Pause and Stop; Pause closes the entry as a break
+  (`time_entries.ended_by = 'pause'`, migration 076) and the pill turns
+  periwinkle, "Paused · 2:14:05", with play to carry on (a new entry) and
+  Stop; Stop is confirmed ("Stop for the day", `#clockDlg`) and ends the day
+  from running or paused (`ended_by = 'stop'`, adding no time when
+  paused). Paused is judged by the latest entry having ended today by
+  Pause, so yesterday's pause never carries over. A clock-in left open from
+  an earlier day is amber, "On the clock since Tue 9:02 AM", with Stop only.
+  The API's `out` still means Stop, for tabs opened before. The owner's
+  Fix and Add missed entry stay, for corrections only. The time is
   always the server's `now()`; the request names none. `time_entries`
   (migration 075, also in ensure-schema, `time-clock-schema.js`) has no
   foreign key to the login, so a removed person's hours stay under the name
@@ -2941,7 +2952,7 @@ Where it lives in the console (Task 12):
   total per person; cells that start like a formula are quoted). No delete.
   `/api/staff/clock` (`_routes/clock.js`), rules in `time-clock.js`.
   `tests/time-clock.test.js`, `tests/time-clock.integration.test.js`,
-  `tests/time-clock-ui.test.js`.
+  `tests/time-clock-pause.integration.test.js`, `tests/time-clock-ui.test.js`.
 
 ## Small screens
 
