@@ -48,3 +48,25 @@ export function visitLines(lines, name) {
   return String(name || '').split(' + ').filter(Boolean)
     .map((n) => ({ name: n, priceCents: null, durationMin: null }));
 }
+
+/**
+ * A client's service history, as Envision's History tab lays it out (RJ,
+ * 2026-12-11): one row a service, newest first, with its stylist and price.
+ * Only visits that have started and were kept (not cancelled, not a no-show).
+ * An itemized visit gives a row per line at that line's price; one from
+ * before itemizing is a single row at its total, never a guessed split.
+ */
+export function serviceHistory(appts, now = new Date()) {
+  const out = [];
+  for (const a of appts || []) {
+    const start = new Date(a.starts_at);
+    if (!(start <= now) || a.status === 'cancelled' || a.status === 'no_show') continue;
+    const base = { ref: a.ref, startsAt: start.toISOString(), stylist: a.stylist || '' };
+    if (Array.isArray(a.lines) && a.lines.length) {
+      for (const l of visitLines(a.lines, a.service)) out.push({ ...base, service: l.name, priceCents: l.priceCents });
+    } else {
+      out.push({ ...base, service: String(a.service || ''), priceCents: Number.isFinite(a.price_cents) ? a.price_cents : null });
+    }
+  }
+  return out.sort((x, y) => y.startsAt.localeCompare(x.startsAt));
+}

@@ -1591,6 +1591,18 @@
                  background: var(--card); border: 1px solid var(--hair); font-size: var(--fs-sm); }
   .px-appts .when { font-weight: 600; color: var(--accent-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .px-appts .what { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* History (2026-12-11): Envision's History tab, one row a service. */
+  .px-hist { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .px-hist th { text-align: left; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase;
+                letter-spacing: .04em; padding: 0 8px 6px; border-bottom: 1px solid var(--hair); }
+  .px-hist td { padding: 8px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+  .px-hist .num { text-align: right; white-space: nowrap; }
+  .px-hist td:first-child { white-space: nowrap; font-weight: 600; color: var(--accent-ink); }
+  .px-hist tr[data-ticket] { cursor: pointer; }
+  .px-hist tr[data-ticket]:hover td { background: var(--raise); }
+  .px-hist tr[data-ticket]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .px-hist-more { margin-top: 8px; }
+  @media (max-width: 480px) { .px-hist th:nth-child(3), .px-hist td:nth-child(3) { display: none; } }
   .px-none { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--fs-sm); }
   .px-none .ic { color: var(--faint); }
   .px-danger { margin-top: 2px; padding: 0 6px; }
@@ -6417,6 +6429,8 @@ const ic = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/
 const LANG = (() => { try { return localStorage.getItem('ss-lang') === 'es' ? 'es' : 'en'; } catch { return 'en'; } })();
 const LOCALE = LANG === 'es' ? 'es-US' : 'en-US';
 const I18N_ES = {
+  // The client's History (2026-12-11)
+  'History': 'Historial', 'Date': 'Fecha', 'Show less': 'Mostrar menos', 'No services yet.': 'Aún no hay servicios.',
   // The time clock (2026-12-11)
   'Clock in': 'Marcar entrada', 'Clock out': 'Marcar salida', 'Pause': 'Pausa', 'Stop': 'Terminar',
   'Paused': 'En pausa', 'Stop for the day': 'Terminar el día', 'Resume': 'Seguir', 'Time clock': 'Reloj de asistencia', 'My hours': 'Mis horas',
@@ -6862,6 +6876,7 @@ const I18N_ES_RX = [
   [/^(\d+) new clients? in the last 30 days$/, '$1 clientes nuevos en los últimos 30 días'],
   [/^(\d+) appointments? this month$/, '$1 citas este mes'],
   [/^Past appointments \((\d+)\)$/, 'Citas pasadas ($1)'],
+  [/^Show all \((\d+)\)$/, 'Mostrar todo ($1)'],
   // New bookings on Home (2026-11-11).
   [/^No new bookings (today|this week|this month) yet\.$/, (m, p) => `Aún no hay reservas nuevas ${{ today: 'hoy', 'this week': 'esta semana', 'this month': 'este mes' }[p]}.`],
   [/^Booked (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d+), (.+)$/, (m, mo, n, t) => `Reservada el ${n} ${MON3_ES[mo]}, ${t}`],
@@ -14358,6 +14373,7 @@ function renderPerson() {
         ? `<ul class="px-appts">${[...upcoming, ...past].slice(0, 5).map(apptRow).join('')}</ul>`
         : `<p class="px-none">${ic('calendar')}No appointments yet.</p>`}
     </section>
+    ${pxHistoryHtml(person.history)}
     <section class="px-sec">
       <h3>Contact details${pxEditing === 'contact' ? '' : pen('contact', 'Edit contact details')}</h3>
       ${details}
@@ -14671,6 +14687,7 @@ $('pxLeft').onclick = (e) => {
     return;
   }
   if (e.target.closest('[data-px-cancel]')) { pxEditing = null; renderPerson(); return; }
+  if (e.target.closest('[data-px-hist]')) { pxHistAll = !pxHistAll; renderPerson(); return; }
   const t = e.target.closest('[data-ticket]');
   if (t) { openTicket(t.dataset.ticket); return; }
   const keep = e.target.closest('button[data-save-card]');
@@ -14733,6 +14750,27 @@ async function backFromCard() {
  * (card-hold.js), so without this the profile read as having no card. Shown
  * only while they have no card of their own; nothing here moves it.
  */
+/** History on the profile (RJ, 2026-12-11, from Envision's History tab):
+ *  every service the client has had, newest first, with the stylist and the
+ *  price, from `contactDetail`'s `history`. Ten rows, then Show all. A row
+ *  opens its ticket. No price is shown as a dash, never guessed. */
+let pxHistAll = false;
+function pxHistoryHtml(rows) {
+  if (!Array.isArray(rows)) return '';
+  const cents = (c) => (c == null ? '<span class="muted">–</span>'
+    : esc(`$${(c / 100).toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`));
+  const shown = pxHistAll ? rows : rows.slice(0, 10);
+  const body = rows.length
+    ? `<table class="px-hist"><thead><tr><th>Date</th><th>Service</th><th>Stylist</th><th class="num">Price</th></tr></thead><tbody>
+        ${shown.map((h) => `<tr data-ticket="${esc(h.ref)}" tabindex="0" role="button" aria-label="Open the ticket: ${esc(h.service)}, ${esc(fmtWhen(h.startsAt, { month: 'short', day: 'numeric', year: 'numeric' }))}">
+          <td>${esc(fmtWhen(h.startsAt, { month: '2-digit', day: '2-digit', year: 'numeric' }))}</td>
+          <td>${esc(h.service)}</td><td>${esc(h.stylist)}</td><td class="num">${cents(h.priceCents)}</td></tr>`).join('')}
+      </tbody></table>
+      ${rows.length > 10 ? `<button type="button" class="btn quiet sm px-hist-more" data-px-hist>${pxHistAll ? 'Show less' : `Show all (${rows.length})`}</button>` : ''}`
+    : `<p class="px-none">${ic('calendar')}No services yet.</p>`;
+  return `<section class="px-sec"><h3>History</h3>${body}</section>`;
+}
+
 function pxVisitCardHtml(card, vc) {
   if (card || !vc) return '';
   return `<div class="px-savedcard">

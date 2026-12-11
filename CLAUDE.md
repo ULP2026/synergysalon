@@ -817,6 +817,15 @@ Where it lives in the console (Task 12):
   `contactDetail`'s `visitCard`, in the viewer's chair (`pxVisitCardHtml`).
   It is only shown, never copied onto the client.
   `tests/profile-visit-card.integration.test.js`.
+- **History on the client's profile** (RJ, 2026-12-11, from Envision's
+  History tab): under Appt. Book, every service the client has had, newest
+  first, one row a service (Date, Service, Stylist, Price), ten then Show
+  all, each row opening its ticket (`pxHistoryHtml`). `serviceHistory` in
+  visit.js builds it from `contactDetail`'s visits (the viewer's chair, the
+  newest 100): started, not cancelled or a no-show; an itemized visit a row
+  per line at its price, an older one a row at its total, never split; no
+  price is a dash. No retail (the app sells none) and nothing from Envision
+  until its history is imported. `tests/service-history.test.js`.
 - **Taking a payout back** (refunds, lost disputes) is booked first
   (`applyRefund`, the lost-dispute branch: `reversed_cents`, ledger rows)
   and settled with Stripe after the commit (`settleReversals` in

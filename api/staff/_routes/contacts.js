@@ -30,7 +30,7 @@ import { canSaveCard, confirmClientCard, savedCardView, startClientCard } from '
 import { messageClient, textBlock } from '../../_lib/client-message.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { StripeError, detachPaymentMethod, getPaymentMethod, stripeReady } from '../../_lib/stripe.js';
-import { visitLinesSql, visitNameSql } from '../../_lib/visit.js';
+import { serviceHistory, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
 
 const STATUSES = ['new', 'contacted', 'booked', 'won', 'lost'];
 
@@ -654,6 +654,8 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
       service: a.service,
       stylist: a.stylist,
     })),
+    // Envision's History tab: every service had, newest first (2026-12-11).
+    history: serviceHistory(appts),
     activity,
     people: faces,
   };
