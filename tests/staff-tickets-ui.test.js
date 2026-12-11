@@ -51,7 +51,8 @@ test('check-in, no-show and cancel stay on the ticket', () => {
   // 2026-11-03); No Show and Cancel the small ones over the details.
   for (const act of ['check_in', 'complete', 'reopen']) assert.match(paint, new RegExp(`cta\\('${act}'`), act);
   for (const act of ['no_show', 'cancel', 'move']) assert.match(paint, new RegExp(`b\\('${act}'`), act);
-  assert.match(paint, /data-ad="delete">Delete Ticket</);
+  // No Delete Ticket since 2026-12-12 (Sydaria's list, RJ): Cancel keeps a record.
+  assert.doesNotMatch(paint, /data-ad="delete"/);
   assert.match(paint, /data-ad="client"/, 'the name opens the client');
   assert.doesNotMatch(paint, /Open client/);
 });

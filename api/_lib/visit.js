@@ -56,6 +56,19 @@ export function visitLines(lines, name) {
  * An itemized visit gives a row per line at that line's price; one from
  * before itemizing is a single row at its total, never a guessed split.
  */
+/**
+ * Is this visit the client's first? True when they have no earlier visit,
+ * with any stylist, that was not cancelled; false when they have one; null
+ * for a visit with no client. One rule for Home's Coming up and New bookings,
+ * Appt. Book's cards and the ticket ("New client" or "Returning").
+ */
+export function firstVisitSql(a = 'a') {
+  return `(CASE WHEN ${a}.contact_id IS NULL THEN NULL ELSE NOT EXISTS (
+    SELECT 1 FROM appointments p
+     WHERE p.contact_id = ${a}.contact_id AND p.id <> ${a}.id
+       AND p.status <> 'cancelled' AND p.starts_at < ${a}.starts_at) END)`;
+}
+
 export function serviceHistory(appts, now = new Date()) {
   const out = [];
   for (const a of appts || []) {

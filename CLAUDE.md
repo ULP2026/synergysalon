@@ -817,6 +817,19 @@ Where it lives in the console (Task 12):
   `contactDetail`'s `visitCard`, in the viewer's chair (`pxVisitCardHtml`).
   It is only shown, never copied onto the client.
   `tests/profile-visit-card.integration.test.js`.
+- **The ticket: no Delete Ticket, History, New client or Returning**
+  (Sydaria's list, items 5 and 6, asked for by RJ on 2026-12-12). Delete
+  Ticket is gone from the ticket for everyone, owners included: Cancel
+  Appt. keeps a record. The server's `delete` action is kept (tests and
+  cleanups use it), but nothing in the console sends it. The ticket's foot
+  has History, the newest ten rows of the profile's History
+  (`paintTicketHistory`, from `/api/staff/contacts?id=`, so a stylist sees
+  only their chair's, as on the profile). The ticket has a New client or
+  Returning chip and Appt. Book's day card a line (`clientTag`), from
+  `firstVisit` on the ticket (`ticketFor`) and the diary, by
+  `firstVisitSql` in visit.js, Home's rule moved there: no earlier visit
+  with any stylist that was not cancelled; null with no client.
+  `tests/first-visit.integration.test.js`, `tests/ticket-history-ui.test.js`.
 - **History on the client's profile** (RJ, 2026-12-11, from Envision's
   History tab): under Appt. Book, every service the client has had, newest
   first, one row a service (Date, Service, Stylist, Price), ten then Show
@@ -2063,7 +2076,7 @@ Where it lives in the console (Task 12):
     and Move Appt. small, with Check in (Done once in, Reopen when
     cancelled) filled at the same row's right end (`.tkt-main`, moved there
     from the top left on request), above a divider, then the details; "Delete Ticket" as red
-    words bottom left. No "Open client": the client's name is the button
+    words bottom left (removed on 2026-12-12, below). No "Open client": the client's name is the button
     (`.ad-name`, `data-ad="client"`).
   - Dates of a visit read "Today, Nov 3", "Tomorrow, Nov 4", else "Wed, Nov
     5" (`dateLabel`): the move confirmation, the Move window, the ticket's

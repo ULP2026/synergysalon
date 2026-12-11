@@ -65,10 +65,10 @@ test('a paid ticket loses the buttons the server would refuse', () => {
   const p = body('paintTicket');
   assert.match(p, /cta\('checkout', 'Checkout'/);
   assert.match(p, /if \(!paid\) \{ mini\.push\(b\('no_show'/);
-  assert.match(p, /canAdmin && !paid/);
+  // No Delete Ticket at all since 2026-12-12 (Sydaria's list, RJ), paid or not.
+  assert.ok(!p.includes('data-ad="delete"'));
   // Refunded to take the right amount: payment can be taken again, the record stays.
   assert.match(p, /co\?\.canPay && \(a\.status === 'completed' \|\| \(a\.checkedInAt && !due\)\)/);
-  assert.match(p, /!co\?\.payments\.some\(\(p\) => p\.status !== 'failed'\)/);
   // A stylist prices their own ticket only while the server says it can be edited.
   assert.match(html, /const canPrice = [^;]*tktPay\?\.canEditTicket/);
 });

@@ -51,7 +51,7 @@ import {
 import { chairIds, chairOf, clientInChairSql } from '../../_lib/scope.js';
 import { noShowAfterMin } from '../../_lib/noshow-policy.js';
 import { tenantForUser } from '../../_lib/tenant.js';
-import { visitNameSql } from '../../_lib/visit.js';
+import { firstVisitSql, visitNameSql } from '../../_lib/visit.js';
 
 const UPCOMING = 6;
 
@@ -74,10 +74,9 @@ const BOOKED_FROM = `CASE WHEN a.booked_via = 'karen' THEN 'karen'
                           WHEN a.channel::text = 'staff' THEN 'desk' ELSE 'website' END`;
 
 /** First visit, as Coming up counts it: nothing earlier for this guest that was kept. */
-const FIRST_VISIT = `(a.contact_id IS NOT NULL AND NOT EXISTS (
-  SELECT 1 FROM appointments p
-   WHERE p.contact_id = a.contact_id AND p.id <> a.id
-     AND p.status <> 'cancelled' AND p.starts_at < a.starts_at))`;
+// visit.js: the same rule as Appt. Book and the ticket. A visit with no
+// client is not counted as a first visit (COALESCE, as before).
+const FIRST_VISIT = `COALESCE(${firstVisitSql()}, false)`;
 
 const NEW_BOOKINGS_LIST = 60;
 

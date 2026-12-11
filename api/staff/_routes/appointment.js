@@ -40,7 +40,7 @@ import {
   HttpError, handler, json, readJson, requireDate, requireString,
 } from '../../_lib/http.js';
 import { tenantForUser } from '../../_lib/tenant.js';
-import { visitLines, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
+import { firstVisitSql, visitLines, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
 import { ticketCheckoutOn } from '../../_lib/visit-money.js';
 import { assertUnpaid, clearForDelete, paymentView, paymentsFor } from '../../_lib/visit-pay.js';
 import { logChanges } from './contacts.js';
@@ -82,7 +82,8 @@ export async function ticketFor(tenant, ref, db = null) {
             to_jsonb(a) -> 'policy' AS policy, to_jsonb(a) ->> 'hold_until' AS hold_until,
             (SELECT min(n.starts_at) FROM appointments n
               WHERE n.contact_id = a.contact_id AND n.status = 'booked'
-                AND n.starts_at > a.starts_at) AS next_starts_at
+                AND n.starts_at > a.starts_at) AS next_starts_at,
+            ${firstVisitSql()} AS first_visit
        FROM appointments a
        JOIN stylists s ON s.id = a.stylist_id
        JOIN services v ON v.id = a.service_id
@@ -123,6 +124,8 @@ export async function ticketFor(tenant, ref, db = null) {
     createdAt: r.created_at,
     notes: r.notes,
     nextStartsAt: r.next_starts_at,
+    // New client or Returning (Sydaria, 2026-12-12); null with no client.
+    firstVisit: r.first_visit,
     stylist: r.stylist_name,
     stylistSlug: r.stylist_slug,
     // The client as the salon knows them now, else as they were booked.

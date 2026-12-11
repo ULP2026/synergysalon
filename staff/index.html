@@ -1997,6 +1997,11 @@
   .dg-ev b { display: block; font-size: .86rem; color: var(--dg-ink); font-weight: 700; }
   .dg-ev .ln { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
   .dg-ev .ln.m { color: var(--muted); }
+  /* New client or Returning (2026-12-12): a first visit stands out. */
+  .dg-ev .ln.nw { font-weight: 650; color: var(--indigo); }
+  .dg-ev .ln.rt { color: var(--muted); }
+  :root[data-theme="dark"] .dg-ev .ln.nw { color: #b9c0f0; }
+  .tkt-more { margin: 6px 0 0; font-size: var(--fs-sm); }
   .dg-ev .ln.p { font-weight: 650; color: var(--dg-ink); }
   /* The time heads the card on the left (2026-11-06), the exact start and end. */
   .dg-ev .tm { display: block; overflow: hidden; margin-bottom: 3px;
@@ -6015,6 +6020,10 @@
     <dl class="ad-dl" id="adBody"></dl>
     <section class="tkt-sec" aria-labelledby="adLinesH"><div class="tkt-hrow"><h3 class="tkt-h" id="adLinesH">Services</h3><span id="adPriceEd"></span></div><div id="adLines"></div></section>
     <section class="tkt-sec" aria-labelledby="adPayH"><h3 class="tkt-h" id="adPayH">Payment</h3><div id="adPay"></div></section>
+    <!-- Every service the client has had (Sydaria's list, 2026-12-12): the
+         profile's History, newest first, here so the desk need not leave the
+         visit to see it. -->
+    <section class="tkt-sec" id="adHistSec" aria-labelledby="adHistH" hidden><h3 class="tkt-h" id="adHistH">History</h3><div id="adHist"></div></section>
   </div>
   <div class="ad-acts" id="adActs"></div>
 </dialog>
@@ -6459,7 +6468,7 @@ const I18N_ES = {
   'Nothing free that day': 'No hay horas libres ese día', 'Not working that day': 'No trabaja ese día', 'Could not load times': 'No se pudieron cargar las horas',
   'Choose a service…': 'Elige un servicio…', 'Add another service…': 'Agrega otro servicio…', 'Nothing else goes with this visit': 'Nada más va con esta visita',
   'This stylist has no services on': 'Este estilista no tiene servicios activos', 'Pick a client first': 'Elige primero un cliente',
-  'Could not load this client.': 'No se pudo cargar este cliente.', 'Use the stylist’s times': 'Usar los tiempos del estilista',
+  'Could not load this client.': 'No se pudo cargar este cliente.', 'Could not load their history.': 'No se pudo cargar su historial.', 'Use the stylist’s times': 'Usar los tiempos del estilista',
   'Type 3 letters to find a client, or a new name': 'Escribe 3 letras para buscar un cliente, o un nombre nuevo',
   // The client's History (2026-12-11)
   'History': 'Historial', 'Date': 'Fecha', 'Show less': 'Mostrar menos', 'No services yet.': 'Aún no hay servicios.',
@@ -6880,6 +6889,7 @@ const MON3_ES = { Jan: 'ene', Feb: 'feb', Mar: 'mar', Apr: 'abr', May: 'may', Ju
 const DAYS_ES = { Monday: 'lunes', Tuesday: 'martes', Wednesday: 'miércoles', Thursday: 'jueves', Friday: 'viernes', Saturday: 'sábado', Sunday: 'domingo' };
 const MONTHS_ES = { January: 'enero', February: 'febrero', March: 'marzo', April: 'abril', May: 'mayo', June: 'junio', July: 'julio', August: 'agosto', September: 'septiembre', October: 'octubre', November: 'noviembre', December: 'diciembre' };
 const I18N_ES_RX = [
+  [/^Showing the newest 10 of (\d+)\. The rest are on their profile\.$/, 'Se muestran los 10 más recientes de $1. El resto está en su perfil.'],
   // Checkout, pay and Payroll from paid visits
   [/^Pay (\$[\d,.]+) with (.+)$/, 'Pagar $1 con $2'],
   [/^Continue with (\$[\d,.]+)$/, 'Continuar con $1'],
@@ -10788,6 +10798,7 @@ function dayCard(a, top, height, len = a.durationMin, rz = null) {
     <span class="svc">${esc(a.service)}${len < a.durationMin ? ' · Start' : ''}</span>
     <b>${esc(a.guestName)}</b>
     ${a.awaitingCard ? '<span class="ln aw">Awaiting card</span>' : ''}
+    ${clientTag(a)}
     ${a.guestPhone ? `<span class="ln m">${esc(showPhone(a.guestPhone))}</span>` : ''}
     <div class="st">${cardMarks(a)}</div>
     ${dgEdges(a, rz)}
@@ -11719,15 +11730,6 @@ function salonInstant(date, mins) {
 async function apptAction(ref, act, btn) {
   if (dgDemo) { toast('This is the sample day, so nothing changes.'); return; }
   if (act === 'cancel' && !confirm('Cancel this appointment? The time goes back on the online booking page.')) return;
-  // Deleting leaves nothing behind, in either system, so it asks plainly
-  // rather than in the language of cancelling.
-  if (act === 'delete' && !confirm(
-    `Delete appointment ${ref} for good?
-
-`
-    + 'It is removed for good and will not appear anywhere afterwards. '
-    + 'To keep a record that it was called off, cancel it instead.'
-  )) return;
   if (btn) btn.disabled = true;
   try {
     const r = await api('/api/staff/appointment', { method: 'POST', body: JSON.stringify({ ref, action: act }) });
@@ -12623,7 +12625,7 @@ function paintTicket(a) {
   $('adName').innerHTML = a.contactId && !a.loading
     ? `<button type="button" class="ad-name" data-ad="client" title="Open ${esc(a.guestName || 'the client')}'s profile">${esc(a.guestName || 'Client')}</button>`
     : esc(a.guestName || 'Ticket');
-  $('adChips').innerHTML = a.loading ? '' : statusChips(a);
+  $('adChips').innerHTML = a.loading ? '' : `${statusChips(a)} ${clientTag(a, { chip: true })}`;
   const dash = '<span class="muted">–</span>';
   const row = (k, v) => `<dt>${esc(k)}</dt><dd>${v || dash}</dd>`;
   $('adBody').innerHTML = a.loading ? skeleton(4) : [
@@ -12660,6 +12662,7 @@ function paintTicket(a) {
       ? `<button type="button" class="btn quiet sm tkt-svcbtn" data-ts="edit" title="Add, remove or change the services on this visit">${ic('plus')}Edit services</button>` : '',
   ].join('');
   paintPaySection(a);
+  paintTicketHistory(a);
   const b = (act, label, cls = 'quiet') => `<button type="button" class="btn ${cls} sm" data-ad="${act}">${esc(label)}</button>`;
   if (a.loading) { for (const id of ['adMini', 'adActs']) $(id).innerHTML = ''; $('adDiv').hidden = true; return; }
   // The one main action, at the right end of the small buttons' row: Check
@@ -12686,9 +12689,44 @@ function paintTicket(a) {
     ? '<p class="note bad" style="flex-basis:100%;margin:0 0 6px">Not checked in yet, past the grace minutes. Mark a no-show if they did not come.</p>' : '';
   $('adMini').innerHTML = late + mini.join('') + main;
   $('adDiv').hidden = !mini.length && !main;
-  // Last, bottom left, as words: the one action here that cannot be undone.
-  $('adActs').innerHTML = me?.user?.canAdmin && !paid && !co?.payments.some((p) => p.status !== 'failed') ? '<button type="button" class="ad-del" data-ad="delete">Delete Ticket</button>' : '';
+  // No Delete Ticket (Sydaria's list, RJ, 2026-12-12): Cancel Appt. keeps a
+  // record that the visit was called off; deleting left nothing behind.
+  $('adActs').innerHTML = '';
 }
+
+/**
+ * New client or Returning (Sydaria's list, 2026-12-12), by the server's
+ * rule (visit.js firstVisitSql, Home's own): nothing for a visit with no
+ * client. A chip on the ticket, a line on Appt. Book's day card.
+ */
+function clientTag(a, { chip = false } = {}) {
+  if (a.firstVisit == null) return '';
+  const label = a.firstVisit ? 'New client' : 'Returning';
+  return chip ? `<span class="chip${a.firstVisit ? ' info' : ''}">${label}</span>`
+    : `<span class="ln ${a.firstVisit ? 'nw' : 'rt'}">${label}</span>`;
+}
+
+// The client's History on the ticket, asked for once per ticket opened.
+let tktHist = null;
+function paintTicketHistory(a) {
+  const sec = $('adHistSec');
+  if (a.loading || !a.contactId) { sec.hidden = true; return; }
+  sec.hidden = false;
+  if (!tktHist || tktHist.ref !== a.ref || tktHist.contactId !== a.contactId) {
+    $('adHist').innerHTML = '<p class="px-none">Loading…</p>';
+    tktHist = { ref: a.ref, contactId: a.contactId, ask: api(`/api/staff/contacts?id=${encodeURIComponent(a.contactId)}`) };
+  }
+  const mine = tktHist;
+  mine.ask.then((d) => {
+    if (tktHist !== mine || apptOpen?.ref !== a.ref) return;
+    const rows = d.history || [];
+    $('adHist').innerHTML = pxHistoryHtml(rows.slice(0, 10), { plain: true })
+      + (rows.length > 10 ? `<p class="muted tkt-more">Showing the newest 10 of ${rows.length}. The rest are on their profile.</p>` : '');
+  }, () => {
+    if (tktHist === mine) $('adHist').innerHTML = '<p class="px-none">Could not load their history.</p>';
+  });
+}
+$('apptDlg').addEventListener('close', () => { tktHist = null; });
 $('adClose').onclick = () => closeDialog($('apptDlg'));
 $('apptDlg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-ad]');

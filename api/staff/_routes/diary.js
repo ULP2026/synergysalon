@@ -44,7 +44,7 @@ import { tenantForUser } from '../../_lib/tenant.js';
 import {
   LUNCH, cleanBreaks, cleanDown, flexLunchOn, lunchGap, workSpans,
 } from '../../_lib/timing.js';
-import { visitNameSql } from '../../_lib/visit.js';
+import { firstVisitSql, visitNameSql } from '../../_lib/visit.js';
 
 /**
  * Put a lunch or a block on a stylist: the Block time window on Appt. Book
@@ -226,6 +226,8 @@ export default handler({
               (SELECT min(n.starts_at) FROM appointments n
                 WHERE n.contact_id = a.contact_id AND n.status = 'booked'
                   AND n.starts_at > a.starts_at) AS next_starts_at,
+              -- New client or Returning on the card (Sydaria, 2026-12-12).
+              ${firstVisitSql()} AS first_visit,
               s.slug AS stylist_slug, s.name AS stylist_name,
               -- Their chair was removed from the team (022): the column says
               -- so, and offers to move what is still to come (2026-11-04).
@@ -298,6 +300,7 @@ export default handler({
         contactId: r.contact_id,
         createdAt: r.created_at,
         nextStartsAt: r.next_starts_at,
+        firstVisit: r.first_visit,
         awaitingCard: r.status === 'booked' && Boolean(r.hold_until) && !r.has_card
           && new Date(r.hold_until).getTime() > Date.now(),
       };
