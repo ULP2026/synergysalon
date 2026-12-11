@@ -15363,6 +15363,7 @@ function hideBookSugg() {
 
 function linkBookContact(c) {
   bookContact = c;
+  bookCofUnconfirm();
   // Their card on file (or why there is none) is looked up again for them,
   // and their Appointments, History and Notes tabs open.
   if ($('bookDlg').open) paintBookCof();
@@ -15389,6 +15390,15 @@ let bookCofSeq = 0;
 
 function bookCofNeeded() {
   return bookCofForced || cofCovers($('bookStylist').value, bookLines);
+}
+
+/**
+ * The consent tick reads one stylist's fee to one client. A new stylist or
+ * client means it was not said to them, so it must be ticked again (Chief,
+ * 2026-12-11: it could carry over and be saved against a fee never heard).
+ */
+function bookCofUnconfirm() {
+  $('bookCofOk').checked = false;
 }
 
 function bookCofReset() {
@@ -15630,6 +15640,7 @@ function bookChanged({ minutes = true } = {}) {
 
 $('bookStylist').onchange = () => {
   const slug = $('bookStylist').value;
+  bookCofUnconfirm();
   // What the new stylist does not do comes off the visit, said plainly.
   const kept = [];
   for (const s of bookLines) if (bookStylistDoes(slug, [...kept, s])) kept.push(s);

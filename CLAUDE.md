@@ -1191,7 +1191,11 @@ Where it lives in the console (Task 12):
   client's (`contactDetail`), disabled until one is picked. The step
   machinery (`BOOK_STEPS`, `bookGo`) is gone; the client search, card on
   file and Karen's Help me book are as they were.
-  `tests/book-appointment-ui.test.js`, `tests/desk-timing.integration.test.js`.
+  The card on file box's consent tick clears whenever the stylist or the
+  client changes (`bookCofUnconfirm`; Chief, 2026-12-11: it carried over and
+  could be saved against a fee that client never heard).
+  `tests/book-appointment-ui.test.js`, `tests/desk-timing.integration.test.js`,
+  `tests/desk-book-timing.integration.test.js` (through `/api/staff/book`).
 - **New appointment is five steps again** (asked for 2026-10-23, after a
   day as one page): stylist, kind of service, service, day and time, client
   (`BOOK_STEPS`, `bookGo`). It keeps what the one-page form added: "Add

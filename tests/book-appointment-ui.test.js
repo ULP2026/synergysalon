@@ -46,3 +46,19 @@ test('Enter in a box books nothing; Book & Continue keeps the client', () => {
   assert.match(fn('bookNow'), /if \(more\) \{/);
   assert.ok(!/linkBookContact\(null\)/.test(fn('bookNow')), 'the client stays');
 });
+
+// Chief, 2026-12-11: the tick reads one stylist's fee to one client; it must
+// not carry over to another stylist or another client and be saved against a
+// fee that client never heard.
+test('the card consent tick clears when the stylist or the client changes', () => {
+  assert.match(fn('bookCofUnconfirm'), /\$\('bookCofOk'\)\.checked = false;/);
+  const link = fn('linkBookContact');
+  assert.ok(link.indexOf('bookCofUnconfirm()') >= 0, 'cleared on a new client');
+  assert.ok(link.indexOf('bookCofUnconfirm()') < link.indexOf('paintBookCof()'), 'cleared before the box is redrawn');
+  const at = html.indexOf("$('bookStylist').onchange = () => {");
+  const sty = html.slice(at, html.indexOf('\n};\n', at));
+  assert.ok(sty.indexOf('bookCofUnconfirm()') >= 0, 'cleared on a new stylist');
+  assert.ok(sty.indexOf('bookCofUnconfirm()') < sty.indexOf('bookChanged()'), 'cleared before the box is redrawn');
+  // bookChanged redraws through paintBook, which repaints the card box.
+  assert.match(fn('paintBook'), /paintBookCof\(\)/);
+});
