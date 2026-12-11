@@ -48,7 +48,7 @@ test('Team: My profile with your services and hours, then the team members', () 
   const team = pane('team');
   assert.ok(team.indexOf('id="myEdit"') >= 0 && team.indexOf('id="myWorkCard"') >= 0);
   assert.ok(team.indexOf('id="myWorkCard"') < team.indexOf('id="team"'));
-  assert.match(body('showSetting'), /name === 'team'\) \{ setMyWorkOpen\(false\); loadMyWork\(\); loadAccount\(\); \}/);
+  assert.match(body('showSetting'), /name === 'team'\) \{ setMyWorkOpen\(false\); loadMyWork\(\); loadAccount\(\); loadMyHours\(\); loadTimeClock\(\); \}/);
   // You are not listed again among the members.
   assert.ok(!/memberRow\(current, true\)/.test(body('renderTeam')));
 });

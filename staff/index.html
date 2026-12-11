@@ -2420,6 +2420,51 @@
     .main { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
     .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
   }
+  /* The time clock (2026-12-11): grey to clock in, green while on the
+     clock, amber when a clock-in from an earlier day is still open. */
+  .clock-cta { align-self: center; gap: 7px; font-weight: 650; border: 1px solid var(--line-2); box-shadow: var(--e1);
+               background: var(--card); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .clock-cta .ic { color: var(--periwinkle); }
+  .clock-cta:hover:not(:disabled) { color: var(--ink); }
+  .clock-cta.on, .clock-cta.on:hover:not(:disabled) { background: #e7f6ee; color: #17663f; border-color: #9fd8b8; }
+  .clock-cta.stale, .clock-cta.stale:hover:not(:disabled) { background: #fff4e0; color: #8a5200; border-color: #f0c879; }
+  .clock-cta.on .ic, .clock-cta.stale .ic { color: currentColor; }
+  :root[data-theme="dark"] .clock-cta.on, :root[data-theme="dark"] .clock-cta.on:hover:not(:disabled) { background: #12321f; color: #8fe0b1; border-color: #2c6b46; }
+  :root[data-theme="dark"] .clock-cta.stale, :root[data-theme="dark"] .clock-cta.stale:hover:not(:disabled),
+  :root[data-theme="dark"] .tc-tag.open { background: #3a2a0c; color: #f3c46d; border-color: #7a5a1c; }
+  @media (max-width: 720px) {
+    #clockBtn {
+      position: fixed; z-index: 40;
+      left: max(16px, calc(env(safe-area-inset-left, 0px) + 12px));
+      bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+      height: 52px; padding: 0 18px; border-radius: 999px; font-size: .95rem;
+      box-shadow: 0 8px 24px -6px rgba(30, 31, 92, .35), 0 2px 6px rgba(30, 31, 92, .12);
+    }
+  }
+  .tc-week { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+  .tc-week b { min-width: 170px; text-align: center; font-variant-numeric: tabular-nums; }
+  .tc-list { display: grid; gap: 8px; }
+  .tc-person { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .tc-person > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+  .tc-person > summary::-webkit-details-marker { display: none; }
+  .tc-person > summary .grow { flex: 1; min-width: 0; }
+  .tc-total { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tc-row { display: grid; grid-template-columns: 110px 1fr auto auto; gap: 10px; align-items: center; padding: 7px 0;
+            border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .tc-row:first-child { border-top: 0; }
+  .tc-row small { color: var(--muted); }
+  .tc-tag { font-size: .72rem; font-weight: 650; padding: 2px 8px; border-radius: 999px; background: var(--line); color: var(--muted); }
+  .tc-tag.open { background: #fff4e0; color: #8a5200; }
+  .tc-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .tc-empty { color: var(--muted); font-size: .9rem; padding: 6px 0; }
+  dialog.au.tc-dlg { max-width: 540px; }
+  .tc-dlg label { display: grid; gap: 4px; margin-bottom: 12px; }
+  .tc-dlg label > span { font-size: .8rem; font-weight: 600; color: var(--muted); }
+  .tc-fields { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .tc-dlg input, .tc-dlg select { width: 100%; min-width: 0; box-sizing: border-box; }
+  .tc-hist { display: grid; gap: 6px; margin-top: 4px; font-size: .82rem; color: var(--muted); }
+  .tc-hist:empty { display: none; }
+  @media (max-width: 520px) { .tc-row { grid-template-columns: 1fr auto; } .tc-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
   .kc-pic, .kd-pic { position: relative; flex: none; display: grid; place-items: center; border-radius: 50%; background: #fff; }
   .kc-pic { width: 28px; height: 28px; }
   .kc-pic img { width: 28px; height: 28px; border-radius: 50%; }
@@ -4600,6 +4645,7 @@
   <symbol id="i-store" viewBox="0 0 24 24"><path d="M4 9.5V20h16V9.5M3 9.5 4.5 4h15L21 9.5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Z"/><path d="M9.5 20v-5h5v5"/></symbol>
   <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></symbol>
   <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9ZM17 10.5h1.5a2.5 2.5 0 0 1 0 5H17M8 3.5v2M12 3.5v2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   <!-- Lucide (ISC), the set RocketOS's nav draws from. -->
   <symbol id="l-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
   <symbol id="l-calendar" viewBox="0 0 24 24"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/></symbol>
@@ -4798,6 +4844,11 @@
          here from beside each page's title on request, 2026-10-30, in the
          place the person chip had). On a phone she still floats in the
          bottom-right corner. -->
+    <!-- The time clock (RJ, 2026-12-11): only for people marked "Uses the
+         time clock". Clock in is one tap; clocking out is confirmed. On a
+         phone it floats bottom-left, opposite Karen. loadClock(). -->
+    <button type="button" class="btn clock-cta" id="clockBtn" hidden>
+      <svg class="ic"><use href="#i-clock"/></svg><span id="clockTxt">Clock in</span></button>
     <div class="grn-cell">
     <button type="button" class="btn karen-cta" id="karenBtn" title="Ask Karen, the booking assistant">
       <!-- Her picture is still until the pointer is on the button, then she
@@ -5103,10 +5154,38 @@
             </div>
           </section>
 
+          <!-- Your own clocked hours (RJ, 2026-12-11), read-only: the owner
+               fixes them. Shown once you use the time clock or have entries. -->
+          <section class="acard" id="myHoursCard" hidden>
+            <h2 class="ahead"><svg class="ic"><use href="#i-clock"/></svg>My hours</h2>
+            <div class="tc-week"><button type="button" class="iconbtn" data-tcw="mine" data-step="-1" aria-label="Previous week"><svg class="ic"><use href="#i-left"/></svg></button>
+              <b id="myHoursWeek"></b>
+              <button type="button" class="iconbtn" data-tcw="mine" data-step="1" aria-label="Next week"><svg class="ic"><use href="#i-right"/></svg></button></div>
+            <div id="myHoursList" class="tc-list"></div>
+          </section>
+
           <section class="acard">
             <h2 class="ahead"><svg class="ic"><use href="#i-shield"/></svg>Team Members</h2>
             <p class="asub" id="teamSub">Your profile and the people who work here. Click your picture to edit it and your prices.</p>
             <div id="team"></div>
+          </section>
+
+          <!-- The owner's and admins' Time clock (RJ, 2026-12-11: "we need
+               just to record"): everyone's clock-ins and clock-outs by week,
+               Fix and Add missed entry (always with a reason, every change
+               kept), and the CSV for payroll. No pay is worked out here. -->
+          <section class="acard" id="tcCard" hidden>
+            <h2 class="ahead"><svg class="ic"><use href="#i-clock"/></svg>Time clock</h2>
+            <p class="asub">Clock-ins and clock-outs, exactly as recorded. Fix one with a reason, or add one that was missed.</p>
+            <div class="tc-week"><button type="button" class="iconbtn" data-tcw="team" data-step="-1" aria-label="Previous week"><svg class="ic"><use href="#i-left"/></svg></button>
+              <b id="tcWeek"></b>
+              <button type="button" class="iconbtn" data-tcw="team" data-step="1" aria-label="Next week"><svg class="ic"><use href="#i-right"/></svg></button></div>
+            <p class="cof-hint" id="tcOpenWarn" hidden>Someone is still clocked in. Open entries are in the download with no hours until they are closed.</p>
+            <div id="tcList" class="tc-list"></div>
+            <div class="tc-acts">
+              <button type="button" class="btn sm" id="tcAdd"><svg class="ic"><use href="#i-plus"/></svg>Add missed entry</button>
+              <a class="btn sm" id="tcCsv" href="#" download><svg class="ic"><use href="#i-download"/></svg>Download week (CSV)</a>
+            </div>
           </section>
         </div>
       </div>
@@ -5456,6 +5535,13 @@
           </select></label>
       </div>
       <p class="small muted hidden" id="memberRoleNote" style="margin:-8px 0 12px"></p>
+      <!-- "Uses the time clock" (RJ, 2026-12-11): only people marked here
+           see Clock in. The owner and admins set it; saved at once.
+           paintMemberClock(). -->
+      <div class="ns-on" id="memberClockWrap" hidden>
+        <span><b>Uses the time clock</b><small id="memberClockHint">Off: no Clock in button.</small></span>
+        <button type="button" class="switch" role="switch" id="memberClock" aria-checked="false" aria-label="Uses the time clock"><span></span></button>
+      </div>
 
       <!-- One button; the account is chosen in its own window (gDlg). -->
       <div class="md-sec">Connect your tools</div>
@@ -6050,6 +6136,48 @@
 </dialog>
 
 <!-- Karen AI, history Delete (2026-11-09): what goes, and Cancel or Delete. -->
+<!-- Clocking out, confirmed so a stray tap does not end a shift. -->
+<dialog id="clockDlg" class="au tc-dlg" aria-labelledby="clockDlgTitle">
+  <header class="au-head">
+    <span class="au-ic"><svg class="ic"><use href="#i-clock"/></svg></span>
+    <div class="grow"><h2 id="clockDlgTitle">Clock out</h2><p id="clockDlgSub"></p></div>
+    <button type="button" class="iconbtn lg" data-close="clockDlg" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </header>
+  <form class="off-body" id="clockDlgForm" method="dialog">
+    <p class="off-warn" id="clockDlgQ"></p>
+    <div class="off-actions">
+      <button type="button" class="btn quiet" data-close="clockDlg">Cancel</button>
+      <button type="submit" class="btn primary" id="clockDlgGo">Clock out</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Fix an entry, or add a missed one (owner and admins). A reason always;
+     the entry's history of fixes is listed under the form. -->
+<dialog id="tcFixDlg" class="au tc-dlg" aria-labelledby="tcFixTitle">
+  <header class="au-head">
+    <span class="au-ic"><svg class="ic"><use href="#i-edit"/></svg></span>
+    <div class="grow"><h2 id="tcFixTitle">Fix</h2><p id="tcFixSub"></p></div>
+    <button type="button" class="iconbtn lg" data-close="tcFixDlg" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </header>
+  <form class="off-body" id="tcFixForm">
+    <label id="tcFixWhoRow"><span>Person</span><select name="who"></select></label>
+    <div class="tc-fields">
+      <label><span>Date</span><input type="date" name="date" required></label>
+      <label><span>In</span><input type="time" name="start" required></label>
+      <label><span>Out</span><input type="time" name="end"></label>
+    </div>
+    <p class="small muted" id="tcFixNext" hidden>Out is earlier than In, so it is saved as the next day.</p>
+    <label><span>Reason</span><input type="text" name="reason" maxlength="300" required placeholder="For example: forgot to clock out, left at 5"></label>
+    <p class="note bad hidden" id="tcFixNote"></p>
+    <div id="tcFixHist" class="tc-hist"></div>
+    <div class="off-actions">
+      <button type="button" class="btn quiet" data-close="tcFixDlg">Cancel</button>
+      <button type="submit" class="btn primary" id="tcFixGo">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="hxDelDlg" class="au off" aria-labelledby="hxDelTitle">
   <header class="au-head">
     <span class="au-ic"><svg class="ic"><use href="#i-trash"/></svg></span>
@@ -6258,6 +6386,20 @@ const ic = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/
 const LANG = (() => { try { return localStorage.getItem('ss-lang') === 'es' ? 'es' : 'en'; } catch { return 'en'; } })();
 const LOCALE = LANG === 'es' ? 'es-US' : 'en-US';
 const I18N_ES = {
+  // The time clock (2026-12-11)
+  'Clock in': 'Marcar entrada', 'Clock out': 'Marcar salida', 'Time clock': 'Reloj de asistencia', 'My hours': 'Mis horas',
+  'Uses the time clock': 'Usa el reloj de asistencia', 'Add missed entry': 'Agregar registro olvidado',
+  'Download week (CSV)': 'Descargar semana (CSV)', 'Still clocked in': 'Sigue con entrada marcada', 'Fix': 'Corregir',
+  'Reason': 'Motivo', 'Person': 'Persona', 'In': 'Entrada', 'Out': 'Salida', 'Added': 'Agregado', 'Fixed': 'Corregido',
+  'Clocked in.': 'Entrada marcada.', 'Clocked out.': 'Salida marcada.', 'No hours this week.': 'Sin horas esta semana.',
+  'Off: no Clock in button.': 'Apagado: sin botón de Marcar entrada.', 'On: they see Clock in at the top.': 'Encendido: ven Marcar entrada arriba.',
+  'Saved, with your reason.': 'Guardado, con tu motivo.', 'Choose a person': 'Elige una persona',
+  'For a shift that was never clocked.': 'Para un turno que nunca se marcó.',
+  'Clock-ins and clock-outs, exactly as recorded. Fix one with a reason, or add one that was missed.': 'Entradas y salidas, tal como se registraron. Corrige una con un motivo o agrega una olvidada.',
+  'Out is earlier than In, so it is saved as the next day.': 'La salida es antes que la entrada, así que se guarda como el día siguiente.',
+  'Someone is still clocked in. Open entries are in the download with no hours until they are closed.': 'Alguien sigue con entrada marcada. Los registros abiertos salen en la descarga sin horas hasta que se cierren.',
+  'Nobody uses the time clock yet. Switch it on in a person’s window.': 'Nadie usa el reloj de asistencia todavía. Actívalo en la ventana de una persona.',
+  'Saved: they can clock in and out.': 'Guardado: pueden marcar entrada y salida.', 'Saved: no time clock for them.': 'Guardado: sin reloj de asistencia.',
   // The menu and the pages
   'Dashboard': 'Panel', 'Home': 'Inicio', 'Appt. Book': 'Agenda', 'Clients': 'Clientes', 'Settings': 'Configuración',
   'Ask Karen': 'Pregúntale a Karen', 'Ask Karen, the booking assistant': 'Pregúntale a Karen, la asistente de citas',
@@ -17482,6 +17624,237 @@ $('memberAlso').addEventListener('click', async () => {
   sw.disabled = !me?.user?.canManageTeam;
 });
 
+/* time clock: start */
+// The time clock (RJ, 2026-12-11: "we need to record clock in clock out",
+// "we need just to record"). The server takes the time of every clock-in
+// and clock-out; nothing here sends one. Pay is not worked out anywhere.
+let clockState = null;     // GET /api/staff/clock: { enabled, open, week }
+let myHoursWeek = null;    // the week key My hours shows
+let tcWeekKey = null;      // the week key the Time clock card shows
+let tcData = null;         // GET ?team=1
+let tcFixing = null;       // { entry, person } or { add: true }
+let memberClockFor = null; // { id, on } for the switch in the person's window
+const tcZone = () => me?.salon?.timezone || 'America/New_York';
+const tcFmt = (o) => new Intl.DateTimeFormat('en-US', { timeZone: tcZone(), ...o });
+const tcTime = (iso) => tcFmt({ hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+const tcDayLabel = (iso) => tcFmt({ weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(iso));
+const tcDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: tcZone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+const tcHHMM = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: tcZone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+const tcLen = (min) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m`;
+const tcAddDays = (key, n) => { const d = new Date(`${key}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const tcShift = (key, weeks) => tcAddDays(key, 7 * weeks);
+const tcWeekLabel = (key) => {
+  const a = new Date(`${key}T12:00:00Z`); const b = new Date(`${tcAddDays(key, 6)}T12:00:00Z`);
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  return `${f.format(a)} – ${f.format(b)}`;
+};
+
+async function loadClock() {
+  try { clockState = await api('/api/staff/clock'); } catch { clockState = null; }
+  paintClock();
+}
+function paintClock() {
+  const btn = $('clockBtn');
+  const st = clockState;
+  btn.hidden = !st || !(st.enabled || st.open);
+  if (btn.hidden) return;
+  btn.classList.remove('on', 'stale');
+  if (!st.open) { $('clockTxt').textContent = 'Clock in'; btn.title = 'Clock in'; return; }
+  const start = new Date(st.open.startedAt);
+  // A clock-in from an earlier day still open: a forgotten clock-out, shown so it is seen.
+  if (tcDate(st.open.startedAt) !== tcDate(new Date().toISOString())) {
+    btn.classList.add('stale');
+    $('clockTxt').textContent = `On the clock since ${tcFmt({ weekday: 'short' }).format(start)} ${tcTime(st.open.startedAt)}`;
+  } else {
+    btn.classList.add('on');
+    const min = Math.max(0, Math.floor((Date.now() - start.getTime()) / 60000));
+    $('clockTxt').textContent = `On the clock · ${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`;
+  }
+  btn.title = 'Clock out';
+}
+setInterval(() => { if (clockState?.open) paintClock(); }, 30000);
+window.addEventListener('focus', () => { if (me && !$('app').classList.contains('hidden')) loadClock(); });
+
+$('clockBtn').addEventListener('click', async () => {
+  const btn = $('clockBtn');
+  if (clockState?.open) {
+    $('clockDlgSub').textContent = `In since ${tcTime(clockState.open.startedAt)}`;
+    $('clockDlgQ').textContent = `Clock out at ${tcTime(new Date().toISOString())}?`;
+    $('clockDlg').showModal();
+    return;
+  }
+  btn.disabled = true;
+  try {
+    await api('/api/staff/clock', { method: 'POST', body: JSON.stringify({ action: 'in' }) });
+    toast('Clocked in.');
+  } catch (err) { fail(err); }
+  btn.disabled = false;
+  await loadClock();
+  if (!$('myHoursCard').hidden) loadMyHours(myHoursWeek);
+});
+$('clockDlgForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('clockDlgGo').disabled = true;
+  try {
+    await api('/api/staff/clock', { method: 'POST', body: JSON.stringify({ action: 'out' }) });
+    $('clockDlg').close();
+    toast('Clocked out.');
+  } catch (err) { $('clockDlg').close(); fail(err); }
+  $('clockDlgGo').disabled = false;
+  await loadClock();
+  if (!$('myHoursCard').hidden) loadMyHours(myHoursWeek);
+});
+for (const id of ['clockDlg', 'tcFixDlg']) {
+  $(id).addEventListener('click', (e) => { if (e.target.closest(`[data-close="${id}"]`)) $(id).close(); });
+}
+
+function tcEntryRow(e, { fix = false } = {}) {
+  const out = e.endedAt ? tcTime(e.endedAt) : '';
+  const len = e.minutes === null ? '<span class="tc-tag open">Still clocked in</span>' : `<b>${tcLen(e.minutes)}</b>`;
+  const tags = [e.source === 'owner' ? '<span class="tc-tag">Added</span>' : '',
+    (e.fixed || e.history?.length) ? '<span class="tc-tag">Fixed</span>' : ''].join(' ');
+  return `<div class="tc-row"><span>${esc(tcDayLabel(e.startedAt))}</span>
+    <span>${esc(tcTime(e.startedAt))} – ${esc(out || '…')} ${tags}</span>${len}
+    ${fix ? `<button type="button" class="btn sm quiet" data-tcfix="${esc(e.id)}">Fix</button>` : '<span></span>'}</div>`;
+}
+
+/** My hours: your own week, read-only. */
+async function loadMyHours(week) {
+  let d;
+  try { d = await api(`/api/staff/clock${week ? `?week=${encodeURIComponent(week)}` : ''}`); } catch { return; }
+  clockState = { ...d };
+  paintClock();
+  const card = $('myHoursCard');
+  card.hidden = !(d.enabled || d.open || d.week.entries.length || myHoursWeek);
+  if (card.hidden) return;
+  myHoursWeek = d.week.key;
+  $('myHoursWeek').textContent = tcWeekLabel(d.week.key);
+  const rows = d.week.entries.map((e) => tcEntryRow(e)).join('');
+  $('myHoursList').innerHTML = rows
+    ? `${rows}<div class="tc-row"><span>Total</span><span></span><b>${tcLen(d.week.totalMin)}</b><span></span></div>`
+    : '<p class="tc-empty">No hours this week.</p>';
+}
+
+/** The owner's and admins' Time clock card. */
+async function loadTimeClock(week) {
+  $('tcCard').hidden = !me?.user?.canManageTeam;
+  if ($('tcCard').hidden) return;
+  try {
+    tcData = await api(`/api/staff/clock?team=1${week ? `&week=${encodeURIComponent(week)}` : ''}`);
+  } catch (err) { fail(err); return; }
+  tcWeekKey = tcData.week.key;
+  $('tcWeek').textContent = tcWeekLabel(tcWeekKey);
+  $('tcCsv').href = `/api/staff/clock?team=1&week=${encodeURIComponent(tcWeekKey)}&csv=1`;
+  $('tcOpenWarn').hidden = !tcData.people.some((p) => p.openCount);
+  $('tcList').innerHTML = tcData.people.length ? tcData.people.map((p) => `
+    <details class="tc-person"${p.openCount ? ' open' : ''}>
+      <summary><span class="grow"><b>${esc(p.name)}</b>${p.onTeam ? '' : ' <small class="muted">· no longer on the team</small>'}
+        ${p.openCount ? ' <span class="tc-tag open">Still clocked in</span>' : ''}</span>
+        <span class="tc-total">${tcLen(p.totalMin)}</span></summary>
+      ${p.entries.length ? p.entries.map((e) => tcEntryRow(e, { fix: true })).join('') : '<p class="tc-empty">No hours this week.</p>'}
+    </details>`).join('') : '<p class="tc-empty">Nobody uses the time clock yet. Switch it on in a person’s window.</p>';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tcw]');
+  if (!b) return;
+  const step = Number(b.dataset.step);
+  if (b.dataset.tcw === 'mine' && myHoursWeek) loadMyHours(tcShift(myHoursWeek, step));
+  if (b.dataset.tcw === 'team' && tcWeekKey) loadTimeClock(tcShift(tcWeekKey, step));
+});
+
+function openTcFix(entry, person) {
+  const f = $('tcFixForm');
+  f.reset();
+  note($('tcFixNote'), '');
+  tcFixing = entry ? { entry, person } : { add: true };
+  $('tcFixWhoRow').hidden = Boolean(entry);
+  f.elements.who.required = !entry;
+  if (entry) {
+    $('tcFixTitle').textContent = 'Fix';
+    $('tcFixSub').textContent = `${person.name} · ${tcDayLabel(entry.startedAt)}`;
+    f.elements.date.value = tcDate(entry.startedAt);
+    f.elements.start.value = tcHHMM(entry.startedAt);
+    f.elements.end.value = entry.endedAt ? tcHHMM(entry.endedAt) : '';
+    $('tcFixHist').innerHTML = (entry.history || []).map((h) => `<div>${esc(tcDayLabel(h.at))} ${esc(tcTime(h.at))} · ${esc(h.by || 'Someone')}:
+      ${h.oldStart ? `${esc(tcTime(h.oldStart))} – ${esc(h.oldEnd ? tcTime(h.oldEnd) : 'open')} → ` : 'added '}${esc(tcTime(h.newStart))} – ${esc(h.newEnd ? tcTime(h.newEnd) : 'open')} · “${esc(h.reason)}”</div>`).join('');
+  } else {
+    $('tcFixTitle').textContent = 'Add missed entry';
+    $('tcFixSub').textContent = 'For a shift that was never clocked.';
+    f.elements.who.innerHTML = '<option value="">Choose a person</option>'
+      + (tcData?.team || []).map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+    f.elements.date.value = tcDate(new Date().toISOString());
+    $('tcFixHist').innerHTML = '';
+  }
+  f.elements.end.required = !entry || Boolean(entry.endedAt);
+  paintTcNext();
+  $('tcFixDlg').showModal();
+}
+function paintTcNext() {
+  const f = $('tcFixForm');
+  $('tcFixNext').hidden = !(f.elements.start.value && f.elements.end.value && f.elements.end.value <= f.elements.start.value);
+}
+$('tcFixForm').addEventListener('input', paintTcNext);
+$('tcAdd').addEventListener('click', () => openTcFix(null, null));
+$('tcList').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tcfix]');
+  if (!b || !tcData) return;
+  for (const p of tcData.people) {
+    const entry = p.entries.find((x) => x.id === b.dataset.tcfix);
+    if (entry) { openTcFix(entry, p); return; }
+  }
+});
+$('tcFixForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const date = f.elements.date.value;
+  const start = f.elements.start.value;
+  const end = f.elements.end.value || null;
+  // Out earlier than In: the next day (a shift past midnight).
+  const endDate = end && end <= start ? tcAddDays(date, 1) : undefined;
+  const body = { date, start, end, ...(endDate ? { endDate } : {}), reason: f.elements.reason.value };
+  if (tcFixing?.add) body.staffUserId = f.elements.who.value; else body.id = tcFixing.entry.id;
+  $('tcFixGo').disabled = true;
+  try {
+    await api('/api/staff/clock', { method: 'PATCH', body: JSON.stringify(body) });
+    $('tcFixDlg').close();
+    toast('Saved, with your reason.');
+    await loadTimeClock(tcWeekKey);
+    loadClock();
+  } catch (err) { note($('tcFixNote'), err.message); }
+  $('tcFixGo').disabled = false;
+});
+
+/** "Uses the time clock" in the person's window: the owner's and admins' switch. */
+function paintMemberClock(m, self) {
+  const wrap = $('memberClockWrap');
+  // Never the agency's own login, which is not on the team.
+  const show = Boolean(me?.user?.canManageTeam && m && m.id && m.id !== 'me' && !m.noLogin && m.status !== 'pending'
+    && !(self && me?.user?.agency));
+  memberClockFor = show ? { id: m.id, self, on: m.timeClock === true } : null;
+  wrap.hidden = !show;
+  if (!show) return;
+  $('memberClock').setAttribute('aria-checked', String(memberClockFor.on));
+  $('memberClockHint').textContent = memberClockFor.on ? 'On: they see Clock in at the top.' : 'Off: no Clock in button.';
+}
+$('memberClock').addEventListener('click', async () => {
+  const sw = $('memberClock');
+  if (!memberClockFor || sw.disabled) return;
+  const want = !memberClockFor.on;
+  sw.disabled = true;
+  try {
+    await api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: memberClockFor.id, action: 'update', timeClock: want }) });
+    memberClockFor.on = want;
+    if (memberEdit && typeof memberEdit === 'object') memberEdit.timeClock = want;
+    sw.setAttribute('aria-checked', String(want));
+    $('memberClockHint').textContent = want ? 'On: they see Clock in at the top.' : 'Off: no Clock in button.';
+    toast(want ? 'Saved: they can clock in and out.' : 'Saved: no time clock for them.');
+    if (memberClockFor.self) loadClock();
+    if (!$('tcCard').hidden) loadTimeClock(tcWeekKey);
+  } catch (err) { fail(err); }
+  sw.disabled = false;
+});
+/* time clock: end */
+
 function paintOwn() {
   otherGroup();
   // Writing a service: Other is open, or its form would sit folded away.
@@ -18206,6 +18579,7 @@ async function openMember(who) {
   // admin the Also works as a stylist switch.
   setMemberNs(m && !m.noLogin ? (m.stylistSlug || null) : null, self);
   paintAlsoStylist(m, self);
+  paintMemberClock(m, self);
 
   // Who may change what. Nobody changes their own role, which is how a salon
   // ends up with no owner; an owner's details are an owner's to change.
@@ -19309,7 +19683,7 @@ function showSetting(name) {
     renderSalonStripe();
     if (admin) loadPayRules();
   }
-  if (name === 'team') { setMyWorkOpen(false); loadMyWork(); loadAccount(); }
+  if (name === 'team') { setMyWorkOpen(false); loadMyWork(); loadAccount(); loadMyHours(); loadTimeClock(); }
   if (name === 'karen') { loadKarenSettings(); renderMailHistory(); loadReplyTo(); }
   if (name === 'payment') renderFinance({ enter: true });
 }
@@ -21509,6 +21883,8 @@ async function start(landing) {
   $('app').classList.remove('hidden');
 
   paintMe();
+  // The time clock's button, for those who use it (2026-12-11).
+  loadClock();
   // Settings is everyone's (My Settings, Salon, Team, Karen AI). Money and
   // Automations are the owner's (2026-11-03): Finance, the plan and every
   // email and text the salon sent are the whole salon's, and only the owner
