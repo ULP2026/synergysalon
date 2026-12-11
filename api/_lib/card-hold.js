@@ -231,7 +231,7 @@ export async function customerFor(db, tenant, contact, { own = true, appointment
  * copy of that session, never from the redirect, and the webhook does the
  * same whenever it arrives (either may run first; both are safe twice).
  */
-export async function startCardCheckout(db, tenant, appointmentId, { origin, expiresMin = MIN_CHECKOUT_MIN } = {}) {
+export async function startCardCheckout(db, tenant, appointmentId, { origin, expiresMin = MIN_CHECKOUT_MIN, embedded = false } = {}) {
   const { rows } = await db.query(
     `SELECT a.id, a.ref, a.manage_token, a.contact_id, a.hold_until,
             a.guest_name, a.guest_email, a.guest_phone,
@@ -252,7 +252,11 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
   // A Checkout still open for this booking is handed out again rather than
   // made anew: each new one would otherwise hold the time a little longer,
   // and asking over and over would keep it off sale for ever.
-  if (a.checkout_open && a.checkout_url) return { url: a.checkout_url };
+  // The popup's embedded form is a new session each time it opens (its
+  // client secret is never stored), and only the first Checkout of either
+  // kind may lengthen the hold (below), so asking again cannot keep the time
+  // off sale.
+  if (!embedded && a.checkout_open && a.checkout_url) return { url: a.checkout_url };
   // The policy and the chairs' own fees, whatever the caller loaded (withPolicy).
   const policy = holdApplies(await withPolicy(db, tenant), a.stylist_slug);
   if (!policy) throw new Error('No no-show policy covers this stylist.');
@@ -277,7 +281,8 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
     expiresAt,
     consentText: text,
     metadata,
-    idempotencyKey: `cs-${a.id}-${expiresAt}`,
+    idempotencyKey: `${embedded ? 'cse' : 'cs'}-${a.id}-${expiresAt}`,
+    embedded,
   });
 
   await db.query(
@@ -292,8 +297,9 @@ export async function startCardCheckout(db, tenant, appointmentId, { origin, exp
                               ELSE GREATEST(hold_until, to_timestamp($4::double precision) + make_interval(mins => $5::int)) END,
             updated_at = now()
       WHERE id = $1::uuid`,
-    [a.id, session.id, JSON.stringify({ ...policy, consent: text }), expiresAt, HOLD_SLACK_MIN, session.url],
+    [a.id, session.id, JSON.stringify({ ...policy, consent: text }), expiresAt, HOLD_SLACK_MIN, session.url ?? null],
   );
+  if (embedded) return { clientSecret: session.client_secret, sessionId: session.id };
   return { url: session.url };
 }
 

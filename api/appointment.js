@@ -4,6 +4,7 @@
  *   GET     look it up
  *   POST    finish a booking held for a card (card on file): { action }
  *           'card'         Stripe's page for a new card
+ *           'card-inline'  the same, as a form inside the website's popup
  *           'card-code'    a code to the client on record, to reuse their card
  *           'card-verify'  check that code ({ code })
  *           'card-use'     attach the saved card, after a code or with { c }
@@ -26,7 +27,7 @@ import {
 import { CLIENT_PRICES } from './_lib/config.js';
 import { EXCLUSION_VIOLATION, pool, transaction } from './_lib/db.js';
 import { flagFee } from './_lib/fees.js';
-import { cardFeesOn } from './_lib/stripe.js';
+import { cardFeesOn, publishableKey } from './_lib/stripe.js';
 import { sendCancellation, sendReschedule } from './_lib/email.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
 import {
@@ -224,6 +225,30 @@ export default handler({
         // The guest is told to call, so the time goes back on sale rather
         // than sitting held for somebody who cannot finish.
         console.error('card step unavailable for', appt.ref, err.message);
+        await releaseHold(db, appt.id, 'card unavailable');
+        throw new HttpError(503, CARD_DOWN, 'card_unavailable');
+      }
+    }
+
+    // The card form inside the website's booking popup (2026-12-11, asked
+    // for by RJ): the same Checkout, embedded, so the guest never leaves the
+    // page; it is confirmed by the same return as the page's (?card=saved
+    // &cs=) and by the webhook. Without a usable publishable key it is a 409
+    // and the popup sends the guest to the page instead, the time still held.
+    if (action === 'card-inline') {
+      const pk = publishableKey();
+      if (!pk) throw new HttpError(409, 'The card form is not set up here.', 'INLINE_OFF');
+      assertHeld(appt);
+      await extendHoldOnce(db, appt.id);
+      try {
+        if (!cardFeesOn()) throw new Error('Stripe is not set up');
+        const { clientSecret, sessionId } = await startCardCheckout(db, tenant, appt.id, {
+          origin: publicOrigin(req, tenant), embedded: true,
+        });
+        if (!clientSecret) throw new Error('Stripe gave no client secret');
+        return json(res, 200, { clientSecret, sessionId, publishableKey: pk });
+      } catch (err) {
+        console.error('card form unavailable for', appt.ref, err.message);
         await releaseHold(db, appt.id, 'card unavailable');
         throw new HttpError(503, CARD_DOWN, 'card_unavailable');
       }

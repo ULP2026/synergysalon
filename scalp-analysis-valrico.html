@@ -261,9 +261,10 @@
   // that is not confirmed. When the card step cannot be offered the guest is
   // told to call the salon's own number.
   var CARD_DOWN = 'Online booking is unavailable right now. Please call 813.654.2055.';
+  var CARD_HELD = 'Your time is held for a few more minutes. Press Book Me Now! to add your card.';
   function cardStep(ok, d) {
     if (ok && d && typeof d.cardUrl === 'string' && (d.cardUrl.charAt(0) === '/' || d.cardUrl.indexOf('http') === 0)) {
-      window.location.href = d.cardUrl;
+      cardInline(d);
       return true;
     }
     if (d && (d.bookingError === 'card_unavailable' || d.code === 'card_unavailable')) {
@@ -271,6 +272,163 @@
       return true;
     }
     return false;
+  }
+
+  // The card form inside the popup (2026-12-11, asked for by RJ: "I don't
+  // want this on the next page"). Stripe's own Checkout, embedded, over the
+  // popup in a layer of its own (the template redraws the popup and drops
+  // anything put inside it). Saved, it is confirmed through the manage API
+  // by the same return the page uses, and only then is the popup answered,
+  // so "You're booked!" and the confetti come with a saved card. Anything
+  // wrong on the way (no publishable key, Stripe.js not loading, an old
+  // browser) and the guest goes to the page (d.cardUrl), as before.
+  var stripeJs = null;
+  function loadStripe() {
+    if (window.Stripe) return Promise.resolve(window.Stripe);
+    if (stripeJs) return stripeJs;
+    stripeJs = new Promise(function (ok, no) {
+      var s = document.createElement('script');
+      s.src = 'https://js.stripe.com/v3/';
+      s.onload = function () { if (window.Stripe) ok(window.Stripe); else no(new Error('no Stripe')); };
+      s.onerror = function () { stripeJs = null; no(new Error('Stripe.js did not load')); };
+      document.head.appendChild(s);
+    });
+    return stripeJs;
+  }
+  function toPage(d) { closeCard(); window.location.href = d.cardUrl; }
+  var cardLayer = null;
+  function cardKey(e) {
+    if (e.key === 'Escape' && cardLayer) {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      cardBack();
+    }
+  }
+  function closeCard() {
+    if (!cardLayer) return;
+    try { if (cardLayer.form) cardLayer.form.destroy(); } catch (e) { /* already gone */ }
+    if (cardLayer.parentNode) cardLayer.parentNode.removeChild(cardLayer);
+    window.removeEventListener('keydown', cardKey, true);
+    cardLayer = null;
+  }
+  // Back to the popup, which is told why it is still on its last step (in
+  // place of its own 20-second "couldn't reach the salon"); Book Me Now!
+  // opens the form again for the same held time.
+  function cardBack() {
+    closeCard();
+    answer({ ok: false, error: CARD_HELD });
+  }
+  function cardWhen(d) {
+    var at = d.startsAt ? new Date(d.startsAt) : null;
+    if (!at || isNaN(at.getTime())) return '';
+    var day = at.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'long', day: 'numeric' });
+    var time = at.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+    return day + ' at ' + time;
+  }
+  function cardShell(d) {
+    closeCard();
+    var layer = document.createElement('div');
+    layer.id = 'ss-card-layer';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    layer.setAttribute('aria-label', 'Save a card to finish booking');
+    layer.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(22,20,48,.6);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:24px 12px;box-sizing:border-box';
+    var card = document.createElement('div');
+    card.style.cssText = 'background:#fff;border-radius:20px;width:100%;max-width:46rem;margin:auto 0;padding:20px 20px 16px;box-sizing:border-box;box-shadow:0 24px 60px rgba(20,18,60,.35);color:#1c1b3a;font-family:inherit';
+    var head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px';
+    var title = document.createElement('h2');
+    title.textContent = 'Save a card to finish booking';
+    title.style.cssText = 'margin:0;font-size:1.375rem;line-height:1.25;font-weight:700;color:#23236b';
+    var back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'ss-card-close';
+    back.setAttribute('aria-label', 'Back to your booking');
+    back.textContent = '\u00d7';
+    back.style.cssText = 'flex:none;width:40px;height:40px;border-radius:50%;border:0;background:#eef0fb;color:#23236b;font-size:22px;line-height:1;cursor:pointer';
+    back.onclick = cardBack;
+    head.appendChild(title);
+    head.appendChild(back);
+    var line = document.createElement('p');
+    var when = cardWhen(d);
+    line.textContent = (d.stylist ? 'With ' + d.stylist : 'Your visit') + (when ? ', ' + when : '') + '. Your card is not charged now.';
+    line.style.cssText = 'margin:6px 0 14px;font-size:.9375rem;line-height:1.45;color:#4a4a63';
+    var slot = document.createElement('div');
+    slot.className = 'ss-card-form';
+    slot.style.cssText = 'min-height:320px';
+    var foot = document.createElement('p');
+    foot.style.cssText = 'margin:12px 0 0;font-size:.8125rem;color:#6b6b80;text-align:center';
+    var alt = document.createElement('a');
+    alt.href = d.cardUrl;
+    alt.textContent = 'Finish on a secure page instead';
+    alt.style.cssText = 'color:#3b3f9e';
+    foot.appendChild(document.createTextNode('Trouble with the card form? '));
+    foot.appendChild(alt);
+    card.appendChild(head);
+    card.appendChild(line);
+    card.appendChild(slot);
+    card.appendChild(foot);
+    layer.appendChild(card);
+    document.body.appendChild(layer);
+    window.addEventListener('keydown', cardKey, true);
+    cardLayer = layer;
+    back.focus();
+    return layer;
+  }
+  function cardInline(d) {
+    var link;
+    try { link = new URL(d.cardUrl, window.location.href); } catch (e) { toPage(d); return; }
+    var ref = link.searchParams.get('ref'), tok = link.searchParams.get('t');
+    if (!ref || !tok || typeof Promise === 'undefined') { toPage(d); return; }
+    var api = '/api/appointment?ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(tok);
+    fetch(api, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'card-inline' }),
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, b: b || {} }; });
+    }).then(function (res) {
+      if (res.b.code === 'card_unavailable') { answer({ ok: false, error: CARD_DOWN }); return null; }
+      if (!res.ok || !res.b.clientSecret || !res.b.publishableKey) { toPage(d); return null; }
+      return loadStripe().then(function (S) {
+        var stripe = S(res.b.publishableKey);
+        if (!stripe || typeof stripe.initEmbeddedCheckout !== 'function') { toPage(d); return null; }
+        var layer = cardShell(d);
+        return stripe.initEmbeddedCheckout({
+          fetchClientSecret: function () { return Promise.resolve(res.b.clientSecret); },
+          onComplete: function () { cardDone(d, api, res.b.sessionId, link); },
+        }).then(function (form) {
+          if (cardLayer !== layer) { form.destroy(); return; }
+          layer.form = form;
+          form.mount(layer.querySelector('.ss-card-form'));
+        });
+      });
+    }).catch(function () { toPage(d); });
+  }
+  // Saved in the form: the manage API reads the card from Stripe's copy of
+  // the session (the webhook does too, whichever comes first). Asked a few
+  // times, since Stripe may take a moment; if it never says saved, the page
+  // finishes it, with the same session.
+  function cardDone(d, api, sessionId, link) {
+    var slot = cardLayer && cardLayer.querySelector('.ss-card-form');
+    if (slot) slot.style.opacity = '.5';
+    var tries = 0;
+    (function ask() {
+      tries += 1;
+      fetch(api + '&card=saved&cs=' + encodeURIComponent(sessionId)).then(function (r) { return r.json(); }).then(function (b) {
+        if (b && b.cardSaved) {
+          closeCard();
+          if (typeof window.gtag === 'function') window.gtag('event', 'booking_complete', { booking_ref: d.ref || undefined });
+          answer({ ok: true, ref: d.ref || null, saved: true, stylist: d.stylist || null, calendar: d.calendar || null });
+          return;
+        }
+        throw new Error('not saved yet');
+      }).catch(function () {
+        if (tries < 6) { setTimeout(ask, 1500); return; }
+        link.searchParams.set('card', 'saved');
+        link.searchParams.set('cs', sessionId);
+        closeCard();
+        window.location.href = link.toString();
+      });
+    })();
   }
 
   // What the guest agrees to, said under Book Me Now! while the stylist they

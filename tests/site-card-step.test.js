@@ -109,3 +109,28 @@ test('the manage page offers the card step and names the salon, never Karen', ()
   assert.ok(html.includes("linkOk ? { action: 'card-use', c: link } : { action: 'card-use' }"));
   assert.ok(!html.includes("link ? { action: 'card-use'"), 'never just because the address had one');
 });
+
+test('the card form opens inside the popup, and the page is only the fallback (2026-12-11)', () => {
+  const a = adapter(read('index.html'));
+  const block = a.slice(a.indexOf(START), a.indexOf(END));
+  // The embedded Checkout, asked of the manage API with the booking's own link.
+  assert.ok(block.includes("action: 'card-inline'"), 'asks for the embedded form');
+  assert.ok(block.includes('https://js.stripe.com/v3/'), "loads Stripe.js from Stripe's own address");
+  assert.ok(block.includes('initEmbeddedCheckout'), 'mounts the embedded Checkout');
+  assert.ok(block.includes('onComplete'), 'learns when the card is saved');
+  // Confirmed by the same return the page uses, then the popup is answered,
+  // so the confetti and "You're booked!" come only with a saved card.
+  assert.ok(block.includes("'&card=saved&cs='"), 'confirms through the manage API');
+  assert.ok(block.includes('cardSaved'), 'and waits for the card to be saved');
+  assert.ok(/answer\(\{ ok: true, ref: d\.ref/.test(block), 'then answers the popup as booked');
+  // Anything wrong with the form: the page, as before.
+  assert.ok(block.includes('window.location.href = d.cardUrl'), 'the page is still the fallback');
+  // The form sits over the popup (the template redraws the popup and drops
+  // anything put inside it), and Escape there never closes the popup.
+  assert.ok(block.includes("document.body.appendChild"), 'its own layer on the page');
+  assert.ok(block.includes("e.key === 'Escape'") && block.includes('stopPropagation'), 'Escape stays with the form');
+  // Closing it tells the popup why it is still on step 6, in place of the
+  // popup's own 20-second "couldn't reach the salon".
+  assert.ok(block.includes('ss-card-close'), 'a way back to the popup');
+  assert.ok(block.includes('answer({ ok: false, error: CARD_HELD })'), 'and says the time is held');
+});

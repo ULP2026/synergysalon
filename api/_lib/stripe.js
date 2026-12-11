@@ -96,6 +96,19 @@ export function keyIsLive() {
   return /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY || '');
 }
 
+/**
+ * The publishable key the website's card form loads Stripe with (the card
+ * form inside the booking popup, 2026-12-11). Public by design, but only
+ * handed out when it is a publishable key of the same mode as the secret
+ * key: a live form against a test session (or the reverse) cannot finish.
+ * Null means the popup sends the guest to the manage page instead.
+ */
+export function publishableKey() {
+  const pk = String(process.env.STRIPE_PUBLISHABLE_KEY || '').trim();
+  if (!/^pk_(live|test)_[A-Za-z0-9]+$/.test(pk)) return null;
+  return (pk.startsWith('pk_live_') === keyIsLive()) ? pk : null;
+}
+
 /** The account the key belongs to: the salon's own, with ownKey(). */
 export function getOwnAccount() {
   return call('GET', '/account');
@@ -352,7 +365,7 @@ const capConsent = (text) => {
  * parameters must carry a different key (Stripe refuses a reused one).
  */
 export function createSetupCheckout({
-  customer, successUrl, cancelUrl, expiresAt, consentText, metadata, idempotencyKey = null,
+  customer, successUrl, cancelUrl, expiresAt, consentText, metadata, idempotencyKey = null, embedded = false,
 }) {
   return call('POST', '/checkout/sessions', {
     mode: 'setup',
@@ -362,8 +375,12 @@ export function createSetupCheckout({
     // Stripe's own wallet adds a bank choice ('$5 back') to a card-only page;
     // the guest is asked for a card, and a card is what the fee is charged to.
     wallet_options: { link: { display: 'never' } },
-    success_url: successUrl,
-    cancel_url: cancelUrl,
+    // Embedded: the form opens inside the website's booking popup and never
+    // redirects (a card needs no redirect; 3-D Secure runs in the form), so
+    // it has no success or cancel page, and Stripe answers a client secret.
+    ...(embedded
+      ? { ui_mode: 'embedded', redirect_on_completion: 'never' }
+      : { success_url: successUrl, cancel_url: cancelUrl }),
     expires_at: expiresAt,
     // The guest sees the fee policy beside the button they press.
     custom_text: { submit: { message: capConsent(consentText) } },

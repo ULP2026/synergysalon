@@ -122,6 +122,9 @@ function stripe(state) {
     if (method === 'POST' && path === '/checkout/sessions') {
       state.metadata = params.metadata;
       state.successUrl = params.success_url;
+      state.params = params;
+      // An embedded Checkout has no page of its own: a client secret instead.
+      if (params.ui_mode === 'embedded') return { id: SESSION, url: null, client_secret: 'cs_zz_cof_m_secret_x' };
       return { id: SESSION, url: CHECKOUT_URL };
     }
     if (method === 'GET' && path === `/checkout/sessions/${SESSION}`) {
@@ -769,6 +772,87 @@ test("a released hold's card is kept once: a repeat confirm or a return to the p
     assert.equal(new Date(after.card_saved_at).getTime(), new Date(first.card_saved_at).getTime(), 'not saved again');
   } finally {
     setStripeTransport(null);
+    box.restore();
+    restoreEnv();
+    await restorePolicy(db, tenant.id, saved);
+    await cleanup(db);
+  }
+});
+
+test('the card form inside the booking popup: an embedded Checkout, confirmed as the page is', { skip }, async () => {
+  const db = pool();
+  await cleanup(db);
+  const restoreEnv = quietEnv();
+  const savedPk = process.env.STRIPE_PUBLISHABLE_KEY;
+  const savedSk = process.env.STRIPE_SECRET_KEY;
+  const box = mailbox();
+  const state = { calls: [] };
+  const { tenant, saved } = await setup(db);
+  try {
+    stripe(state);
+    const email = 'zz-cof-m9@example.com';
+    const a = await hold(db, tenant, { email, phone: '8135550179', session: 'zzcofm09', hour: 15 });
+    const checkouts = () => state.calls.filter((c) => c.method === 'POST' && c.path === '/checkout/sessions').length;
+
+    // No publishable key: the popup is told to use the page instead, and the
+    // time stays held for it.
+    delete process.env.STRIPE_PUBLISHABLE_KEY;
+    const off = await post(a, { action: 'card-inline' });
+    assert.equal(off.status, 409);
+    assert.equal(off.body.code, 'INLINE_OFF');
+    assert.equal(checkouts(), 0, 'no Checkout made');
+    assert.ok((await row(db, a.id)).hold_until, 'still held');
+
+    // A live publishable key beside a test secret key (or the other way
+    // round) would load a form that cannot finish: refused the same way.
+    process.env.STRIPE_SECRET_KEY = 'sk_test_zz';
+    process.env.STRIPE_PUBLISHABLE_KEY = 'pk_live_zz';
+    assert.equal((await post(a, { action: 'card-inline' })).body.code, 'INLINE_OFF');
+    process.env.STRIPE_PUBLISHABLE_KEY = 'not-a-key';
+    assert.equal((await post(a, { action: 'card-inline' })).body.code, 'INLINE_OFF');
+    assert.equal(checkouts(), 0);
+
+    process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_zz';
+    const r = await post(a, { action: 'card-inline' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body, { clientSecret: 'cs_zz_cof_m_secret_x', sessionId: SESSION, publishableKey: 'pk_test_zz' });
+    assert.equal(state.params.ui_mode, 'embedded');
+    assert.equal(state.params.redirect_on_completion, 'never', 'the popup stays open; nothing redirects');
+    assert.equal(state.params.success_url, undefined);
+    assert.equal(state.params.cancel_url, undefined);
+    assert.equal(state.params.mode, 'setup', 'a card saved, nothing charged');
+    assert.match(state.params.custom_text.submit.message, /\$25/, 'the fee beside the button');
+    assert.equal(state.metadata.appointment_id, a.id);
+    const held = await row(db, a.id);
+    assert.ok(held.consent_at, 'consent recorded as for the page');
+    assert.ok(new Date(held.hold_until).getTime() > Date.now() + 30 * 60000, 'the hold outlives the form');
+
+    // A released hold gets no form.
+    const b = await hold(db, tenant, { email: 'zz-cof-m9b@example.com', phone: '8135550189', session: 'zzcofm09b', hour: 16 });
+    await releaseHold(db, b.id, 'no card saved');
+    const gone = await post(b, { action: 'card-inline' });
+    assert.equal(gone.status, 409);
+    assert.equal(gone.body.code, 'HOLD_RELEASED');
+
+    // Finished in the popup: the same return the page uses confirms it from Stripe.
+    const back = await get(a, `&card=saved&cs=${SESSION}`);
+    assert.equal(back.body.cardSaved, true);
+    const after = await row(db, a.id);
+    assert.equal(after.hold_until, null);
+    assert.equal(after.card_pm_id, NEW_PM);
+    assert.equal(confirmations(box, email), 1, 'the confirmation email goes once');
+
+    // Stripe down: the time is given back and the guest is told to call.
+    const c = await hold(db, tenant, { email: 'zz-cof-m9c@example.com', phone: '8135550199', session: 'zzcofm09c', hour: 17 });
+    state.down = true;
+    const down = await post(c, { action: 'card-inline' });
+    assert.equal(down.status, 503);
+    assert.equal(down.body.code, 'card_unavailable');
+    assert.equal((await row(db, c.id)).status, 'cancelled');
+  } finally {
+    setStripeTransport(null);
+    if (savedPk === undefined) delete process.env.STRIPE_PUBLISHABLE_KEY; else process.env.STRIPE_PUBLISHABLE_KEY = savedPk;
+    if (savedSk === undefined) delete process.env.STRIPE_SECRET_KEY; else process.env.STRIPE_SECRET_KEY = savedSk;
     box.restore();
     restoreEnv();
     await restorePolicy(db, tenant.id, saved);

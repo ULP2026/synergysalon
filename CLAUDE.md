@@ -2851,6 +2851,25 @@ Where it lives in the console (Task 12):
   `tests/settings-layout-ui.test.js`. Still waiting on Luis: whether the
   fee is required, and what stylists see in Salon Settings.
 
+- **The card form is inside the booking popup** (asked for 2026-12-11,
+  RJ: "I don't want this on the next page"). Book Me Now! with a covered
+  stylist no longer sends the guest to the manage page: the adapter's
+  `cardInline` (ss-card-step, all nine pages) asks `POST /api/appointment
+  {action: 'card-inline'}` for an **embedded** Checkout (`startCardCheckout`
+  with `embedded`, `ui_mode: 'embedded'`, `redirect_on_completion:
+  'never'`, setup mode, the same consent text, metadata, hold and
+  `extendHoldOnce`), loads Stripe.js from js.stripe.com and mounts it in a
+  layer over the popup (`#ss-card-layer`; the template drops anything put
+  inside the popup). Saved, it asks the manage API's own return
+  (`&card=saved&cs=`) until `cardSaved`, then answers the popup, so
+  "You're booked!" and the confetti come only with a saved card. The cross
+  or Escape closes it and the popup says the time is held (its own 20 s
+  "couldn't reach the salon" is replaced); Book Me Now! opens it again.
+  It needs **`STRIPE_PUBLISHABLE_KEY`** in Vercel, of the same mode as the
+  secret key (`publishableKey()` in stripe.js); without it `card-inline` is
+  409 `INLINE_OFF` and the guest goes to the manage page as before, which
+  also stays the fallback for anything else going wrong.
+  `tests/appointment-card.integration.test.js`, `tests/site-card-step.test.js`.
 - **Each stylist's own no-show policy** (Luis via Chief, 2026-12-11:
   "each stylist should get their own no-show on/off and fee, AND the
   cancel window and grace period"). `stylists.noshow` (migration 074, also
