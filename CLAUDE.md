@@ -2909,6 +2909,32 @@ Where it lives in the console (Task 12):
   change and the chair it implies now save in one transaction.
   `tests/stylist-noshow.integration.test.js`,
   `tests/noshow-fee-policy-ui.test.js`.
+- **The time clock** (asked for 2026-12-11, RJ: "a timer like ClickUp, for
+  each user", to pay someone by the hour; then "we need just to record").
+  The app records clock-ins and clock-outs and works out no pay: no rates,
+  no shift limits, no automatic close, no pay week, nothing in Payroll or
+  Stripe. Only a login marked **Uses the time clock** (the person's window,
+  under Role, owner and admins, `/api/staff/team {action: 'update',
+  timeClock}`; never the agency's login) sees **Clock in** in the top bar
+  (`#clockBtn`, bottom-left on a phone): green "On the clock · 2:14" while
+  in, amber "On the clock since Tue 9:02 AM" for a clock-in left open from
+  an earlier day, and clocking out is confirmed (`#clockDlg`). The time is
+  always the server's `now()`; the request names none. `time_entries`
+  (migration 075, also in ensure-schema, `time-clock-schema.js`) has no
+  foreign key to the login, so a removed person's hours stay under the name
+  kept at clock-in, and a partial unique index allows one open entry per
+  person (two devices or a double tap get 409 `ALREADY_IN`). Team shows
+  **My hours** (yours, read-only) and, for the owner and admins, the **Time
+  clock** card (`#tcCard`): a Monday-to-Sunday week for reading, each
+  person's entries and total (closed entries only, whole minutes), **Fix**
+  and **Add missed entry** (`#tcFixDlg`: a reason always, no future times,
+  no overlap, `OVERLAP`; an Out earlier than In is the next day), each
+  change kept in `time_entry_changes` with who, when, before and after, and
+  **Download week (CSV)** (every entry with its date, open ones as OPEN, a
+  total per person; cells that start like a formula are quoted). No delete.
+  `/api/staff/clock` (`_routes/clock.js`), rules in `time-clock.js`.
+  `tests/time-clock.test.js`, `tests/time-clock.integration.test.js`,
+  `tests/time-clock-ui.test.js`.
 
 ## Small screens
 
