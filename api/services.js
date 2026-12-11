@@ -16,13 +16,17 @@ import { tenantForRequest } from './_lib/tenant.js';
  * manage page and Stripe's page show the booked stylist's exact fee before
  * any card is saved. Null when nobody is covered: no card is asked for.
  */
-function cardPolicyOf(tenant) {
+export function cardPolicyOf(tenant) {
   // Each stylist has their own policy since 2026-12-11 (policyFor reads it),
   // so who is covered is asked of every chair; there is no salon switch first.
   const stylists = [];
   const consentBy = {};
   const windows = new Set();
+  // A stylist never offered online is no part of what the website says
+  // (2026-12-11): listed, they also decided "first available"'s window.
+  const hidden = onlineHidden(tenant);
   for (const slug of Object.keys(tenant.noshow_chairs || {})) {
+    if (hidden.includes(slug)) continue;
     const own = policyFor(tenant, slug);
     if (!own) continue;
     stylists.push(slug);

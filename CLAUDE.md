@@ -479,6 +479,9 @@ for clients too), no starting price. The desk, Appt. Book and Karen for
 the team book them as before. Sydaria was put back online on 2026-12-11
 (asked for by RJ) and hidden again later that day (asked for by RJ), so the
 list is `['sydaria-davila']`; the test also hides a ZZ slug of its own. `tests/online-hidden.integration.test.js`.
+A hidden stylist is left out of `/api/services`' `salon.cardPolicy` too
+(`cardPolicyOf`), so they never decide the website's card wording
+(`tests/card-policy-hidden.test.js`).
 The desk still books anyone. Google only ever takes
 time away: for guests (`google: true`
 on the public paths: `/api/availability`, `/api/enquiry`, `/api/book`
