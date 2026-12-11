@@ -14,6 +14,7 @@ import { query } from './db.js';
 import { GOOGLE_OPTIONAL_STYLISTS } from './config.js';
 import { DROP_CLEAN_DOWNS_ONCE } from './clean-down.js';
 import { STYLIST_NOSHOW_SCHEMA } from './stylist-noshow-schema.js';
+import { TIME_CLOCK_SCHEMA } from './time-clock-schema.js';
 import { TICKET_SCHEMA } from './ticket-schema.js';
 
 const STATEMENTS = [
@@ -714,6 +715,8 @@ END $$`,
   // 074: each stylist's own no-show policy, copied once from the salon's,
   // and an owner or admin who also works as a stylist (stylist-noshow-schema.js).
   ...STYLIST_NOSHOW_SCHEMA,
+  // 075: the time clock (time-clock-schema.js).
+  ...TIME_CLOCK_SCHEMA,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.
