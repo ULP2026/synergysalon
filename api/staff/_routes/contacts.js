@@ -375,6 +375,30 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
     [id, tenantId, onlyIds],
   );
 
+  // A card saved on a website visit stays on that visit unless the booking
+  // owned this client (card-hold.js, ownsContact), so the profile would say
+  // "no card" for a client whose next visit has one. Name the soonest
+  // booked visit still to come that carries a card, in the viewer's chair,
+  // and only while the client has no card of their own. It is shown, never
+  // copied: whose card it is stays as the hold decided.
+  let visitCard = null;
+  if (!c.card_pm_id) {
+    const { rows: vc } = await q(
+      `SELECT a.starts_at, to_jsonb(a) ->> 'card_brand' AS brand, to_jsonb(a) ->> 'card_last4' AS last4
+         FROM appointments a
+        WHERE a.contact_id = $1::uuid AND a.tenant_id = $2::uuid
+          AND a.status = 'booked' AND a.starts_at >= now()
+          AND (to_jsonb(a) ->> 'card_pm_id') IS NOT NULL
+          AND ($3::uuid[] IS NULL OR a.stylist_id = ANY($3::uuid[]))
+        ORDER BY a.starts_at
+        LIMIT 1`,
+      [id, tenantId, onlyIds],
+    );
+    if (vc[0]?.last4) {
+      visitCard = { startsAt: new Date(vc[0].starts_at).toISOString(), brand: vc[0].brand, last4: vc[0].last4 };
+    }
+  }
+
   // Pushes to the CRM that went through, for this person or their bookings.
   // History: nothing has been sent there since 21 October 2026, but what was
   // sent before then really happened.
@@ -605,6 +629,8 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
       card: c.card_pm_id
         ? { brand: c.card_brand, last4: c.card_last4, expMonth: c.card_exp_month, expYear: c.card_exp_year, name: c.card_name }
         : null,
+      // A card saved on their next visit, when they have none of their own.
+      visitCard,
       // The team's tags for them (041), or null before it has run.
       tags: Array.isArray(c.tags) ? c.tags : null,
       // When they agreed to appointment texts (sms-opt-in or START), or null:

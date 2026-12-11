@@ -806,6 +806,13 @@ Where it lives in the console (Task 12):
   (`cus-appt-<id>`), and the client's record is untouched. `session_at`
   comes from main's session guard (066): until that is merged here, every
   website card stays on its visit only.
+  The client's profile says so (2026-12-11, RJ: "When I added the card
+  why it not save?"): with no card of their own, Payments shows the
+  soonest booked visit still to come that carries one ("Mastercard ••••
+  5389 · Tomorrow, Dec 12", "Card saved on their upcoming visit"), from
+  `contactDetail`'s `visitCard`, in the viewer's chair (`pxVisitCardHtml`).
+  It is only shown, never copied onto the client.
+  `tests/profile-visit-card.integration.test.js`.
 - **Taking a payout back** (refunds, lost disputes) is booked first
   (`applyRefund`, the lost-dispute branch: `reversed_cents`, ledger rows)
   and settled with Stripe after the commit (`settleReversals` in

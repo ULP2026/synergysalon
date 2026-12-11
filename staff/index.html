@@ -6751,6 +6751,8 @@ const I18N_ES = {
   'Give the money back yourself. This only records it.': 'Devuelve tú el dinero. Esto solo lo registra.',
   'Disputed: not counted until the bank decides': 'En disputa: no cuenta hasta que decida el banco',
   'Save a card': 'Guardar una tarjeta',
+  'Card saved on their upcoming visit': 'Tarjeta guardada en su próxima cita',
+  'It stays with that booking. Save a card here to keep one for every visit.': 'Se queda con esa cita. Guarde una tarjeta aquí para tenerla en todas sus citas.',
   'Save the client’s card': 'Guardar la tarjeta del cliente',
   'Replace the card': 'Cambiar la tarjeta',
   'No card was saved.': 'No se guardó ninguna tarjeta.',
@@ -14335,6 +14337,7 @@ function renderPerson() {
         <button type="button" class="switch" role="switch" data-card aria-labelledby="pxCardLbl"
           aria-checked="${c.cardOnFile === true}" ${c.cardOnFile == null ? 'disabled' : ''}><span></span></button></div>
       ${pxCardHtml(c.card)}
+      ${pxVisitCardHtml(c.card, c.visitCard)}
       ${c.cardOnFile == null ? '<p class="px-hint">This switches on once the database update for it has run.</p>' : ''}
       ${c.canSaveCard ? `<button type="button" class="btn quiet sm" data-save-card>${ic('card')}${c.card ? 'Replace the card' : 'Save a card'}</button>
         <p class="px-hint">The client types their card on Stripe’s page, on this screen. It is kept for paying at the salon and is not charged now.</p>` : ''}
@@ -14692,6 +14695,21 @@ async function backFromCard() {
  * The card saved through Stripe, under Card on file (2026-12-05): brand and
  * last 4, expiry, the name on it, and Remove card. Nothing when none is saved.
  */
+/**
+ * A card saved on the client's next visit (contactDetail's visitCard): a
+ * website card stays on that booking unless the booking owned this client
+ * (card-hold.js), so without this the profile read as having no card. Shown
+ * only while they have no card of their own; nothing here moves it.
+ */
+function pxVisitCardHtml(card, vc) {
+  if (card || !vc) return '';
+  return `<div class="px-savedcard">
+        <p class="psc-row">${ic('card')}<b>${esc(cardLabel(vc))}</b><small>${esc(dateLabel(minutesDate(vc.startsAt)))}</small></p>
+        <p class="psc-name">Card saved on their upcoming visit</p>
+        <p class="psc-name">It stays with that booking. Save a card here to keep one for every visit.</p>
+      </div>`;
+}
+
 function pxCardHtml(card) {
   if (!card) return '';
   const exp = card.expMonth && card.expYear
