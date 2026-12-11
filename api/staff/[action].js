@@ -25,6 +25,7 @@ import business from './_routes/business.js';
 import calendars from './_routes/calendars.js';
 import centro from './_routes/centro.js';
 import checkout from './_routes/checkout.js';
+import clock from './_routes/clock.js';
 import contacts from './_routes/contacts.js';
 import diary from './_routes/diary.js';
 import home from './_routes/home.js';
@@ -53,6 +54,7 @@ const ROUTES = {
   calendars,
   centro,
   checkout,
+  clock,
   contacts,
   diary,
   home,
