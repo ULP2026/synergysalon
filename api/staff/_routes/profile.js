@@ -8,7 +8,7 @@
  * somebody *else* is team management, and lives in team.js behind a role
  * check.
  */
-import { assertSameOrigin, canManageTeam, needsOnboarding, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, needsOnboarding, requireStaff, TEAM_ADMIN_ROLES } from '../../_lib/auth.js';
 import { hasColumn, query, transaction } from '../../_lib/db.js';
 import { hoursFor, readHours, syncStylist } from '../../_lib/roster.js';
 import {
@@ -376,6 +376,7 @@ export default handler({
                        (SELECT s.title FROM stylists s WHERE s.staff_user_id = u.id LIMIT 1)) AS job_title,
               (SELECT to_jsonb(s) ->> 'photo' FROM stylists s WHERE s.staff_user_id = u.id LIMIT 1) AS photo,
               (SELECT s.slug FROM stylists s WHERE s.staff_user_id = u.id LIMIT 1) AS stylist_slug,
+              (to_jsonb(u) ->> 'also_stylist')::boolean AS also_stylist,
               (SELECT t.slug FROM tenants t WHERE t.id = u.tenant_id) AS tenant_slug,
               -- Whether their calendar is connected, so their own window opens
               -- showing it rather than offering Connect until a second request
@@ -412,6 +413,10 @@ export default handler({
       // longer hides anything: an owner can take appointments too, so their
       // window has services, prices and hours like everybody's.
       admin: canManageTeam(me),
+      // Whether an owner or admin also takes bookings (074); true for
+      // everyone else, who are bookable by their services alone.
+      alsoStylist: !TEAM_ADMIN_ROLES.includes(me.role) || me.also_stylist !== false,
+      stylistSlug: me.stylist_slug || null,
       since: me.created_at,
       lastSeen: me.last_seen_at,
       minPasswordLength: MIN_PASSWORD_LENGTH,
@@ -489,6 +494,12 @@ export default handler({
         && ONBOARDING_STEPS.includes(body.onboardingStep) && await hasColumn('staff_users', 'onboarding_step')) {
       add('onboarding_step', body.onboardingStep);
     }
+    // An owner or admin switching their own "Also works as a stylist" (074).
+    if (body.alsoStylist !== undefined) {
+      if (typeof body.alsoStylist !== 'boolean') throw new HttpError(400, 'Also works as a stylist must be on or off.');
+      if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change that.');
+      add('also_stylist', body.alsoStylist);
+    }
     if (body.pricing !== undefined && CAN_PRICE.includes(user.role)) {
       add('pricing', String(body.pricing || '').trim().slice(0, 120));
     }
@@ -527,17 +538,24 @@ export default handler({
                   to_jsonb(staff_users) ->> 'pricing' AS pricing,
                   to_jsonb(staff_users) -> 'services' AS services,
                   to_jsonb(staff_users) ->> 'job_title' AS job_title`;
-    const { rows } = sets.length
-      ? await query(`UPDATE staff_users SET ${sets.join(', ')} WHERE id = $1 ${returning}`, params)
-      : await query(`UPDATE staff_users SET name = name WHERE id = $1 ${returning}`, [user.id]);
     // The same as team.js does for somebody else: your services and hours are
     // what make you bookable, so the diary follows the row as saved. Before
-    // this, your own window sent hours here and they were thrown away.
-    if (services !== undefined || hours || body.name !== undefined || body.username !== undefined || title !== undefined) {
-      await transaction((client) => syncStylist(client, user.tenant_id, rows[0], {
-        services: rows[0].services, hours, title: rows[0].job_title ?? undefined,
-      }));
-    }
+    // this, your own window sent hours here and they were thrown away. In one
+    // transaction, so a refusal there (an owner or admin switching "Also
+    // works as a stylist" off with visits still to come) saves nothing.
+    const sync = services !== undefined || hours || body.name !== undefined || body.username !== undefined
+      || title !== undefined || body.alsoStylist !== undefined;
+    const rows = await transaction(async (client) => {
+      const { rows: r } = sets.length
+        ? await client.query(`UPDATE staff_users SET ${sets.join(', ')} WHERE id = $1 ${returning}`, params)
+        : await client.query(`UPDATE staff_users SET name = name WHERE id = $1 ${returning}`, [user.id]);
+      if (sync) {
+        await syncStylist(client, user.tenant_id, r[0], {
+          services: r[0].services, hours, title: r[0].job_title ?? undefined,
+        });
+      }
+      return r;
+    });
     if (finishing) {
       const done = rows[0];
       if (!String(done.name || '').trim()) throw new HttpError(400, 'Add your name first.');

@@ -55,8 +55,9 @@ import { HttpError, handler, json, readJson } from '../../_lib/http.js';
 import { NOSHOW_CHAIRS_SQL, stylistLoginSql } from '../../_lib/noshow-chairs.js';
 import { readNoShowFee } from '../../_lib/noshow-fee.js';
 import {
-  EMPTY_POLICY, arrangementFrom, paySettingsFrom, paySettingsPatch, policyFrom, policyPatch,
+  EMPTY_POLICY, arrangementFrom, paySettingsFrom, paySettingsPatch, policyFrom, policyPatch, stylistPolicyPatch,
 } from '../../_lib/noshow-policy.js';
+import { STYLISTS_SET_OWN_NOSHOW } from '../../_lib/config.js';
 import { STYLIST_ROW, keepForChair, readArrangement, saveArrangement } from '../../_lib/pay-arrangement.js';
 import { accrueRent, ledgerDue } from '../../_lib/rent.js';
 import { assertClientInChair, chairOf, seesAll } from '../../_lib/scope.js';
@@ -128,6 +129,47 @@ async function deskCard(tenant, user, contactId) {
   return { card: { brand: card.brand || null, last4: card.last4 || null }, reason: null };
 }
 
+/**
+ * One stylist's own no-show settings (Luis via Chief, 2026-12-11): on/off,
+ * the cancel window and the grace period, on their chair (`stylists.noshow`).
+ * Their fee is saved where it always was, beside their prices. The owner and
+ * admins change anyone's; a stylist only their own, and only once
+ * STYLISTS_SET_OWN_NOSHOW is on. Switching on needs card charges on
+ * (CHARGES_OFF, as the salon's policy did) and a login (NO_LOGIN: nobody is
+ * covered without one). Bookings already made keep the policy they agreed to.
+ */
+async function saveStylistNoShow(tenant, user, raw) {
+  const slug = String(raw?.stylist || '');
+  const patch = raw && typeof raw === 'object' ? Object.fromEntries(Object.entries(raw).filter(([k]) => k !== 'stylist')) : null;
+  return transaction(async (db) => {
+    const { rows: [s] } = await db.query(
+      `SELECT s.id, s.name, s.staff_user_id, to_jsonb(s) -> 'noshow' AS own,
+              EXISTS (SELECT 1 FROM staff_users u WHERE u.tenant_id = s.tenant_id AND ${stylistLoginSql('s', 'u')}) AS login
+         FROM stylists s
+        WHERE s.tenant_id = $1::uuid AND s.slug = $2::text AND s.active AND s.removed_at IS NULL
+        FOR UPDATE OF s`,
+      [tenant.id, slug],
+    );
+    if (!s) throw new HttpError(404, 'No such stylist.');
+    const chair = await chairOf(user, db);
+    const ownChair = Boolean(chair?.ids.some((id) => String(id) === String(s.id)));
+    if (!canManageTeam(user) && !(STYLISTS_SET_OWN_NOSHOW && ownChair)) {
+      throw new HttpError(403, 'Only the salon owner or an admin can change no-show settings.');
+    }
+    const prev = s.own && typeof s.own === 'object' ? s.own : null;
+    const next = stylistPolicyPatch(patch, prev);
+    if (next.error) throw new HttpError(400, next.error);
+    if (next.policy.on && prev?.on !== true) {
+      if (!s.login) throw new HttpError(409, `${s.name} needs a login before their no-show policy can be on.`, 'NO_LOGIN');
+      if (!cardFeesOn()) {
+        throw new HttpError(409, `Card charges aren't switched on yet. Turning ${s.name}'s policy on now would stop their bookings.`, 'CHARGES_OFF');
+      }
+    }
+    await db.query('UPDATE stylists SET noshow = $2::jsonb WHERE id = $1::uuid', [s.id, JSON.stringify(next.policy)]);
+    return { ok: true, stylist: slug, noShow: next.policy };
+  });
+}
+
 export default handler({
   async GET(req, res) {
     assertSameOrigin(req);
@@ -167,11 +209,17 @@ export default handler({
         carryForward: paySettings.rentCarryForward, timeZone: tenant.timezone || 'UTC',
       });
     }
+    // Each chair's own fee, login and policy: the desk's line, its policyFee
+    // and policyVersion. Anyone but the owner gets their own chair's only
+    // (Boss's note, 2026-12-10: it carried every chair's).
+    const mine = new Set(rows.map((r) => r.slug));
+    const shownChairs = seesAll(user) ? chairs : Object.fromEntries(Object.entries(chairs).filter(([slug]) => mine.has(slug)));
     return json(res, 200, {
       policy: policy || EMPTY_POLICY,
       policyActive: policyFrom(policy) !== null,
-      // Each chair's own fee and login: the desk's line and its policyFee.
-      chairs,
+      chairs: shownChairs,
+      // Whether a stylist may change their own no-show settings (config.js).
+      noShowSelfEdit: STYLISTS_SET_OWN_NOSHOW,
       canEdit: canManageTeam(user),
       canReview: await canReview(),
       chargesReady: cardFeesOn(),
@@ -210,6 +258,11 @@ export default handler({
       const out = await decide(tenant, user, String(body.fee));
       // Resend answers { fee, notSent }; every other action, the fee.
       return json(res, 200, body.action === 'resend' ? { ok: true, ...out } : { ok: true, fee: out });
+    }
+    if (body?.noShow !== undefined) {
+      const tenant = await tenantForUser(user);
+      await ensureSchema();
+      return json(res, 200, await saveStylistNoShow(tenant, user, body.noShow));
     }
     if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change these.');
     const tenant = await tenantForUser(user);

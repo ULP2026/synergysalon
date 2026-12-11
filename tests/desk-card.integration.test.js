@@ -742,7 +742,8 @@ test("each stylist's own fee: saved with their prices, used for new bookings, ke
     // What the desk reads out comes from Money's settings, chair by chair.
     const cfg = await callRoute(moneyRoute, '/api/staff/money', undefined, 'GET', f.ownerCookie);
     assert.equal(cfg.status, 200, JSON.stringify(cfg.body));
-    assert.deepEqual(cfg.body.chairs[SLUG], { fee: 4000, login: true });
+    // `own` is the chair's own no-show policy (074); none set here.
+    assert.deepEqual(cfg.body.chairs[SLUG], { fee: 4000, own: null, login: true });
 
     // The desk read out the old $25: refused, as for any policy change.
     const stale = await desk(f, { ...saved, policyFee: 2500, start: at(f.t, 11).toISO() });

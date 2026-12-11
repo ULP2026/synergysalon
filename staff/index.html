@@ -3018,6 +3018,11 @@
   .cof-radio > span, .cof-tick > span, .cof-radio > b { display: inline; margin: 0; color: var(--ink); font-size: var(--fs-sm); font-weight: 500; overflow-wrap: anywhere; }
   .cof-radio > b { font-weight: 650; }
   .cof-radio input, .cof-tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--periwinkle); }
+  /* An owner or admin who is not also a stylist: no services or hours (074). */
+  #memberWork.not-sty .mw-svc, #memberWork.not-sty .mw-hrs { display: none; }
+  .mw-also { margin-top: 4px; }
+  .mns { margin-top: 12px; }
+  .mns .ns-grid { margin-bottom: 8px; }
   .ns-on { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 14px; padding: 10px 12px;
            border: 1px solid var(--line); border-radius: 12px; }
   .ns-on b { display: block; font-size: .9rem; font-weight: 600; }
@@ -5249,7 +5254,6 @@
           <!-- The no-show policy stays here until Luis decides how much of it
                each person sets (cancel window and grace, or only their fee);
                each person's fee is already in their own window. -->
-          <section class="acard cof-card" id="nsCard" aria-labelledby="nsTitle"></section>
       </div>
       </div>
     </section>
@@ -5472,6 +5476,14 @@
            open and back here for the owner opening somebody else. -->
       <div id="memberWorkHome" hidden></div>
       <div id="memberWork">
+        <!-- An owner or admin takes bookings only with this on (Luis via
+             Chief, 2026-12-11: "an Admin can also work as a stylist, as an
+             option"); off, their services and hours are hidden. Saved at
+             once. paintAlsoStylist(). -->
+        <div class="ns-on mw-also" id="memberAlsoWrap" hidden>
+          <span><b>Also works as a stylist</b><small id="memberAlsoHint">Off: not offered for bookings.</small></span>
+          <button type="button" class="switch" role="switch" id="memberAlso" aria-checked="false" aria-label="Also works as a stylist"><span></span></button>
+        </div>
         <div class="mw-svc">
         <!-- Services and prices: four switches, a price beside each one that is on. -->
         <!-- Folded when the owner opens somebody (Luis's final review,
@@ -6437,6 +6449,17 @@ const I18N_ES = {
   'Type the grace period in whole minutes.': 'Escribe la tolerancia en minutos enteros.',
   'Choose at least one stylist, or switch the policy off': 'Elige al menos una estilista, o desactiva la política',
   'Nothing has changed.': 'No ha cambiado nada.', 'The no-show policy is saved.': 'La política de ausencias está guardada.',
+  // Each stylist's own no-show policy and the Also works as a stylist switch (2026-12-11).
+  'Save no-show policy': 'Guardar política de ausencias',
+  'Also works as a stylist': 'También trabaja como estilista',
+  'Off: not offered for bookings.': 'Apagado: no se ofrece para citas.',
+  'On: their services and hours below are offered for bookings.': 'Encendido: sus servicios y horario de abajo se ofrecen para citas.',
+  'Saved: they can take bookings with the services below.': 'Guardado: puede recibir citas con los servicios de abajo.',
+  'Saved: they are not offered for bookings.': 'Guardado: no se ofrece para citas.',
+  'On: bookings need a card, and a missed visit or a late cancel can be charged the fee above.': 'Encendido: las citas necesitan una tarjeta, y una ausencia o una cancelación tardía puede cobrarse con la tarifa de arriba.',
+  'Needs a login before the policy can be on.': 'Necesita un inicio de sesión antes de activar la política.',
+  "Card charges aren't switched on yet.": 'Los cobros con tarjeta aún no están activados.',
+  'A fee is never charged on its own: each one waits in Fees to review for a person to approve it. Bookings already made keep the policy they agreed to.': 'Una tarifa nunca se cobra sola: cada una espera en Tarifas por revisar a que una persona la apruebe. Las citas ya hechas mantienen la política que aceptaron.',
   'Stylist pay': 'Pago de estilistas',
   'How each stylist is paid decides how a fee is split: a commission share, or booth rent the salon takes from their share.':
     'Cómo se le paga a cada estilista decide cómo se reparte una tarifa: una parte por comisión, o la renta de la silla que el salón toma de su parte.',
@@ -8687,7 +8710,6 @@ function confirmSalonStripeOff() {
 // and cents and sent as whole cents; no amount is ever filled in for them,
 // because a salon starts with the policy off and no fee.
 let moneyCfg = null;          // GET /api/staff/money
-let moneyEdit = null;         // the policy form as typed, until saved
 let moneyBusy = false;        // a policy or pay-settings save in flight
 const payBusy = new Set();    // stylists whose pay is being saved
 let feeView = 'pending';      // 'pending' | 'recent'
@@ -8714,7 +8736,7 @@ function cardLabel(card) {
  * this was read out. Null when the policy is not loaded.
  */
 function cofConsentLine(card, slug) {
-  const p = moneyCfg?.policyActive ? moneyCfg.policy : null;
+  const p = cofPolicyOf(slug);
   if (!p || !cofFeeFor(slug) || !card?.last4) return null;
   return `Client confirmed the card ending ${card.last4} and agreed to the ${finMoney(cofFeeFor(slug))} no-show fee (${p.windowHours}-hour cancellation window)`;
 }
@@ -8729,7 +8751,20 @@ function cofFeeFor(slug) {
   const own = moneyCfg?.chairs?.[slug]?.fee;
   return Number.isInteger(own) && own >= 50 ? own : null;
 }
-const cofPolicyVersion = () => (moneyCfg?.policyActive && Number.isInteger(moneyCfg.policy?.version) ? moneyCfg.policy.version : null);
+/**
+ * The policy that applies to this stylist, as the server's policyFor works
+ * it out: their own (on their chair since 2026-12-11), else the salon's for
+ * a chair that never had one. Null when off.
+ */
+function cofPolicyOf(slug) {
+  const own = moneyCfg?.chairs?.[slug]?.own;
+  if (own && typeof own === 'object') return own.on === true ? { ...own, stylists: null } : null;
+  return moneyCfg?.policyActive ? moneyCfg.policy : null;
+}
+const cofPolicyVersion = (slug) => {
+  const p = cofPolicyOf(slug);
+  return p && Number.isInteger(p.version) ? p.version : null;
+};
 const COF_TICK_FIRST = 'Tick the client’s confirmation first, or send a card link.';
 const COF_PICK_STYLIST = 'Pick the stylist to use their card on file: each stylist sets their own fee. Or send a card link.';
 
@@ -8747,34 +8782,6 @@ function dollarsToCents(text) {
 }
 const centsText = (c) => (c == null ? '' : (c / 100).toFixed(2));
 
-/**
- * The policy fields that changed, and only those: a save that sent the
- * stylist list back untouched would carry a stylist since switched off, and
- * the server would refuse the whole save for them. `known` are the stylists
- * on screen; the stored list is compared as it was shown (those of it on
- * screen). Returns { patch } or { error }.
- */
-function policyChanges(stored, form, known) {
-  const s = stored || {};
-  // No fee here: there is no salon fee (Luis via Chief, 2026-12-02).
-  const whole = (v) => (/^\d{1,4}$/.test(String(v ?? '').trim()) ? Number(String(v).trim()) : NaN);
-  const windowHours = whole(form.windowHours);
-  if (Number.isNaN(windowHours)) return { error: 'Type the cancel window in whole hours.' };
-  const graceMin = whole(form.graceMin);
-  if (Number.isNaN(graceMin)) return { error: 'Type the grace period in whole minutes.' };
-  const shown = new Set(known || []);
-  const stylists = form.every ? null : [...new Set(form.stylists || [])].filter((x) => shown.has(x)).sort();
-  const was = s.stylists == null ? null : s.stylists.filter((x) => shown.has(x)).sort();
-  const patch = {};
-  if (Boolean(form.on) !== (s.on === true)) patch.on = Boolean(form.on);
-  if (windowHours !== s.windowHours) patch.windowHours = windowHours;
-  if (graceMin !== s.graceMin) patch.graceMin = graceMin;
-  if (JSON.stringify(stylists) !== JSON.stringify(was)) patch.stylists = stylists;
-  if (form.on && stylists && !stylists.length && ('stylists' in patch || patch.on === true)) {
-    return { error: 'Choose at least one stylist, or switch the policy off' };
-  }
-  return { patch };
-}
 
 /**
  * Card charges are off (no Stripe): the server books no covered stylist
@@ -8788,13 +8795,14 @@ function cofCovers(slug, lines = []) {
 }
 /** Whom the policy covers, whatever the state of card charges. */
 function cofPolicyCovers(slug, lines = []) {
-  const p = moneyCfg?.policyActive ? moneyCfg.policy : null;
-  if (!p) return false;
-  // No fee for a stylist until they have a login (Luis via Chief,
-  // 2026-12-01), and none for one whose own fee is none or $0 (2026-12-02),
-  // whatever the list says: the server's own rule (policyFor).
-  const one = (s) => moneyCfg?.chairs?.[s]?.login === true && cofFeeFor(s) != null
-    && (p.stylists == null || p.stylists.includes(s));
+  // Each stylist's own policy (cofPolicyOf). No fee for a stylist until they
+  // have a login (Luis via Chief, 2026-12-01), and none for one whose own
+  // fee is none or $0 (2026-12-02): the server's own rule (policyFor).
+  const one = (s) => {
+    const p = cofPolicyOf(s);
+    return Boolean(p) && moneyCfg?.chairs?.[s]?.login === true && cofFeeFor(s) != null
+      && (p.stylists == null || p.stylists.includes(s));
+  };
   if (slug && slug !== 'any') return one(slug);
   // First available: the server picks, so ask whenever anyone it could pick is covered.
   return bookStylistsFor(lines).some((s) => one(s.slug));
@@ -8840,173 +8848,21 @@ const DESK_CARD_WHY = {
 };
 
 async function renderMoneyCards() {
-  const ns = $('nsCard');
-  if (!moneyCfg) ns.innerHTML = `<h2 class="ahead" id="nsTitle">${ic('card')}No-show policy</h2>${skeleton(3)}`;
+  // No No-show policy card here since 2026-12-11 (Luis via Chief): each
+  // stylist's own is in their window under Team (paintMemberNs).
   try {
     moneyCfg = await api('/api/staff/money');
     moneyAt = Date.now();
   } catch (err) {
     if (err.message === 'signed out') return;
-    ns.innerHTML = `<h2 class="ahead" id="nsTitle">${ic('card')}No-show policy</h2><p class="muted small">${esc(err.message)}</p>`;
     $('payCard').classList.add('hidden');
     $('feeCard').classList.add('hidden');
     return;
   }
-  moneyEdit = null;
-  paintPolicyCard();
   paintPayCard();
   loadFees();
 }
 
-// ── the no-show policy ──
-
-/** A chair's own no-show fee as its box shows it: dollars with cents, or empty for none. */
-function feeBoxValue(slug) {
-  const c = moneyCfg?.chairs?.[slug]?.fee;
-  return c ? (c / 100).toFixed(2) : '';
-}
-
-function policyForm() {
-  const p = moneyCfg.policy || {};
-  if (!moneyEdit) {
-    moneyEdit = {
-      on: p.on === true, windowHours: String(p.windowHours ?? ''),
-      graceMin: String(p.graceMin ?? ''), every: p.stylists == null,
-      stylists: (p.stylists || []).filter((x) => (moneyCfg.stylists || []).some((s) => s.slug === x)),
-      // Each stylist's own fee as the box shows it (2026-12-09).
-      fees: Object.fromEntries((moneyCfg.stylists || []).map((s) => [s.slug, feeBoxValue(s.slug)])),
-    };
-  }
-  return moneyEdit;
-}
-
-function paintPolicyCard() {
-  const host = $('nsCard');
-  const c = moneyCfg;
-  const p = c.policy || {};
-  const people = c.stylists || [];
-  const head = `<h2 class="ahead" id="nsTitle">${ic('card')}No-show policy</h2>
-    <p class="asub">Bookings with the stylists it covers need a card on file, and a client who misses the visit or cancels late can be charged the fee.</p>`;
-  // While card charges are off a covered stylist cannot be booked at all
-  // (createBooking skips them), so switching on is refused, here and by the
-  // server (409 CHARGES_OFF); a policy already on says what it is doing.
-  const off = c.chargesReady ? ''
-    : `<p class="cof-off" id="nsOff">${p.on ? "Card charges are off, so the covered stylists can't be booked until they're back on." : "Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists."}</p>`;
-  const never = '<p class="cof-fine">A fee is never charged on its own: each one waits in Fees to review for a person to approve it.</p>';
-  // No salon fee (Luis via Chief, 2026-12-02): each stylist's own, set beside
-  // their prices, and only those with one are covered. The owner sets it here
-  // too, beside each name (RJ, 2026-12-09): one fee, two places to change it.
-  const fees = `<p class="cof-hint">There is no salon fee. Each stylist's fee is beside their name, and they can also set it in their own settings. $0 or empty is none.</p>
-    <p class="cof-hint">Only stylists with a login and a fee of their own are asked for a card.</p>`;
-  if (!c.canEdit) {
-    const named = (s) => (feeBoxValue(s.slug) ? `${s.name} ($${feeBoxValue(s.slug)})` : s.name);
-    const names = p.stylists == null ? null : people.filter((s) => p.stylists.includes(s.slug)).map(named);
-    const row = (k, v) => `<div class="cof-kv"><span>${esc(k)}</span><b>${v}</b></div>`;
-    host.innerHTML = `${head}${off}
-      <div class="cof-kvs">
-        ${row('Policy', p.on ? '<span class="chip ok">On</span>' : '<span class="chip">Off</span>')}
-        ${row('Cancel window (hours)', esc(p.windowHours ?? ''))}
-        ${row('Grace period (minutes)', esc(p.graceMin ?? ''))}
-        ${row('Stylists covered', names == null ? 'Every stylist' : names.length ? esc(names.join(', ')) : '<span class="muted">None</span>')}
-      </div>
-      ${fees}
-      ${never}
-      <p class="small muted cof-who">Only the salon owner or an admin can change this.</p>`;
-    return;
-  }
-  const f = policyForm();
-  host.innerHTML = `${head}${off}
-    <div class="ns-on">
-      <span><b>Policy</b><small>${f.on ? 'On: covered stylists’ bookings need a card.' : 'Off: no card is asked for.'}</small></span>
-      <button type="button" class="switch" role="switch" id="nsOn" aria-checked="${f.on}" aria-label="No-show policy on"${!c.chargesReady && !f.on ? ' disabled aria-describedby="nsOff"' : ''}><span></span></button>
-    </div>
-    <div class="ns-grid">
-      <label><span>Cancel window (hours)</span><input id="nsWindow" inputmode="numeric" autocomplete="off" value="${esc(f.windowHours)}"></label>
-      <label><span>Grace period (minutes)</span><input id="nsGrace" inputmode="numeric" autocomplete="off" value="${esc(f.graceMin)}"></label>
-    </div>
-    <fieldset class="ns-who">
-      <legend>Stylists covered</legend>
-      <label class="cof-radio"><input type="radio" name="nsWho" value="every"${f.every ? ' checked' : ''}><span>Every stylist</span></label>
-      <label class="cof-radio"><input type="radio" name="nsWho" value="some"${f.every ? '' : ' checked'}><span>Only these</span></label>
-      <div class="ns-pick${f.every ? ' off' : ''}" id="nsList">${people.map((s) => {
-        // No fee until a stylist has a login (Luis via Chief, 2026-12-01).
-        const shut = c.chairs?.[s.slug]?.login !== true;
-        return `<div class="ns-row">
-        <label class="cof-tick"><input type="checkbox" value="${esc(s.slug)}"${f.stylists.includes(s.slug) ? ' checked' : ''}${f.every ? ' disabled' : ''}><span>${esc(s.name)}</span></label>
-        <span class="cof-money ns-fee"${shut ? ' title="Needs a login first"' : ''}><i aria-hidden="true">$</i><input data-ns-fee="${esc(s.slug)}" inputmode="decimal" autocomplete="off"
-          value="${esc(f.fees[s.slug] ?? '')}" placeholder="${shut ? '—' : '0.00'}" aria-label="${esc(s.name)}'s no-show fee, in dollars${shut ? '. Needs a login first' : ''}"${shut ? ' disabled' : ''}></span>
-      </div>`;
-      }).join('')
-        || '<p class="small muted">No stylists yet.</p>'}</div>
-    </fieldset>
-    ${fees}
-    ${never}
-    <p class="note hidden" id="nsNote"></p>
-    <div class="cof-acts"><button type="button" class="btn" id="nsSave">Save policy</button></div>`;
-}
-
-$('nsCard').addEventListener('input', (e) => {
-  if (!moneyEdit) return;
-  const id = e.target.id;
-  if (id === 'nsWindow') moneyEdit.windowHours = e.target.value;
-  else if (id === 'nsGrace') moneyEdit.graceMin = e.target.value;
-  else if (e.target.dataset.nsFee) moneyEdit.fees[e.target.dataset.nsFee] = e.target.value;
-  else return;
-  note($('nsNote'), '');
-});
-$('nsCard').addEventListener('change', (e) => {
-  if (!moneyEdit) return;
-  if (e.target.name === 'nsWho') {
-    moneyEdit.every = e.target.value === 'every';
-    paintPolicyCard();
-    return;
-  }
-  if (e.target.closest('#nsList')) {
-    moneyEdit.stylists = [...$('nsList').querySelectorAll('input[type="checkbox"]:checked')].map((x) => x.value);
-    note($('nsNote'), '');
-  }
-});
-$('nsCard').addEventListener('click', async (e) => {
-  if (e.target.closest('#nsOn')) {
-    if ($('nsOn').disabled) return;
-    moneyEdit.on = !moneyEdit.on;
-    paintPolicyCard();
-    return;
-  }
-  const save = e.target.closest('#nsSave');
-  if (!save || moneyBusy) return;
-  const out = policyChanges(moneyCfg.policy, moneyEdit, (moneyCfg.stylists || []).map((s) => s.slug));
-  if (out.error) { note($('nsNote'), out.error); return; }
-  // A fee counts as changed only by its value: "25" and "25.00" are the same.
-  const asCents = (v) => (String(v ?? '').trim() === '' ? 0 : Math.round(Number(v) * 100));
-  const feesChanged = Object.entries(moneyEdit.fees || {})
-    .filter(([slug, v]) => asCents(v) !== asCents(feeBoxValue(slug)));
-  if (!Object.keys(out.patch).length && !feesChanged.length) { note($('nsNote'), 'Nothing has changed.', 'ok'); return; }
-  moneyBusy = true;
-  save.disabled = true;
-  try {
-    for (const [slug, fee] of feesChanged) {
-      const name = (moneyCfg.stylists || []).find((s) => s.slug === slug)?.name || slug;
-      const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ noShowFee: { stylist: slug, fee: String(fee).trim() } }) })
-        .catch((err) => { if (err.message !== 'signed out') err.message = `${name}: ${err.message}`; throw err; });
-      moneyCfg.chairs = { ...(moneyCfg.chairs || {}), [slug]: { ...(moneyCfg.chairs?.[slug] || {}), fee: r.feeCents } };
-    }
-    if (Object.keys(out.patch).length) {
-      const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ policy: out.patch }) });
-      moneyCfg.policy = r.policy;
-      moneyCfg.policyActive = r.policyActive;
-    }
-    moneyEdit = null;
-    paintPolicyCard();
-    note($('nsNote'), 'The no-show policy is saved.', 'ok');
-  } catch (err) {
-    if (err.message === 'signed out') return;
-    note($('nsNote'), err.message);
-  } finally {
-    moneyBusy = false;
-    if ($('nsSave')) $('nsSave').disabled = false;
-  }
-});
 
 // ── stylist pay ──
 
@@ -10751,13 +10607,20 @@ function canMove(a) {
  */
 function mayBeNoShow(a, now, afterMin) {
   if (a.status !== 'booked' || a.checkedInAt) return false;
-  return now >= Date.parse(a.startsAt) + afterMin * 60000;
+  // Each stylist's own grace period where they have one (2026-12-11):
+  // { def, by: { slug: minutes } } from diary.js, or a plain number.
+  const m = afterMin && typeof afterMin === 'object'
+    ? (Number.isInteger(afterMin.by?.[a.stylistSlug]) ? afterMin.by[a.stylistSlug] : afterMin.def)
+    : afterMin;
+  return now >= Date.parse(a.startsAt) + m * 60000;
 }
-let diaryNoShowAfter = 20;
+/** The diary's grace minutes, the salon's and each stylist's own. */
+const noShowAfterOf = (d) => ({ def: Number.isInteger(d?.noShowAfterMin) ? d.noShowAfterMin : 20, by: d?.noShowAfterBy || {} });
+let diaryNoShowAfter = { def: 20, by: {} };
 
 function renderDiary(d) {
   diaryData = d;
-  diaryNoShowAfter = Number.isInteger(d.noShowAfterMin) ? d.noShowAfterMin : 20;
+  diaryNoShowAfter = noShowAfterOf(d);
   const lateN = d.appointments.filter((a) => mayBeNoShow(a, Date.now(), diaryNoShowAfter)).length;
   // Two short lines on the right of the toolbar's row (2026-11-03), the
   // date over the count, in the space that used to sit empty.
@@ -12076,7 +11939,7 @@ $('adPay').addEventListener('click', async (e) => {
     const r = await api('/api/staff/appointment', {
       method: 'POST',
       body: JSON.stringify({
-        ref: a.ref, action: saved ? 'card-saved' : 'card-link', ...(saved ? { cardConfirmed: true, policyVersion: cofPolicyVersion(), policyFee: cofFeeFor(a.stylistSlug) } : {}),
+        ref: a.ref, action: saved ? 'card-saved' : 'card-link', ...(saved ? { cardConfirmed: true, policyVersion: cofPolicyVersion(a.stylistSlug), policyFee: cofFeeFor(a.stylistSlug) } : {}),
       }),
     });
     tpayBusy = false;
@@ -13298,7 +13161,7 @@ function renderWeekGrid(d, days, byDate) {
     const h = Math.max(22, (len / 60) * WK_HOUR - 5);
     const title = `${exactClock(s0)} to ${exactClock(s0 + len)} · ${a.guestName} · ${a.service}${part ? ` (${PART_LABEL[part.kind]})` : ''}${a.stylist ? ` with ${a.stylist}` : ''}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
     const pos = `top:${px(s0) + 1}px;height:${h}px;left:calc(${(lane / lanes) * 100}% + 3px);width:calc(${100 / lanes}% - 6px)`;
-    const late = (!part || part.kind === 'start') && mayBeNoShow(a, Date.now(), Number.isInteger(d.noShowAfterMin) ? d.noShowAfterMin : 20);
+    const late = (!part || part.kind === 'start') && mayBeNoShow(a, Date.now(), noShowAfterOf(d));
     return `<button class="cal-ev wk-ev wkt-ev${off ? ' off' : ''}${late ? ' late' : ''}${a.awaitingCard ? ' held' : ''}${h < 44 ? ' short' : ''}${part ? ` wk-part ${part.kind}` : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
       style="${pos}" title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i><b>${part?.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)}${part ? ` · ${PART_LABEL[part.kind]}` : ''}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span>${a.awaitingCard && h >= 44 ? '<span class="aw">Awaiting card</span>' : ''}</button>`;
   };
@@ -15354,8 +15217,8 @@ function bookCofBody() {
   // First available has no one fee to read out: each stylist sets their own.
   if (way === 'saved' && $('bookStylist').value === 'any') return { error: COF_PICK_STYLIST };
   if (way === 'saved' && !$('bookCofOk').checked) return { error: COF_TICK_FIRST };
-  if (way === 'saved' && cofPolicyVersion() == null) return { error: 'Could not read the no-show policy. Close this and try again, or send a card link.' };
-  return { card: way, cardConfirmed: way === 'saved', ...(way === 'saved' ? { policyVersion: cofPolicyVersion(), policyFee: cofFeeFor($('bookStylist').value) } : {}) };
+  if (way === 'saved' && cofPolicyVersion($('bookStylist').value) == null) return { error: 'Could not read the no-show policy. Close this and try again, or send a card link.' };
+  return { card: way, cardConfirmed: way === 'saved', ...(way === 'saved' ? { policyVersion: cofPolicyVersion($('bookStylist').value), policyFee: cofFeeFor($('bookStylist').value) } : {}) };
 }
 
 // Ticking the confirmation chooses the card on file.
@@ -16802,7 +16665,7 @@ async function kDoBook() {
         // Recorded as Karen's booking, so the client's history says so.
         via: 'karen',
         ...(karen.card ? { card: karen.card, cardConfirmed: karen.card === 'saved' } : {}),
-        ...(karen.card === 'saved' ? { policyVersion: cofPolicyVersion(), policyFee: cofFeeFor(karen.stylist) } : {}),
+        ...(karen.card === 'saved' ? { policyVersion: cofPolicyVersion(karen.stylist), policyFee: cofFeeFor(karen.stylist) } : {}),
       }),
     });
     if (run !== karenRun) return;
@@ -17456,6 +17319,11 @@ function otherGroup() {
   }
   const fee = $('memberFeeWrap');
   if (fee.parentElement !== $('svcOtherBd')) $('svcOtherBd').appendChild(fee);
+  // Their own no-show policy, under the fee (Luis via Chief, 2026-12-11).
+  if (!$('memberNs')) {
+    fee.insertAdjacentHTML('afterend', '<div class="mns" id="memberNs" hidden></div>');
+    paintMemberNs();
+  }
   return other;
 }
 function setOtherOpen(open) {
@@ -17468,8 +17336,151 @@ function setOtherOpen(open) {
 /** Other shows while it holds something: own services, or the fee box. */
 function paintOtherVisibility() {
   const other = $('svcOther');
-  if (other) other.hidden = $('svcOwn').hidden && $('memberFeeWrap').hidden;
+  if (other) other.hidden = $('svcOwn').hidden && $('memberFeeWrap').hidden && (!$('memberNs') || $('memberNs').hidden);
 }
+
+/**
+ * Each stylist's own no-show policy (Luis via Chief, 2026-12-11: "each
+ * stylist should get their own no-show on/off and fee, AND the cancel window
+ * and grace period"), in Other beside their fee. The owner and admins change
+ * it; a stylist sees their own read-only until self-edit is switched on
+ * (`noShowSelfEdit`, config.js). Saved on its own button through
+ * PATCH /api/staff/money { noShow }. `nsFor` is whose window is open.
+ */
+let nsFor = null;
+let nsBusy = false;
+async function setMemberNs(slug, self) {
+  const who = slug ? { slug, self } : null;
+  nsFor = who;
+  paintMemberNs();
+  if (!who) return;
+  if (!moneyCfg || Date.now() - moneyAt > 60000) {
+    try {
+      moneyCfg = await api('/api/staff/money');
+      moneyAt = Date.now();
+    } catch { return; }
+  }
+  if (nsFor === who) paintMemberNs();
+}
+function paintMemberNs() {
+  const host = $('memberNs');
+  if (!host) return;
+  const chair = nsFor && moneyCfg?.chairs?.[nsFor.slug];
+  host.hidden = !chair;
+  if (!chair) { host.innerHTML = ''; paintOtherVisibility(); return; }
+  const base = moneyCfg.policy || {};
+  const own = chair.own && typeof chair.own === 'object' ? chair.own : null;
+  const v = {
+    on: own ? own.on === true : moneyCfg.policyActive === true && (base.stylists == null || base.stylists.includes(nsFor.slug)),
+    windowHours: own?.windowHours ?? base.windowHours ?? 24,
+    graceMin: own?.graceMin ?? base.graceMin ?? 20,
+  };
+  const edit = moneyCfg.canEdit === true || (moneyCfg.noShowSelfEdit === true && nsFor.self);
+  const noLogin = chair.login !== true;
+  // Switching on while card charges are off would stop this stylist's
+  // bookings (createBooking skips them), so the server refuses it (CHARGES_OFF).
+  const shut = !v.on && (noLogin || moneyCfg.chargesReady === false);
+  const why = noLogin ? 'Needs a login before the policy can be on.'
+    : moneyCfg.chargesReady === false ? (v.on ? "Card charges are off, so this stylist can't be booked until they're back on." : "Card charges aren't switched on yet.") : '';
+  host.innerHTML = `<div class="ns-on">
+      <span><b>No-show policy</b><small>${v.on ? 'On: bookings need a card, and a missed visit or a late cancel can be charged the fee above.' : 'Off: no card is asked for.'}</small></span>
+      <button type="button" class="switch" role="switch" id="mnsOn" aria-checked="${v.on}" aria-label="No-show policy on"${!edit || shut ? ' disabled' : ''}><span></span></button>
+    </div>
+    <div class="ns-grid">
+      <label><span>Cancel window (hours)</span><input id="mnsWindow" inputmode="numeric" autocomplete="off" value="${esc(v.windowHours)}"${edit ? '' : ' disabled'}></label>
+      <label><span>Grace period (minutes)</span><input id="mnsGrace" inputmode="numeric" autocomplete="off" value="${esc(v.graceMin)}"${edit ? '' : ' disabled'}></label>
+    </div>
+    ${why ? `<p class="cof-hint">${esc(why)}</p>` : ''}
+    <p class="cof-hint">A fee is never charged on its own: each one waits in Fees to review for a person to approve it. Bookings already made keep the policy they agreed to.</p>
+    ${edit ? `<p class="note hidden" id="mnsNote"></p>
+    <div class="cof-acts"><button type="button" class="btn" id="mnsSave">Save no-show policy</button></div>`
+    : '<p class="small muted">Only the salon owner or an admin can change this.</p>'}`;
+  host.dataset.on = String(v.on);
+  paintOtherVisibility();
+}
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('#mnsOn')) {
+    const sw = $('mnsOn');
+    if (sw.disabled) return;
+    sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
+    note($('mnsNote'), '');
+    return;
+  }
+  const save = e.target.closest('#mnsSave');
+  if (!save || nsBusy || !nsFor) return;
+  const whole = (v) => (/^\d{1,4}$/.test(String(v ?? '').trim()) ? Number(String(v).trim()) : NaN);
+  const windowHours = whole($('mnsWindow').value);
+  if (Number.isNaN(windowHours)) { note($('mnsNote'), 'Type the cancel window in whole hours.'); return; }
+  const graceMin = whole($('mnsGrace').value);
+  if (Number.isNaN(graceMin)) { note($('mnsNote'), 'Type the grace period in whole minutes.'); return; }
+  const slug = nsFor.slug;
+  nsBusy = true;
+  save.disabled = true;
+  try {
+    const r = await api('/api/staff/money', {
+      method: 'PATCH',
+      body: JSON.stringify({ noShow: { stylist: slug, on: $('mnsOn').getAttribute('aria-checked') === 'true', windowHours, graceMin } }),
+    });
+    moneyCfg.chairs = { ...(moneyCfg.chairs || {}), [slug]: { ...(moneyCfg.chairs?.[slug] || {}), own: r.noShow } };
+    if (nsFor?.slug === slug) {
+      paintMemberNs();
+      note($('mnsNote'), 'The no-show policy is saved.', 'ok');
+    }
+  } catch (err) {
+    if (err.message !== 'signed out' && $('mnsNote')) note($('mnsNote'), err.message);
+  } finally {
+    nsBusy = false;
+    if ($('mnsSave')) $('mnsSave').disabled = false;
+  }
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'mnsWindow' || e.target.id === 'mnsGrace') note($('mnsNote'), '');
+});
+// Enter saves the policy, not the person's whole window around it.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || (e.target.id !== 'mnsWindow' && e.target.id !== 'mnsGrace')) return;
+  e.preventDefault();
+  $('mnsSave')?.click();
+});
+
+/**
+ * "Also works as a stylist" (074): shown for an owner or admin, saved at
+ * once. Off, their services and hours are hidden, and the server takes them
+ * off the booking page (a refusal, visits still to come, is said as sent).
+ * `alsoFor` is { id: team id or 'me', on }.
+ */
+let alsoFor = null;
+function paintAlsoStylist(m, self) {
+  const wrap = $('memberAlsoWrap');
+  const admin = Boolean(m && ['owner', 'admin'].includes(m.role) && !m.noLogin && m.status !== 'pending');
+  // Agency's login never takes bookings (roster.js), so it has no switch.
+  const show = admin && !(self && me?.user?.agency);
+  alsoFor = show ? { id: self ? 'me' : m.id, on: m.alsoStylist !== false } : null;
+  wrap.hidden = !show;
+  const on = !show || alsoFor.on;
+  $('memberWork').classList.toggle('not-sty', !on);
+  if (!show) return;
+  $('memberAlso').setAttribute('aria-checked', String(on));
+  $('memberAlso').disabled = !me?.user?.canManageTeam;
+  $('memberAlsoHint').textContent = on ? 'On: their services and hours below are offered for bookings.' : 'Off: not offered for bookings.';
+}
+$('memberAlso').addEventListener('click', async () => {
+  const sw = $('memberAlso');
+  if (!alsoFor || sw.disabled) return;
+  const want = !alsoFor.on;
+  sw.disabled = true;
+  try {
+    if (alsoFor.id === 'me') await api('/api/staff/profile', { method: 'PATCH', body: JSON.stringify({ alsoStylist: want }) });
+    else await api('/api/staff/team', { method: 'POST', body: JSON.stringify({ id: alsoFor.id, action: 'update', alsoStylist: want }) });
+    alsoFor.on = want;
+    if (memberEdit && typeof memberEdit === 'object') memberEdit.alsoStylist = want;
+    $('memberWork').classList.toggle('not-sty', !want);
+    sw.setAttribute('aria-checked', String(want));
+    $('memberAlsoHint').textContent = want ? 'On: their services and hours below are offered for bookings.' : 'Off: not offered for bookings.';
+    toast(want ? 'Saved: they can take bookings with the services below.' : 'Saved: they are not offered for bookings.');
+  } catch (err) { fail(err); }
+  sw.disabled = !me?.user?.canManageTeam;
+});
 
 function paintOwn() {
   otherGroup();
@@ -17632,6 +17643,8 @@ $('memberSvcs').onclick = (e) => {
   const sw = e.target.closest('.switch');
   if (!sw || sw.disabled) return;
   const row = sw.closest('.svc');
+  // A switch outside a kind (the no-show policy in Other) has its own handler.
+  if (!row) return;
   const on = sw.getAttribute('aria-checked') !== 'true';
   sw.setAttribute('aria-checked', String(on));
   row.classList.toggle('off', !on);
@@ -17882,6 +17895,8 @@ async function loadMyWork() {
     paintServices(p.services || {}, p.ownServices || []);
     paintHours(p.hours || []);
     paintHoursState();
+    setMemberNs(p.stylistSlug || null, true);
+    paintAlsoStylist({ ...p, id: 'me', status: 'active' }, true);
   } catch (err) { fail(err); }
 }
 for (const b of document.querySelectorAll('#mwTabs [data-mw]')) {
@@ -18187,6 +18202,10 @@ async function openMember(who) {
   // Somebody else's work opens folded; adding somebody shows it all.
   setWorkFolds(Boolean(m && !self));
   paintMemberPay(m, self);
+  // Their own no-show policy, in Other (2026-12-11), and for an owner or
+  // admin the Also works as a stylist switch.
+  setMemberNs(m && !m.noLogin ? (m.stylistSlug || null) : null, self);
+  paintAlsoStylist(m, self);
 
   // Who may change what. Nobody changes their own role, which is how a salon
   // ends up with no owner; an owner's details are an owner's to change.

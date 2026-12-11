@@ -183,6 +183,12 @@ export default handler({
     // When a visit nobody checked in reads "No-show?" (Luis, 2026-12-01).
     const { rows: [np] } = await query("SELECT to_jsonb(tenants) -> 'noshow_policy' AS p FROM tenants WHERE id = $1::uuid", [tenant.id]);
     const afterMin = noShowAfterMin(np?.p);
+    // Each stylist's own grace period, where their chair has one (074,
+    // 2026-12-11: "cancel window and grace period are NOT salon-wide").
+    const { rows: graces } = await query(
+      `SELECT slug, to_jsonb(s) -> 'noshow' AS own FROM stylists s
+        WHERE s.tenant_id = $1::uuid AND jsonb_typeof(to_jsonb(s) -> 'noshow') = 'object'`, [tenant.id]);
+    const afterBy = Object.fromEntries(graces.map((g) => [g.slug, noShowAfterMin(g.own)]));
 
     const url = new URL(req.url, 'http://localhost');
     const date = url.searchParams.get('date')
@@ -490,6 +496,8 @@ export default handler({
       // Minutes after a visit's start, with nobody checked in, before its
       // card asks "No-show?" (noShowAfterMin).
       noShowAfterMin: afterMin,
+      // The same, per stylist, for those with their own grace period.
+      noShowAfterBy: afterBy,
       blocks,
       hours,
       // The salon's working day (salon-hours.js): from the earliest anyone

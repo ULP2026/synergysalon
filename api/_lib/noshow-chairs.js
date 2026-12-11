@@ -11,6 +11,10 @@
  *   owner or admin matched to it by first name, as Dina's is. A chair with none is not covered at all (Luis
  *   via Chief, 2026-12-01: no fee until that stylist has a login).
  *
+ * - `own` is the stylist's own policy (074, 2026-12-11: on, cancel window,
+ *   grace period, version), or null for a chair that never had one, which
+ *   falls back to the salon's (noshow-policy.js, policyFor).
+ *
  * Read through to_jsonb so a database before 069 answers with no fees.
  * Interpolated into tenant queries whose FROM is `tenants`, unaliased.
  */
@@ -39,6 +43,7 @@ export const chairHasLoginSql = (s = 's') => `EXISTS (SELECT 1 FROM staff_users 
 export const NOSHOW_CHAIRS_SQL = `(
   SELECT coalesce(jsonb_object_agg(s.slug, jsonb_build_object(
            'fee', (to_jsonb(s) ->> 'noshow_fee_cents')::int,
+           'own', CASE WHEN jsonb_typeof(to_jsonb(s) -> 'noshow') = 'object' THEN to_jsonb(s) -> 'noshow' END,
            'login', EXISTS (SELECT 1 FROM staff_users u WHERE u.tenant_id = s.tenant_id AND ${stylistLoginSql('s', 'u')}))), '{}'::jsonb)
     FROM stylists s
    WHERE s.tenant_id = tenants.id AND s.active AND (to_jsonb(s) ->> 'removed_at') IS NULL)`;

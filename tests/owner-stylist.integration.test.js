@@ -53,7 +53,15 @@ test('an owner sets their own services and hours, and is bookable', { skip }, as
     await createSession(res, owner);
     const cookie = String(res.headers['set-cookie']).split(';')[0];
 
+    // An owner takes bookings only with "Also works as a stylist" on (074,
+    // Luis via Chief, 2026-12-11); without it their services make no chair.
+    const notYet = await call('PATCH', cookie, { services: { cuts: { on: true, price: 65, duration: 45 } } });
+    assert.equal(notYet.status, 200, JSON.stringify(notYet.body));
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM stylists WHERE tenant_id = $1 AND active', [tenant.id])).rows[0].n, 0,
+      'switched off: not bookable');
+
     const saved = await call('PATCH', cookie, {
+      alsoStylist: true,
       services: { cuts: { on: true, price: 65, duration: 45 } },
       hours: [{ weekday: 6, starts: '09:00', ends: '15:00' }],
     });

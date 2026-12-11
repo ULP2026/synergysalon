@@ -51,6 +51,15 @@ export const ONLINE_BOOKING = true;
 export const CLIENT_PRICES = false;
 
 /**
+ * Whether a stylist may change their own no-show settings (on/off, cancel
+ * window, grace period). Off: the owner and admins set them and a stylist
+ * sees theirs read-only (Chief, 2026-12-11), "so we can turn on self-edit
+ * later if Luis wants it". The server (money.js) and the console both read
+ * it, the console through /api/staff/money's `noShowSelfEdit`.
+ */
+export const STYLISTS_SET_OWN_NOSHOW = false;
+
+/**
  * Stylists offered online without a Google Calendar connected, by salon.
  * Everybody else needs one before guests see them (google-busy.js), but the
  * salon asked that its current stylists stay bookable meanwhile, from

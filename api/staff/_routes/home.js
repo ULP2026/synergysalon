@@ -289,7 +289,11 @@ export default handler({
          JOIN services v ON v.id = a.service_id
          LEFT JOIN contacts ct ON ct.id = a.contact_id
         WHERE a.tenant_id = $1::uuid AND a.status = 'booked' AND a.checked_in_at IS NULL
-          AND a.starts_at >= $2::timestamptz AND a.starts_at <= now() - make_interval(mins => $3::int) ${OWN(4)}
+          AND a.starts_at >= $2::timestamptz
+          -- The stylist's own grace period where they have one (074), else the salon's.
+          AND a.starts_at <= now() - make_interval(mins => COALESCE(
+                CASE WHEN jsonb_typeof(to_jsonb(s) -> 'noshow') = 'object'
+                     THEN LEAST(GREATEST((to_jsonb(s) -> 'noshow' ->> 'graceMin')::int, 0), 240) END, $3::int)) ${OWN(4)}
         ORDER BY a.starts_at
         LIMIT 20`,
       [tenant.id, dayFrom, afterMin, mine],

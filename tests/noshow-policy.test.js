@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import {
   agreedFrom, arrangementFrom, consentText, firstAvailableText, isLateCancel, noShowAfterMin, noShowFlagOpen, paySettingsFrom, paySettingsPatch, policyFor, policyFrom,
-  policyPatch, storedPolicyFrom,
+  policyPatch, storedPolicyFrom, stylistPolicyPatch,
 } from '../api/_lib/noshow-policy.js';
 
 test('policyFrom: off and bad values are no policy; a salon fee is not needed', () => {
@@ -40,6 +40,42 @@ test('policyFor reads the tenant and respects the stylist list', () => {
   assert.equal(policyFor(tenant, 'zz-a').feeCents, 2500);
   assert.equal(policyFor(tenant, 'zz-b'), null);
   assert.equal(policyFor({ noshow_policy: null, noshow_chairs: {} }, 'zz-a'), null);
+});
+
+// Luis via Chief, 2026-12-11: each stylist has their own on/off, window and
+// grace (stylists.noshow, 074); the salon policy is only for a chair with none.
+test("policyFor reads a stylist's own policy before the salon's", () => {
+  const tenant = {
+    noshow_policy: { ...ON, on: false },
+    noshow_chairs: {
+      'zz-a': { fee: 2500, login: true, own: { on: true, windowHours: 48, graceMin: 10, version: 3 } },
+      'zz-b': { fee: 2500, login: true, own: { on: false, windowHours: 24, graceMin: 20, version: 1 } },
+      'zz-c': { fee: 2500, login: true, own: null },
+      'zz-d': { fee: 2500, login: false, own: { on: true, windowHours: 24, graceMin: 20, version: 1 } },
+    },
+  };
+  const a = policyFor(tenant, 'zz-a');
+  assert.equal(a.windowHours, 48);
+  assert.equal(a.graceMin, 10);
+  assert.equal(a.version, 3);
+  assert.equal(a.feeCents, 2500);
+  assert.equal(policyFor(tenant, 'zz-b'), null, 'their own off');
+  assert.equal(policyFor(tenant, 'zz-c'), null, 'none of their own: the salon policy, which is off');
+  assert.equal(policyFor(tenant, 'zz-d'), null, 'no login: never covered');
+  // A salon stylist list never reaches a chair with its own policy.
+  const listed = { ...tenant, noshow_policy: { ...ON, stylists: ['zz-x'] } };
+  assert.equal(policyFor(listed, 'zz-a').windowHours, 48);
+});
+
+test('stylistPolicyPatch: on, window and grace only; a changed window is a new version', () => {
+  const prev = { on: false, windowHours: 24, graceMin: 20, version: 2 };
+  assert.deepEqual(stylistPolicyPatch({ on: true }, prev).policy, { on: true, windowHours: 24, graceMin: 20, version: 2 });
+  assert.equal(stylistPolicyPatch({ windowHours: 48 }, prev).policy.version, 3);
+  assert.equal(stylistPolicyPatch({ on: true }, null).policy.version, 1);
+  assert.ok(stylistPolicyPatch({ fee: 30 }, prev).error);
+  assert.ok(stylistPolicyPatch({ stylists: ['x'] }, prev).error);
+  assert.ok(stylistPolicyPatch({ on: 'yes' }, prev).error);
+  assert.ok(stylistPolicyPatch({ windowHours: 0 }, prev).error);
 });
 
 // Luis via Chief, 2026-12-02: each stylist sets their own fee, $0 or none

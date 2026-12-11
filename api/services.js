@@ -2,7 +2,7 @@
 import { websiteHours } from './_lib/hours.js';
 import { query } from './_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional, onlineHidden } from './_lib/google-busy.js';
-import { consentText, firstAvailableText, policyFor, policyFrom } from './_lib/noshow-policy.js';
+import { consentText, firstAvailableText, policyFor } from './_lib/noshow-policy.js';
 import { stylistPhoto } from './_lib/stylist-photos.js';
 import { handler, json } from './_lib/http.js';
 import { priceUnit, salonStartingPrices } from './_lib/starting-price.js';
@@ -17,18 +17,23 @@ import { tenantForRequest } from './_lib/tenant.js';
  * any card is saved. Null when nobody is covered: no card is asked for.
  */
 function cardPolicyOf(tenant) {
-  const policy = policyFrom(tenant.noshow_policy);
-  if (!policy) return null;
+  // Each stylist has their own policy since 2026-12-11 (policyFor reads it),
+  // so who is covered is asked of every chair; there is no salon switch first.
   const stylists = [];
   const consentBy = {};
+  const windows = new Set();
   for (const slug of Object.keys(tenant.noshow_chairs || {})) {
     const own = policyFor(tenant, slug);
     if (!own) continue;
     stylists.push(slug);
+    windows.add(own.windowHours);
     consentBy[slug] = consentText(own, tenant.name);
   }
   if (!stylists.length) return null;
-  return { consentText: firstAvailableText(policy, tenant.name), stylists, consentBy };
+  // "First available" names the cancel window only when every covered
+  // stylist has the same one.
+  const first = windows.size === 1 ? { windowHours: [...windows][0] } : null;
+  return { consentText: firstAvailableText(first, tenant.name), stylists, consentBy };
 }
 
 export default handler({

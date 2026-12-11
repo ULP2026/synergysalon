@@ -51,6 +51,28 @@ export function storedPolicyFrom(raw, previous = null) {
   return { policy: { on, windowHours, graceMin, stylists, version } };
 }
 
+/**
+ * One stylist's own policy (Luis via Chief, 2026-12-11: "each stylist should
+ * get their own no-show on/off and fee, AND the cancel window and grace
+ * period"), kept on their chair (`stylists.noshow`, 074): on, the cancel
+ * window, the grace period and its version. Their fee stays where it was,
+ * beside their prices (`noshow_fee_cents`). A save of some of the fields
+ * keeps the rest, as policyPatch does for the salon's. `version` may be
+ * echoed back and is ignored. Returns { policy } or { error }.
+ */
+const STYLIST_KEYS = ['on', 'windowHours', 'graceMin', 'version'];
+export function stylistPolicyPatch(patch, previous) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { error: 'Send the no-show settings to change.' };
+  const unknown = Object.keys(patch).filter((k) => !STYLIST_KEYS.includes(k));
+  if (unknown.length) return { error: `Unknown no-show setting: ${unknown.join(', ')}.` };
+  if (Object.hasOwn(patch, 'on') && typeof patch.on !== 'boolean') return { error: 'The policy must be on or off.' };
+  const prev = previous && typeof previous === 'object' ? previous : null;
+  const out = storedPolicyFrom({ ...(prev || EMPTY_POLICY), ...patch, stylists: null }, prev);
+  if (out.error) return out;
+  const { on, windowHours, graceMin, version } = out.policy;
+  return { policy: { on, windowHours, graceMin, version } };
+}
+
 /** The policy as shown when none was ever saved. */
 export const EMPTY_POLICY = Object.freeze({ on: false, windowHours: 24, graceMin: 20, stylists: null, version: 0 });
 
@@ -114,20 +136,24 @@ export function policyFor(tenant, stylistSlug) {
   if (!Object.hasOwn(tenant, 'noshow_chairs') || !chairs || typeof chairs !== 'object') {
     throw new Error('policyFor needs the tenant loaded with noshow_chairs.');
   }
-  const p = policyFrom(tenant?.noshow_policy);
+  const chair = Object.hasOwn(chairs, stylistSlug) ? chairs[stylistSlug] : null;
+  // The stylist's own policy when their chair has one (074, 2026-12-11);
+  // only a chair that never had one falls back to the salon's, which the
+  // copy-over switched off, so a stylist added since starts Off.
+  const own = chair && chair.own && typeof chair.own === 'object' ? chair.own : null;
+  const p = own ? policyFrom({ ...own, stylists: null }) : policyFrom(tenant?.noshow_policy);
   if (!p) return null;
   if (p.stylists && !p.stylists.includes(stylistSlug)) return null;
   // No fee for a stylist until they have a login (Luis via Chief,
   // 2026-12-01), and no owner workaround: such a chair is simply not
   // covered, so it books with no card and nothing is ever flagged.
-  const chair = Object.hasOwn(chairs, stylistSlug) ? chairs[stylistSlug] : null;
   if (!chair || chair.login !== true) return null;
   // Each stylist's own fee and nobody else's (Luis via Chief, 2026-12-02):
   // none, or $0, is no fee and so no card asked for. What a guest agrees to
   // is kept on their booking, so a later change never reaches a booking
   // already made.
-  const own = intIn(chair.fee, MIN_FEE_CENTS, 100000);
-  return own == null ? null : { ...p, feeCents: own };
+  const fee = intIn(chair.fee, MIN_FEE_CENTS, 100000);
+  return fee == null ? null : { ...p, feeCents: fee };
 }
 
 const dollars = (cents) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
@@ -139,11 +165,15 @@ export function consentText(policy, salonName) {
 
 /**
  * What "first available" says before the stylist is known: no amount, since
- * each stylist sets their own. The booked stylist's exact fee is on the page
- * where the card is saved (Stripe's, or the manage page) before it is saved.
+ * each stylist sets their own, and the cancel window only when every covered
+ * stylist has the same one (each sets their own since 2026-12-11). The
+ * booked stylist's exact fee and window are on the page where the card is
+ * saved (Stripe's, or the manage page) before it is saved.
  */
 export function firstAvailableText(policy, salonName) {
-  return `To book, save a card. It is not charged now. ${salonName} charges your stylist's no-show fee if you miss your appointment or cancel less than ${policy.windowHours} hours before it. You see the amount before you save the card.`;
+  const hours = policy && Number.isInteger(policy.windowHours) ? policy.windowHours : null;
+  const late = hours == null ? "cancel inside your stylist's cancellation window" : `cancel less than ${hours} hours before it`;
+  return `To book, save a card. It is not charged now. ${salonName} charges your stylist's no-show fee if you miss your appointment or ${late}. You see the amount before you save the card.`;
 }
 
 /**

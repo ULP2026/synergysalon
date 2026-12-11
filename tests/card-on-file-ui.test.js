@@ -33,29 +33,33 @@ const es = (t) => {
   return null;
 };
 
-test('Money has the no-show policy and the fees; the pay rules are on Salon Settings', () => {
-  // Luis's final review (2026-12-10): each person's pay is in their own Team
-  // window; the salon-wide pay rules moved to Salon Settings.
+test('Money has Fees to review; each no-show policy is in its stylist\'s window; pay rules are on Salon Settings', () => {
+  // Luis via Chief, 2026-12-11: every no-show setting is each stylist's own,
+  // so the salon-wide card left Money for the person's window (Other).
   const money = html.slice(html.indexOf('id="set-payment"'));
-  for (const id of ['nsCard', 'feeCard']) assert.ok(money.includes(`id="${id}"`), `#${id} is on Money`);
+  assert.ok(money.includes('id="feeCard"'), '#feeCard is on Money');
+  assert.ok(!html.includes('id="nsCard"'), 'no salon-wide No-show policy card');
+  assert.match(body('otherGroup'), /id="memberNs"/);
   const salon = html.slice(html.indexOf('id="set-me"'), html.indexOf('id="set-team"'));
   assert.ok(salon.includes('id="payCard"'), '#payCard is on Salon Settings');
   assert.match(body('renderFinance'), /renderMoneyCards\(\)/);
 });
 
 test('who may act comes from the server, never a role check of the console', () => {
-  for (const name of ['paintPolicyCard', 'paintPayCard', 'feeActs', 'paintFeeCard']) {
+  for (const name of ['paintMemberNs', 'paintPayCard', 'feeActs', 'paintFeeCard']) {
     const b = body(name);
     assert.ok(!/canManageTeam|canAdmin|\.role\b/.test(b), `${name} reads canEdit / canReview, not a role`);
   }
-  assert.match(body('paintPolicyCard'), /c\.canEdit/);
+  // The owner and admins change a stylist's policy; a stylist only their
+  // own, and only once the server says self-edit is on.
+  assert.match(body('paintMemberNs'), /moneyCfg\.canEdit === true \|\| \(moneyCfg\.noShowSelfEdit === true && nsFor\.self\)/);
   assert.match(body('paintPayCard'), /c\.canEdit/);
   assert.match(body('feeActs'), /f\.canDecide/);
   assert.match(body('loadFees'), /canReview/);
 });
 
-test('the policy save sends only what changed, and never a fee: there is no salon fee', () => {
-  const { policyChanges, dollarsToCents } = lift(['dollarsToCents', 'policyChanges']);
+test("a stylist's policy saves on, window and grace for that stylist, and never a fee", () => {
+  const { dollarsToCents } = lift(['dollarsToCents']);
   assert.equal(dollarsToCents('25'), 2500);
   assert.equal(dollarsToCents('$25.5'), 2550);
   assert.equal(dollarsToCents('0.29'), 29);
@@ -63,30 +67,12 @@ test('the policy save sends only what changed, and never a fee: there is no salo
   assert.equal(dollarsToCents(''), null);
   assert.ok(Number.isNaN(dollarsToCents('25.505')));
   assert.ok(Number.isNaN(dollarsToCents('ten')));
-
-  const stored = { on: true, windowHours: 24, graceMin: 20, stylists: ['dina', 'gone'], version: 3 };
-  const known = ['dina', 'kim'];
-  const form = { on: true, windowHours: '24', graceMin: '20', every: false, stylists: ['dina'] };
-  // Nothing typed differently: nothing sent, though "gone" (switched off) is
-  // in the stored list and not on screen.
-  assert.deepEqual(policyChanges(stored, form, known), { patch: {} });
-  assert.deepEqual(policyChanges(stored, { ...form, windowHours: '48' }, known), { patch: { windowHours: 48 } });
-  assert.deepEqual(policyChanges(stored, { ...form, stylists: ['kim', 'dina'] }, known), { patch: { stylists: ['dina', 'kim'] } });
-  assert.deepEqual(policyChanges(stored, { ...form, every: true }, known), { patch: { stylists: null } });
-  assert.deepEqual(policyChanges(stored, { ...form, on: false, stylists: [] }, known), { patch: { on: false, stylists: [] } });
-  assert.deepEqual(policyChanges(stored, { ...form, stylists: [] }, known),
-    { error: 'Choose at least one stylist, or switch the policy off' });
-  // Luis via Chief, 2026-12-02: no salon-wide fee, so none is ever sent.
-  assert.deepEqual(policyChanges({ ...stored, feeCents: 2500 }, { ...form, fee: '30' }, known), { patch: {} });
-  // Each stylist's own fee sits on the card since 2026-12-09 (`fees`, by
-  // stylist), but the policy itself never carries a salon-wide one.
-  assert.doesNotMatch(body('policyForm'), /fees*:|feeCents/);
-  assert.doesNotMatch(body('paintPolicyCard'), /id="nsFee"|feeCents/);
-  const hint = "There is no salon fee. Each stylist's fee is beside their name, and they can also set it in their own settings. $0 or empty is none.";
-  assert.ok(html.includes(hint));
-  assert.ok(es(hint));
-  assert.ok(html.includes('Only stylists with a login and a fee of their own are asked for a card.'));
-  assert.ok(es('Only stylists with a login and a fee of their own are asked for a card.'));
+  const save = html.slice(html.indexOf("const save = e.target.closest('#mnsSave');"), html.indexOf("if (e.target.id === 'mnsWindow' || e.target.id === 'mnsGrace') note("));
+  assert.match(save, /noShow: \{ stylist: slug, on: \$\('mnsOn'\)\.getAttribute\('aria-checked'\) === 'true', windowHours, graceMin \}/);
+  assert.doesNotMatch(save, /fee/i, 'the fee is saved with the prices, not here');
+  assert.match(save, /own: r\.noShow/);
+  assert.ok(es('Save no-show policy'));
+  assert.ok(es('The no-show policy is saved.'));
 });
 
 test('fees: every action is locked while in flight, refunds confirm and say what was refunded', () => {
@@ -130,7 +116,7 @@ test('the client step offers the card on file with its confirm tick, or a card l
   assert.match(body('cofConsentLine'),
     /Client confirmed the card ending \$\{card\.last4\} and agreed to the \$\{finMoney\(cofFeeFor\(slug\)\)\} no-show fee \(\$\{p\.windowHours\}-hour cancellation window\)/);
   assert.match(body('paintBookCof'), /cofConsentLine\(card, \$\('bookStylist'\)\.value\)/);
-  assert.match(body('bookCofBody'), /policyVersion: cofPolicyVersion\(\)/);
+  assert.match(body('bookCofBody'), /policyVersion: cofPolicyVersion\(\$\('bookStylist'\)\.value\)/);
   assert.ok(pane.includes('Send card link'));
   assert.match(body('paintBookCof'), /Card on file: \$\{cardLabel\(card\)\}/);
   const cof = body('bookCofBody');
@@ -165,11 +151,12 @@ test('the ticket Payment line handles every payment status', () => {
   assert.match(html, /action: saved \? 'card-saved' : 'card-link'/);
 });
 
-test('with card charges off the policy cannot be switched on, and the desk says why', () => {
-  const card = body('paintPolicyCard');
-  assert.match(card, /!c\.chargesReady && !f\.on \? ' disabled/);
+test('with card charges off a policy cannot be switched on, and the desk says why', () => {
+  const card = body('paintMemberNs');
+  assert.match(card, /const shut = !v\.on && \(noLogin \|\| moneyCfg\.chargesReady === false\)/);
+  assert.match(card, /!edit \|\| shut \? ' disabled'/);
   assert.ok(!html.includes('A card can still be saved'));
-  assert.ok(card.includes("Card charges aren't switched on yet. Turning the policy on now would stop bookings with the covered stylists."));
+  assert.ok(card.includes("Card charges aren't switched on yet."));
   assert.match(body('cofCovers'), /!cofChargesOff\(\) && cofPolicyCovers/);
   assert.match(body('paintBookCof'), /Card charges are off, so this stylist can't be booked until they're back on\./);
   assert.match(body('bookCofBody'), /bookCofBlocked\(\)/);
@@ -371,10 +358,18 @@ test('a chair with no login is shown no price boxes, and is told why', () => {
 });
 
 test("the desk reads out, ticks and sends the stylist's own fee, and covers only chairs with a login", () => {
-  const { cofFeeFor, cofPolicyCovers } = lift(['cofFeeFor', 'cofPolicyCovers'],
-    `let moneyCfg = { policyActive: true, policy: { feeCents: 2500, windowHours: 24, stylists: null },
-       chairs: { a: { fee: 4000, login: true }, b: { fee: null, login: true }, c: { fee: 3000, login: false } } };
+  const { cofFeeFor, cofPolicyCovers, cofPolicyOf } = lift(['cofFeeFor', 'cofPolicyOf', 'cofPolicyCovers'],
+    `let moneyCfg = { policyActive: true, policy: { feeCents: 2500, windowHours: 24, stylists: null, version: 1 },
+       chairs: { a: { fee: 4000, login: true }, b: { fee: null, login: true }, c: { fee: 3000, login: false },
+         // Each stylist's own policy (2026-12-11): on, and off, whatever the salon's says.
+         d: { fee: 2500, login: true, own: { on: true, windowHours: 48, graceMin: 10, version: 3 } },
+         e: { fee: 2500, login: true, own: { on: false, windowHours: 24, graceMin: 20, version: 1 } } } };
      let bookStylistsFor = () => [{ slug: 'c' }, { slug: 'a' }];`);
+  assert.equal(cofPolicyCovers('d'), true, 'their own policy is on');
+  assert.equal(cofPolicyCovers('e'), false, 'their own policy is off, though the salon\'s is on');
+  assert.equal(cofPolicyOf('d').windowHours, 48, 'their own window is read out');
+  assert.equal(cofPolicyOf('d').version, 3, 'their own version is sent');
+  assert.equal(cofPolicyOf('a').version, 1, 'a chair that never had its own falls back to the salon\'s');
   assert.equal(cofFeeFor('a'), 4000);
   assert.equal(cofFeeFor('b'), null, "no fee of their own: none, never the salon's");
   assert.equal(cofPolicyCovers('a'), true);
@@ -391,8 +386,8 @@ test("the desk reads out, ticks and sends the stylist's own fee, and covers only
   assert.match(body('cofConsentLine'), /finMoney\(cofFeeFor\(slug\)\)/);
   assert.match(body('bookCofBody'), /policyFee: cofFeeFor\(\$\('bookStylist'\)\.value\)/);
   assert.match(body('paintBookCof'), /cofConsentLine\(card, \$\('bookStylist'\)\.value\)/);
-  assert.match(html, /policyFee: cofFeeFor\(karen\.stylist\)/);
-  assert.match(html, /policyFee: cofFeeFor\(a\.stylistSlug\)/);
+  assert.match(html, /policyVersion: cofPolicyVersion\(karen\.stylist\), policyFee: cofFeeFor\(karen\.stylist\)/);
+  assert.match(html, /policyVersion: cofPolicyVersion\(a\.stylistSlug\), policyFee: cofFeeFor\(a\.stylistSlug\)/);
 });
 
 // Luis, 2026-12-01: "stylist alone". Approve, Waive and Try again only on a

@@ -285,6 +285,7 @@ export default handler({
               to_jsonb(u) ->> 'google_problem' AS google_problem,
               -- 050: whether they have a Stripe account for payroll (never its id).
               (to_jsonb(u) ->> 'stripe_account_id') IS NOT NULL AS stripe_connected,
+              (to_jsonb(u) ->> 'also_stylist')::boolean AS also_stylist,
               a.name AS approved_by_name,
               s.name AS stylist_name, s.slug AS stylist_slug, s.title AS stylist_title,
               -- Bookable is not a column anyone sets: it is whether this person
@@ -335,6 +336,9 @@ export default handler({
         // Whether they run the team (canManageTeam in auth.js). It no longer
         // hides their services, prices or hours: an owner can be a stylist.
         admin: canManageTeam(r),
+        // Whether an owner or admin also takes bookings (074); true for
+        // everyone else, who are bookable by their services alone.
+        alsoStylist: !TEAM_ADMIN_ROLES.includes(r.role) || r.also_stylist !== false,
         status: r.status,
         note: r.note,
         avatar: r.avatar,
@@ -661,7 +665,16 @@ export default handler({
           throw new HttpError(403, 'Only an owner can make someone else an owner.');
         }
         assertStylistPhone(role, target.phone);
-        await query('UPDATE staff_users SET role = $2 WHERE id = $1', [target.id, role]);
+        // With the booking side in the same transaction: an owner or admin
+        // is bookable only with "Also works as a stylist" on (roster.js), and
+        // a refusal there (visits still to come) leaves the role as it was.
+        await transaction(async (client) => {
+          await client.query('UPDATE staff_users SET role = $2 WHERE id = $1', [target.id, role]);
+          const { rows: after } = await client.query(
+            `SELECT id, name, to_jsonb(u) ->> 'username' AS username, to_jsonb(u) -> 'services' AS services
+               FROM staff_users u WHERE id = $1`, [target.id]);
+          await syncStylist(client, tenant.id, after[0], { services: after[0].services });
+        });
         break;
       }
 
@@ -710,22 +723,34 @@ export default handler({
           }
           add('role', body.role);
         }
+        // "Also works as a stylist" (074, Luis via Chief, 2026-12-11): what
+        // lets an owner or admin take bookings. Set by the owner and admins.
+        if (body.alsoStylist !== undefined) {
+          if (typeof body.alsoStylist !== 'boolean') throw new HttpError(400, 'Also works as a stylist must be on or off.');
+          if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change that.');
+          add('also_stylist', body.alsoStylist);
+        }
         const hours = readHours(body.hours);
         if (!sets.length && !hours) throw new HttpError(400, 'Nothing to change.');
-        if (sets.length) {
-          await query(`UPDATE staff_users SET ${sets.join(', ')} WHERE id = $1`, params);
-        }
-        // Read back rather than reasoning about what changed: the booking side
-        // should follow the row that now exists, not the patch that was sent.
-        const { rows: after } = await query(
-          `SELECT id, name, to_jsonb(u) ->> 'username' AS username,
-                  to_jsonb(u) -> 'services' AS services
-             FROM staff_users u WHERE id = $1`,
-          [target.id],
-        );
-        await transaction((client) => syncStylist(client, tenant.id, after[0], {
-          services: after[0].services, hours, title: body.title,
-        }));
+        // One transaction with the booking side: a refusal there (an owner or
+        // admin switched off with visits still to come) leaves every field
+        // as it was, rather than a new role with the old chair still open.
+        await transaction(async (client) => {
+          if (sets.length) {
+            await client.query(`UPDATE staff_users SET ${sets.join(', ')} WHERE id = $1`, params);
+          }
+          // Read back rather than reasoning about what changed: the booking side
+          // should follow the row that now exists, not the patch that was sent.
+          const { rows: after } = await client.query(
+            `SELECT id, name, to_jsonb(u) ->> 'username' AS username,
+                    to_jsonb(u) -> 'services' AS services
+               FROM staff_users u WHERE id = $1`,
+            [target.id],
+          );
+          await syncStylist(client, tenant.id, after[0], {
+            services: after[0].services, hours, title: body.title,
+          });
+        });
         break;
       }
 

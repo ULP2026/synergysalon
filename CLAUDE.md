@@ -740,16 +740,15 @@ Where it lives in the console (Task 12):
 - **Settings, Money** has three cards, all from `/api/staff/money`
   (`renderMoneyCards`). Who may change what is the server's answer
   (`canEdit`: owner and admins; `canReview`: those plus a manager on their
-  own chair), never a role check in the console. **No-show policy**
-  (`#nsCard`, everyone reads it): on/off, cancel window, grace minutes and
-  which stylists. **There is no salon fee** (Luis via Chief, 2026-12-02):
+  own chair), never a role check in the console. **The No-show policy is
+  each stylist's own** since 2026-12-11 (below, "Each stylist's own no-show
+  policy"); the salon-wide card (`#nsCard`) is gone. **There is no salon fee** (Luis via Chief, 2026-12-02):
   each stylist types their own No-show & late-cancel fee beside their
   prices (`services.noShowFee`, copied to `stylists.noshow_fee_cents`), and
-  (since 2026-12-09, asked for by RJ, the owner and admins also set it from
-  the policy card, a $ box beside each stylist's name, saved with Save
-  policy as `PATCH /api/staff/money {noShowFee: {stylist, fee}}` into the
-  same `services.noShowFee` and the chair; one rule, `noshow-fee.js`; the
-  list is `.ns-pick`, since `.ns-list` is Home's pink no-show list), and $0 or empty is no fee, so no card is asked for with them. A stylist is
+  (from 2026-12-09 to 12-11 the owner and admins also set it from the
+  policy card; `PATCH /api/staff/money {noShowFee: {stylist, fee}}` still
+  writes the same `services.noShowFee` and the chair, one rule,
+  `noshow-fee.js`), and $0 or empty is no fee, so no card is asked for with them. A stylist is
   covered only with a login and a fee of $0.50 or more (`policyFor`); a
   booking keeps the fee it agreed to (`agreedFrom`). The website's first
   available names no amount (`firstAvailableText`) and the desk and Karen
@@ -757,9 +756,7 @@ Where it lives in the console (Task 12):
   without a login either**: a chair with none is booked at the menu's own
   price, never one typed for it (`withoutOwnPrices`, `chairHasLoginSql`),
   its prices are not kept when saved, Team hides its price boxes, and
-  Karen will not set one. Save sends only the fields that changed
-  (`policyChanges`), so a switched-off stylist left in the stored list
-  never blocks a save. **Fees to review** (`#feeCard`): Waiting and Decided;
+  Karen will not set one. **Fees to review** (`#feeCard`): Waiting and Decided;
   Approve, Waive, Try again, and for the owner and admins Refund (amount,
   then a confirm showing what was already refunded; a 409 `REFUND_DONE`
   says "That refund already went through." and reads the fee again) and
@@ -2849,12 +2846,49 @@ Where it lives in the console (Task 12):
   `.svc`, so `readServices` never reads it as a kind) holds their own
   services and the No-show & late-cancel fee box, moved home before each
   redraw. **Money** is Payroll and Fees to review side by side
-  (`#moneyDuo`), Finance under them, then the No-show policy, which stays
-  there until Luis decides how much of it is per person.
-  `tests/settings-layout-ui.test.js`. Waiting on Luis (asked through
-  Chief, 2026-12-11): an Admin who is also a stylist (an Admin login has no
-  services or hours today), whether the fee is required, the policy per
-  person, and what stylists see in Salon Settings.
+  (`#moneyDuo`), Finance under them.
+  `tests/settings-layout-ui.test.js`. Still waiting on Luis: whether the
+  fee is required, and what stylists see in Salon Settings.
+
+- **Each stylist's own no-show policy** (Luis via Chief, 2026-12-11:
+  "each stylist should get their own no-show on/off and fee, AND the
+  cancel window and grace period"). `stylists.noshow` (migration 074, also
+  in ensure-schema, `stylist-noshow-schema.js`; 073 is the unmerged
+  owner-stylist-view branch's) holds `{on, windowHours, graceMin,
+  version}`. When the column first appears each active chair is given the
+  salon policy as it stood for it (on only if the salon's was on and
+  covered it), and the salon policy is switched off, so a chair added
+  later starts Off; it runs once, by the column's absence. `policyFor`
+  reads the chair's own first (`chair.own`, from `NOSHOW_CHAIRS_SQL`) and
+  the salon's only for a chair with none (test databases); the login and
+  fee rules are unchanged, and a booking still keeps the policy it agreed
+  to (`agreedFrom`). In the console it is in the person's window, Other,
+  under their fee (`#memberNs`, `setMemberNs`, `paintMemberNs`), saved by
+  `PATCH /api/staff/money {noShow: {stylist, on, windowHours, graceMin}}`
+  (`saveStylistNoShow`, `stylistPolicyPatch`): the owner and admins only;
+  a stylist reads their own (GET's `chairs` is cut to their own chair)
+  until `STYLISTS_SET_OWN_NOSHOW` in config.js is switched on (Chief: build
+  it so self-edit can be turned on later). Switching on needs a login
+  (`NO_LOGIN`) and card charges (`CHARGES_OFF`). The desk's consent line
+  and `policyVersion` (`cofPolicyOf(slug)`), the website's card step and
+  first-available wording (`cardPolicyOf` in services.js: a window only if
+  every covered stylist shares one), the "No-show?" mark (diary.js
+  `noShowAfterBy`) and Home's no-show list (home.js) all read the
+  stylist's own grace and window.
+- **Also works as a stylist** (Chief, 2026-12-11: an option for an Admin,
+  off by default). `staff_users.also_stylist` (074, `NOT NULL DEFAULT
+  false`; backfilled on for an owner or admin who had an active chair, so
+  Dina stays bookable). `syncStylist` (roster.js) gives an Owner or Admin a
+  chair only with it on; switching it off with visits still to come is
+  refused (409 `HAS_APPOINTMENTS`) and saves nothing, so move them first.
+  The switch is at the top of the person's services (`#memberAlsoWrap`,
+  `paintAlsoStylist`), shown for owners and admins (never the agency's
+  own), saved at once through `/api/staff/team` `{action: 'update',
+  alsoStylist}` or `/api/staff/profile {alsoStylist}`, owner and admins
+  only; off hides their services and hours (`#memberWork.not-sty`). A role
+  change and the chair it implies now save in one transaction.
+  `tests/stylist-noshow.integration.test.js`,
+  `tests/noshow-fee-policy-ui.test.js`.
 
 ## Small screens
 
