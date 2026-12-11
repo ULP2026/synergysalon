@@ -18904,11 +18904,16 @@ $('memberForm').onsubmit = async (e) => {
   try {
     const f = new FormData(e.target);
     const el = e.target.elements;
-    const fields = { name: String(f.get('name') || '').trim(), email: f.get('email') };
+    // Name, username and phone are read from their inputs, not FormData: in
+    // somebody else's window they are disabled (Luis's final review), and a
+    // disabled input is left out of FormData, which read as an empty name
+    // and refused every save there with "Type a name at the top." (RJ,
+    // 2026-12-11, Dina's and Sydaria's windows).
+    const fields = { name: String(el.name.value || '').trim(), email: f.get('email') };
     if (!fields.name) { note($('memberNote'), 'Type a name at the top.'); el.name.focus(); return; }
-    const username = String(f.get('username') || '').trim().replace(/^@/, '');
+    const username = String(el.username.value || '').trim().replace(/^@/, '');
     if (username !== memberOrig.username) fields.username = username || null;
-    const phone = usPhone(f.get('phone'));
+    const phone = usPhone(el.phone.value);
     // Required for a stylist (2026-10-28): Karen knows their texts by it. The
     // server refuses too; this just says so before the round trip.
     if (stylistNeedsPhone() && phone.replace(/\D/g, '').length < 10) {
@@ -18953,7 +18958,7 @@ $('memberForm').onsubmit = async (e) => {
     // with no choice made that was a default drawn from the name, and it
     // used to be left unsaved, so the Team list drew another one and the
     // face changed the moment they were added. Saved, it never changes.
-    if (!memberEdit && memberPic === undefined) fields.avatar = charAvatar(f.get('name') || f.get('email') || 'new');
+    if (!memberEdit && memberPic === undefined) fields.avatar = charAvatar(el.name.value || f.get('email') || 'new');
     if (memberEdit && memberEdit.noLogin) {
       await api('/api/staff/team', {
         method: 'POST',
@@ -18968,7 +18973,7 @@ $('memberForm').onsubmit = async (e) => {
         method: 'POST',
         body: JSON.stringify({ action: 'create', ...fields, role: f.get('role') }),
       });
-      showInviteLink(f.get('name'), made.invite);
+      showInviteLink(fields.name, made.invite);
     } else if (memberEdit === 'me') {
       const patch = { ...fields };
       if (f.get('newPassword')) {
