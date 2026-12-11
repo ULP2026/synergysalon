@@ -207,6 +207,34 @@ test('the owner reads the week, fixes and adds entries with a reason, and every 
   }
 });
 
+test('a forgotten clock-out closed the next morning is recorded as it is, and marked for the owner', { skip }, async () => {
+  await ensureSchema();
+  const db = pool();
+  await cleanup(db);
+  try {
+    const { t, add } = await makeSalon(db);
+    const owner = await add('zz-owner@example.com', 'ZZ Owner', 'owner');
+    const desk = await add('zz-desk@example.com', 'ZZ Desk', 'front_desk', true);
+    const yesterday = DateTime.now().setZone(ET).minus({ days: 1 }).toISODate();
+    await entry(db, t, desk, `${yesterday}T09:00`, null);
+    const cd = await sessionFor(desk);
+    let r = await clk(cd, 'GET');
+    assert.equal(r.body.open.stale, true);
+    // Tomorrow morning: Clock in is refused while yesterday is open; clocking out closes it.
+    assert.equal((await clk(cd, 'POST', { action: 'in' })).body.code, 'ALREADY_IN');
+    assert.equal((await clk(cd, 'POST', { action: 'out' })).status, 200);
+    assert.equal((await clk(cd, 'POST', { action: 'in' })).status, 200);
+    r = await clk(await sessionFor(owner), 'GET', null, `/api/staff/clock?team=1&week=${yesterday}`);
+    const e = r.body.people.find((p) => p.staffUserId === desk.id).entries.find((x) => x.day === yesterday);
+    assert.equal(e.overnight, true);
+    assert.ok(e.minutes >= 15 * 60);
+    r = await clk(await sessionFor(owner), 'GET', null, `/api/staff/clock?team=1&week=${yesterday}&csv=1`);
+    assert.match(r.body, /Ran past midnight/);
+  } finally {
+    await cleanup(db);
+  }
+});
+
 test('a removed person keeps their hours under their stored name', { skip }, async () => {
   await ensureSchema();
   const db = pool();

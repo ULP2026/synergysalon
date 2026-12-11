@@ -54,3 +54,12 @@ test('every new phrase has its Spanish', () => {
     assert.ok(es.includes(`'${p}':`), p);
   }
 });
+
+test('only a forgotten clock-out is amber; clocking it out says how long it records', () => {
+  const row = between('function tcEntryRow(e', '\n}\n');
+  assert.match(row, /e\.stale/);
+  assert.match(row, /e\.overnight/);
+  const click = between("$('clockBtn').addEventListener('click'", "btn.disabled = true;");
+  assert.match(click, /stale/);
+  assert.match(click, /tell the owner/);
+});

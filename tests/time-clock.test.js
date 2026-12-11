@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { DateTime } from 'luxon';
 
 import {
-  csvFor, entryMinutes, fmtMinutes, localToInstant, summarize, weekOf,
+  crossesDay, csvFor, entryMinutes, fmtMinutes, localToInstant, summarize, weekOf,
 } from '../api/_lib/time-clock.js';
 import { TIME_CLOCK_SCHEMA } from '../api/_lib/time-clock-schema.js';
 
@@ -63,10 +63,10 @@ test('the CSV lists every entry, open ones as OPEN, a total per person, and defu
     { name: '=cmd', entries: [{ startedAt: '2026-12-10T14:00:00Z', endedAt: '2026-12-10T15:00:00Z' }] },
   ], ET);
   const lines = csv.trim().split('\n');
-  assert.equal(lines[0], 'Person,Date,In,Out,Minutes,Hours,Fixed');
-  assert.equal(lines[1], 'ZZ Front Desk,2026-12-08,9:00 AM,5:30 PM,510,8.50,Forgot to clock out');
-  assert.equal(lines[2], 'ZZ Front Desk,2026-12-09,9:00 AM,OPEN,,,');
-  assert.equal(lines[3], 'ZZ Front Desk,Total,,,510,8.50,');
+  assert.equal(lines[0], 'Person,Date,In,Out,Minutes,Hours,Fixed,Check');
+  assert.equal(lines[1], 'ZZ Front Desk,2026-12-08,9:00 AM,5:30 PM,510,8.50,Forgot to clock out,');
+  assert.equal(lines[2], 'ZZ Front Desk,2026-12-09,9:00 AM,OPEN,,,,');
+  assert.equal(lines[3], 'ZZ Front Desk,Total,,,510,8.50,,');
   assert.ok(csv.includes("'=cmd"));
 });
 
@@ -86,4 +86,21 @@ test('075 runs with ensure-schema, and the open-entry rule is the database\'s', 
   assert.doesNotMatch(all, /REFERENCES staff_users/);
   const mig = readFileSync(new URL('../db/migrations/075-time-clock.sql', import.meta.url), 'utf8');
   for (const sql of TIME_CLOCK_SCHEMA) assert.ok(mig.replace(/\r\n/g, '\n').includes(sql), sql.split('\n')[0]);
+});
+
+test('a shift that ends on a later day than it started is marked for a check, until it is fixed', () => {
+  // A forgotten clock-out closed the next morning: recorded as it is, but marked.
+  assert.equal(crossesDay('2026-12-08T14:00:00Z', '2026-12-09T14:05:00Z', ET), true);
+  assert.equal(crossesDay('2026-12-08T14:00:00Z', '2026-12-08T22:00:00Z', ET), false);
+  // Still open from an earlier day (now is the next day).
+  const now = DateTime.fromISO('2026-12-09T09:00', { zone: ET });
+  assert.equal(crossesDay('2026-12-08T14:00:00Z', null, ET, now), true);
+  assert.equal(crossesDay('2026-12-09T13:00:00Z', null, ET, now), false);
+  const csv = csvFor([{ name: 'ZZ Desk', entries: [
+    { startedAt: '2026-12-08T14:00:00Z', endedAt: '2026-12-09T14:05:00Z' },
+    { startedAt: '2026-12-10T14:00:00Z', endedAt: '2026-12-11T06:00:00Z', lastReason: 'Late event' },
+  ] }], ET);
+  const lines = csv.trim().split('\n');
+  assert.ok(lines[1].endsWith(',Ran past midnight'), lines[1]);
+  assert.ok(lines[2].endsWith(',Late event,'), lines[2]);
 });

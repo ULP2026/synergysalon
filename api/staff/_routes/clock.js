@@ -29,7 +29,7 @@ import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { HttpError, handler, json, readJson, requireString } from '../../_lib/http.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import {
-  csvFor, dayOf, entryMinutes, localToInstant, summarize, weekOf,
+  crossesDay, csvFor, dayOf, entryMinutes, localToInstant, summarize, weekOf,
 } from '../../_lib/time-clock.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,6 +42,10 @@ function shape(r, zone) {
     minutes: entryMinutes(r.started_at, r.ended_at),
     day: dayOf(r.started_at, zone),
     source: r.source,
+    // A closed entry that ends on a later day (a likely forgotten
+    // clock-out), and an open one from an earlier day: shown, never changed.
+    overnight: Boolean(r.ended_at) && crossesDay(r.started_at, r.ended_at, zone),
+    stale: !r.ended_at && crossesDay(r.started_at, null, zone),
     ...(r.fixed !== undefined ? { fixed: Boolean(r.fixed) } : {}),
   };
 }
@@ -55,10 +59,14 @@ async function clockOn(user) {
   return Boolean(rows[0]?.on);
 }
 
-async function openOf(userId) {
+async function openOf(userId, zone) {
   const { rows } = await query(
     'SELECT id, started_at FROM time_entries WHERE staff_user_id = $1::uuid AND ended_at IS NULL', [userId]);
-  return rows[0] ? { id: rows[0].id, startedAt: rows[0].started_at } : null;
+  return rows[0] ? {
+    id: rows[0].id, startedAt: rows[0].started_at,
+    // Open since an earlier day: a forgotten clock-out.
+    stale: crossesDay(rows[0].started_at, null, zone),
+  } : null;
 }
 
 async function ownWeek(user, tenant, url) {
@@ -74,7 +82,7 @@ async function ownWeek(user, tenant, url) {
   const entries = rows.map((r) => shape(r, zone));
   return {
     enabled: await clockOn(user),
-    open: await openOf(user.id),
+    open: await openOf(user.id, zone),
     week: { key: w.key, from: w.from.toISO(), to: w.to.toISO(), entries, totalMin: summarize(entries, zone).totalMin },
   };
 }
@@ -204,10 +212,10 @@ export default handler({
       } catch (err) {
         if (err?.code !== UNIQUE_VIOLATION) throw err;
         const e = new HttpError(409, 'You are already clocked in.', 'ALREADY_IN');
-        e.extra = { open: await openOf(user.id) };
+        e.extra = { open: await openOf(user.id, tenant.timezone) };
         throw e;
       }
-      return json(res, 200, { ok: true, open: await openOf(user.id) });
+      return json(res, 200, { ok: true, open: await openOf(user.id, tenant.timezone) });
     }
 
     if (body.action === 'out') {

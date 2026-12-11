@@ -35,6 +35,17 @@ export function dayOf(startedAt, zone) {
   return DateTime.fromJSDate(asDate(startedAt), { zone }).toISODate();
 }
 
+/**
+ * Whether an entry ends on a later salon day than it started, or, still
+ * open, started before today. Nobody's shift here runs past midnight, so
+ * this is how a forgotten clock-out shows: it is recorded exactly as it
+ * is (RJ: "just record"), and marked for the owner to look at.
+ */
+export function crossesDay(startedAt, endedAt, zone, now = DateTime.now()) {
+  const end = endedAt ? dayOf(endedAt, zone) : now.setZone(zone).toISODate();
+  return dayOf(startedAt, zone) !== end;
+}
+
 /** Totals per day and for the whole list, from closed entries only. */
 export function summarize(entries, zone) {
   const days = {};
@@ -78,20 +89,25 @@ function cell(v) {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** The CSV for payroll: every entry, then a total per person. */
+/**
+ * The CSV for payroll: every entry, then a total per person. Check says
+ * "Ran past midnight" for a closed entry nobody has fixed that ends on a
+ * later day than it started (a likely forgotten clock-out).
+ */
 export function csvFor(people, zone) {
-  const rows = [['Person', 'Date', 'In', 'Out', 'Minutes', 'Hours', 'Fixed']];
+  const rows = [['Person', 'Date', 'In', 'Out', 'Minutes', 'Hours', 'Fixed', 'Check']];
   for (const p of people) {
     const sorted = [...(p.entries || [])].sort((a, b) => asDate(a.startedAt) - asDate(b.startedAt));
     for (const e of sorted) {
       const min = entryMinutes(e.startedAt, e.endedAt);
       rows.push([p.name, dayOf(e.startedAt, zone), clock(e.startedAt, zone),
         e.endedAt ? clock(e.endedAt, zone) : 'OPEN',
-        min === null ? '' : min, min === null ? '' : hours(min), e.lastReason || '']);
+        min === null ? '' : min, min === null ? '' : hours(min), e.lastReason || '',
+        e.endedAt && !e.lastReason && crossesDay(e.startedAt, e.endedAt, zone) ? 'Ran past midnight' : '']);
     }
     if (sorted.length) {
       const { totalMin } = summarize(sorted, zone);
-      rows.push([p.name, 'Total', '', '', totalMin, hours(totalMin), '']);
+      rows.push([p.name, 'Total', '', '', totalMin, hours(totalMin), '', '']);
     }
   }
   return `${rows.map((r) => r.map(cell).join(',')).join('\n')}\n`;

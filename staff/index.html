@@ -6390,7 +6390,7 @@ const I18N_ES = {
   'Clock in': 'Marcar entrada', 'Clock out': 'Marcar salida', 'Time clock': 'Reloj de asistencia', 'My hours': 'Mis horas',
   'Uses the time clock': 'Usa el reloj de asistencia', 'Add missed entry': 'Agregar registro olvidado',
   'Download week (CSV)': 'Descargar semana (CSV)', 'Still clocked in': 'Sigue con entrada marcada', 'Fix': 'Corregir',
-  'Reason': 'Motivo', 'Person': 'Persona', 'In': 'Entrada', 'Out': 'Salida', 'Added': 'Agregado', 'Fixed': 'Corregido',
+  'Reason': 'Motivo', 'Person': 'Persona', 'On the clock': 'Trabajando', 'Ran past midnight': 'Pasó de medianoche', 'Check': 'Revisar', 'In': 'Entrada', 'Out': 'Salida', 'Added': 'Agregado', 'Fixed': 'Corregido',
   'Clocked in.': 'Entrada marcada.', 'Clocked out.': 'Salida marcada.', 'No hours this week.': 'Sin horas esta semana.',
   'Off: no Clock in button.': 'Apagado: sin botón de Marcar entrada.', 'On: they see Clock in at the top.': 'Encendido: ven Marcar entrada arriba.',
   'Saved, with your reason.': 'Guardado, con tu motivo.', 'Choose a person': 'Elige una persona',
@@ -17680,6 +17680,12 @@ $('clockBtn').addEventListener('click', async () => {
   if (clockState?.open) {
     $('clockDlgSub').textContent = `In since ${tcTime(clockState.open.startedAt)}`;
     $('clockDlgQ').textContent = `Clock out at ${tcTime(new Date().toISOString())}?`;
+    // Open since an earlier day: say what this records, so a forgotten
+    // clock-out is not quietly kept as a 24-hour shift.
+    if (clockState.open.stale) {
+      const min = Math.max(0, Math.floor((Date.now() - new Date(clockState.open.startedAt).getTime()) / 60000));
+      $('clockDlgQ').textContent += ` This records ${tcLen(min)} since ${tcDayLabel(clockState.open.startedAt)}. If you forgot to clock out, tell the owner so they can fix it.`;
+    }
     $('clockDlg').showModal();
     return;
   }
@@ -17710,8 +17716,12 @@ for (const id of ['clockDlg', 'tcFixDlg']) {
 
 function tcEntryRow(e, { fix = false } = {}) {
   const out = e.endedAt ? tcTime(e.endedAt) : '';
-  const len = e.minutes === null ? '<span class="tc-tag open">Still clocked in</span>' : `<b>${tcLen(e.minutes)}</b>`;
+  // Amber only for what needs a look: still open from an earlier day, or
+  // closed on a later day than it started and not fixed yet.
+  const len = e.minutes !== null ? `<b>${tcLen(e.minutes)}</b>`
+    : (e.stale ? '<span class="tc-tag open">Still clocked in</span>' : '<span class="tc-tag">On the clock</span>');
   const tags = [e.source === 'owner' ? '<span class="tc-tag">Added</span>' : '',
+    e.overnight && !(e.fixed || e.history?.length) ? '<span class="tc-tag open">Ran past midnight</span>' : '',
     (e.fixed || e.history?.length) ? '<span class="tc-tag">Fixed</span>' : ''].join(' ');
   return `<div class="tc-row"><span>${esc(tcDayLabel(e.startedAt))}</span>
     <span>${esc(tcTime(e.startedAt))} – ${esc(out || '…')} ${tags}</span>${len}
@@ -17747,9 +17757,11 @@ async function loadTimeClock(week) {
   $('tcCsv').href = `/api/staff/clock?team=1&week=${encodeURIComponent(tcWeekKey)}&csv=1`;
   $('tcOpenWarn').hidden = !tcData.people.some((p) => p.openCount);
   $('tcList').innerHTML = tcData.people.length ? tcData.people.map((p) => `
-    <details class="tc-person"${p.openCount ? ' open' : ''}>
+    <details class="tc-person"${p.entries.some((e) => e.stale || (e.overnight && !e.history?.length)) ? ' open' : ''}>
       <summary><span class="grow"><b>${esc(p.name)}</b>${p.onTeam ? '' : ' <small class="muted">· no longer on the team</small>'}
-        ${p.openCount ? ' <span class="tc-tag open">Still clocked in</span>' : ''}</span>
+        ${p.entries.some((e) => e.stale) ? ' <span class="tc-tag open">Still clocked in</span>'
+          : (p.entries.some((e) => e.overnight && !e.history?.length) ? ' <span class="tc-tag open">Check</span>'
+            : (p.openCount ? ' <span class="tc-tag">On the clock</span>' : ''))}</span>
         <span class="tc-total">${tcLen(p.totalMin)}</span></summary>
       ${p.entries.length ? p.entries.map((e) => tcEntryRow(e, { fix: true })).join('') : '<p class="tc-empty">No hours this week.</p>'}
     </details>`).join('') : '<p class="tc-empty">Nobody uses the time clock yet. Switch it on in a person’s window.</p>';
