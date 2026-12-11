@@ -32,6 +32,7 @@ import {
   HttpError, handler, json, optionalPhone, readJson, requireId, requireString,
 } from '../../_lib/http.js';
 import { tenantForUser } from '../../_lib/tenant.js';
+import { typedTiming } from './availability.js';
 
 export default handler({
   async POST(req, res) {
@@ -109,6 +110,8 @@ export default handler({
         contactId,
         minLeadMin: 0,
         holdMin: HOLD_MIN.staff,
+        // Initial, Process and Complete typed in Book Appointment, if any.
+        timing: typedTiming(body.timing || {}),
       });
 
       // Held: the stylist booked is one the policy covers. Refusing here

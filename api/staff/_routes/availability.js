@@ -19,6 +19,16 @@ import { availableSlots } from '../../_lib/availability.js';
 import { pool } from '../../_lib/db.js';
 import { HttpError, handler, json, requireDate, requireId } from '../../_lib/http.js';
 import { tenantForUser } from '../../_lib/tenant.js';
+import { deskTiming } from '../../_lib/timing.js';
+
+/** The desk's Initial, Process and Complete (2026-12-11), or null; a slip is a 400. */
+export function typedTiming(src) {
+  try {
+    return deskTiming(src);
+  } catch (err) {
+    throw new HttpError(400, err.message, 'BAD_TIMING');
+  }
+}
 
 export default handler({
   async GET(req, res) {
@@ -40,15 +50,23 @@ export default handler({
       .split(',').map((x) => x.trim()).filter(Boolean).slice(0, 5)
       .map((x) => requireId(x, 'Service'));
 
+    // Typed minutes (Book Appointment's Initial, Process, Complete).
+    const timing = typedTiming({
+      initial: url.searchParams.get('initial'), process: url.searchParams.get('process'), complete: url.searchParams.get('complete'),
+    });
+
     const client = await pool().connect();
     try {
       const { service, visit, stylists, days, open } = await availableSlots(client, tenant, {
-        serviceSlug, stylistSlug, fromDate: date, toDate: to, minLeadMin: 0, extraServiceSlugs,
+        serviceSlug, stylistSlug, fromDate: date, toDate: to, minLeadMin: 0, extraServiceSlugs, timing,
       });
       return json(res, 200, {
         timezone: tenant.timezone,
         // The visit as the stylist would do it (timing.js), not the table's estimate.
         service: { slug: service.slug, name: service.name, durationMin: visit.durationMin },
+        // Its processing breaks too, so Book Appointment can fill in Initial,
+        // Process and Complete as that stylist would do it.
+        breaks: visit.breaks || [],
         stylists: stylists.map(({ slug, name }) => ({ slug, name })),
         // Each date's working day in minutes, [start, finish]: the time list
         // shows every time in it, the ones not free greyed out.

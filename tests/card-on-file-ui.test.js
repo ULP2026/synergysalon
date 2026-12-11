@@ -108,7 +108,7 @@ test('stylist pay: two-decimal percentages, rent by amount, period and start, ne
 });
 
 test('the client step offers the card on file with its confirm tick, or a card link', () => {
-  const pane = html.slice(html.indexOf('<section class="bw-pane" data-step="client"'), html.indexOf('</section>', html.indexOf('id="bookCof"')));
+  const pane = html.slice(html.indexOf('<section class="ba-pane" data-ba-pane="appt"'), html.indexOf('</section>', html.indexOf('id="bookCof"')));
   assert.ok(pane.includes('id="bookCof"'));
   assert.ok(pane.includes('id="bookCofOkText"'));
   // The tick names the card, the fee and the window from the policy that

@@ -297,3 +297,33 @@ export function lunchGap(windows, taken, len) {
   }
   return null;
 }
+
+/**
+ * Initial, Process and Complete as typed in the desk's Book Appointment
+ * window (RJ, 2026-12-11, from Envision): the visit's working minutes,
+ * then the processing break (the stylist free), then the minutes to
+ * finish. Returns { durationMin, breaks } for availableSlots' `timing`, or
+ * null when nothing was typed, so the stylist's own figures apply as
+ * before. A mistake is an Error whose message is shown to the desk.
+ */
+export function deskTiming({ initial, process, complete } = {}) {
+  const empty = (v) => v == null || String(v).trim() === '';
+  if (empty(initial) && empty(process) && empty(complete)) return null;
+  const num = (v, name, min) => {
+    const n = empty(v) ? 0 : Number(v);
+    if (!Number.isInteger(n) || n < min) {
+      const e = new Error(min ? `${name} must be at least ${min} minutes.` : `${name} must be whole minutes, 0 or more.`);
+      e.status = 400; e.code = 'BAD_TIMING';
+      throw e;
+    }
+    return n;
+  };
+  const ini = num(initial, 'Initial', 5);
+  const pro = num(process, 'Process', 0);
+  const com = num(complete, 'Complete', 0);
+  const bad = (msg) => { const e = new Error(msg); e.status = 400; e.code = 'BAD_TIMING'; throw e; };
+  if (pro > 0 && com < 5) bad('Complete needs at least 5 minutes after the processing time.');
+  const durationMin = ini + pro + com;
+  if (durationMin > 720) bad('A visit can be 12 hours at most.');
+  return { durationMin, breaks: pro > 0 ? [[ini, pro]] : [] };
+}

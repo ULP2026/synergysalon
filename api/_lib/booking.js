@@ -182,7 +182,7 @@ async function contactFor(client, tenant, { contactId, guestName, guestEmail, gu
 export async function createBooking(client, tenant, {
   serviceSlug, stylistSlug, start, guestName, guestEmail = '', guestPhone = '',
   notes = '', channel = 'online', bookedBy = null, contactId = null, minLeadMin,
-  extraServiceSlugs = [], via = null, holdMin = null,
+  extraServiceSlugs = [], via = null, holdMin = null, timing = null,
 }) {
   const startsAt = DateTime.fromISO(start, { setZone: true }).setZone(tenant.timezone);
   if (!startsAt.isValid) throw new HttpError(400, 'That appointment time is not valid.');
@@ -197,6 +197,8 @@ export async function createBooking(client, tenant, {
     fromDate: startsAt.toISODate(),
     toDate: startsAt.toISODate(),
     minLeadMin,
+    // The desk's typed Initial, Process and Complete, if any (deskTiming).
+    timing,
     // The salon's own hours, for guests and staff alike.
     centro: false,   // our own hours, not a third party's
   });

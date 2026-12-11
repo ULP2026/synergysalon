@@ -2904,6 +2904,39 @@
   @media (max-width: 520px) { .bw-kinds .bw-opt { min-height: 96px; } .bw-kinds .bw-opt b { font-size: 1.2rem; } }
   @media (prefers-reduced-motion: reduce) { .bw-pane.fwd, .bw-pane.bwd { animation: none; } .bw-bar span { transition: none; } }
 
+  /* Book Appointment (2026-12-11): one page, Envision's layout. */
+  dialog.bw.ba { max-width: 820px; }
+  .ba .bw-head h2 { margin: 0; }
+  .ba-tabs { display: flex; gap: 2px; margin: 10px -4px 0; overflow-x: auto; }
+  .ba-tabs button { border: 0; background: none; padding: 9px 12px 10px; font: inherit; font-size: var(--fs-sm); font-weight: 600;
+                    color: var(--muted); border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+  .ba-tabs button.on { color: var(--indigo); border-bottom-color: var(--periwinkle); }
+  .ba-tabs button:disabled { opacity: .45; cursor: default; }
+  .ba-tabs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
+  .ba-grid { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 22px; align-items: start; }
+  .ba-form { display: grid; gap: 12px; min-width: 0; }
+  .ba-form label { margin: 0; }
+  .ba-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ba-form .tk-lines:empty { display: none; }
+  .ba-mins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 12px;
+             border: 1px solid var(--hair); border-radius: 14px; background: var(--raise); }
+  .ba-mins-note { grid-column: 1 / -1; margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+  .ba-price { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+  .ba-price b { color: var(--ink); font-size: 1rem; }
+  .ba-side { display: grid; gap: 10px; position: sticky; top: 0; }
+  .ba-side .btn { justify-content: center; width: 100%; }
+  .ba-by { margin: 6px 0 0; display: grid; gap: 2px; font-size: var(--fs-sm); }
+  .ba-by small { color: var(--muted); }
+  .ba-notes { margin: 0; white-space: pre-line; font-size: var(--fs-sm); }
+  [data-ba-pane="appts"] .px-appts li { flex-wrap: wrap; }
+  @media (max-width: 680px) {
+    .ba-grid { grid-template-columns: 1fr; }
+    .ba-side { position: static; grid-template-columns: 1fr 1fr; }
+    .ba-side #bookSubmit { grid-column: 1 / -1; }
+    .ba-by { grid-column: 1 / -1; }
+  }
+  @media (max-width: 420px) { .ba-two { grid-template-columns: 1fr; } }
+
   /* The team modal: RocketOS's Dialog, in Synergy's colours. */
   dialog.member { max-width: 560px; padding: 0; overflow: hidden; }
   .md-head { display: flex; align-items: center; gap: 16px; padding: 22px 24px 18px;
@@ -5392,103 +5425,92 @@
      for as many as the visit has, the day and time for the whole visit, and
      last the client, found from the third letter of their name. A stylist
      or kind moves on by itself; Back keeps every answer. -->
-<dialog id="bookDlg" class="bw" aria-labelledby="bookTitle">
+<dialog id="bookDlg" class="bw ba" aria-labelledby="bookTitle">
+  <!-- Book Appointment (RJ, 2026-12-11, from Envision's Book Appointment):
+       one window in place of the five steps. Appointment holds the booking;
+       Appointments, History and Notes are the picked client's, read only. -->
   <form method="dialog" id="bookForm" novalidate>
     <header class="bw-head">
       <div class="bw-top">
-        <button type="button" class="bw-back" id="bookBack"><svg class="ic"><use href="#i-left"/></svg>Back</button>
-        <span class="bw-count" id="bookCount">Step 1 of 5</span>
+        <h2 id="bookTitle">Book Appointment</h2>
         <div class="bw-top-r">
           <button type="button" class="btn sm karen-cta" id="bookKarenBtn" title="Karen asks what is missing, one step at a time, and books it">
             <span class="kc-pic" aria-hidden="true"><img id="bookKarenPic" alt=""><i></i></span><span>Help me book</span></button>
           <button type="button" class="bw-x" data-book-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
         </div>
       </div>
-      <h2 id="bookTitle">New appointment</h2>
-      <div class="bw-bar" aria-hidden="true"><span id="bookBar"></span></div>
+      <div class="ba-tabs" role="tablist" aria-label="Book Appointment">
+        <button type="button" role="tab" class="on" data-ba-tab="appt" aria-selected="true">Appointment</button>
+        <button type="button" role="tab" data-ba-tab="appts" aria-selected="false" disabled>Appointments</button>
+        <button type="button" role="tab" data-ba-tab="history" aria-selected="false" disabled>History</button>
+        <button type="button" role="tab" data-ba-tab="notes" aria-selected="false" disabled>Notes</button>
+      </div>
     </header>
     <div class="bw-body">
       <div id="bookNote" class="note bad hidden"></div>
 
-      <section class="bw-pane" data-step="stylist">
-        <h3 class="bw-q">Who is the stylist?</h3>
-        <div class="bw-people" id="bookStylists"></div>
-      </section>
-
-      <section class="bw-pane" data-step="kind" hidden>
-        <h3 class="bw-q" id="bookKindQ">What type of service?</h3>
-        <p class="bw-have" id="bookKindHave"></p>
-        <div class="bw-kinds" id="bookKinds"></div>
-      </section>
-
-      <section class="bw-pane" data-step="service" hidden>
-        <h3 class="bw-q" id="bookServiceQ">Which service?</h3>
-        <div class="bw-list" id="bookServices"></div>
-        <div class="bw-visit" id="bookVisit" hidden>
-          <h4 class="bw-sub">This visit</h4>
-          <div class="tk-lines" id="bookLines"></div>
-          <div class="tk-total" id="bookTotal"></div>
-          <button type="button" class="tk-add" id="bookAdd"><svg class="ic"><use href="#i-plus"/></svg>Add another service</button>
-        </div>
-      </section>
-
-      <section class="bw-pane" data-step="when" hidden>
-        <h3 class="bw-q">When?</h3>
-        <p class="bw-have" id="bookWhenHint"></p>
-        <!-- Two columns from 720px (asked for 2026-10-23): the month on the
-             left, days with nothing free greyed out; the day's times on the
-             right, scrolling within the calendar's height. -->
-        <div class="bw-when">
-          <div class="bw-cal" id="bookCal"></div>
-          <div class="bw-when-r">
-            <h4 class="bw-sub" id="bookTimesHead"></h4>
-            <div class="bw-times" id="bookTimes"></div>
+      <section class="ba-pane" data-ba-pane="appt" role="tabpanel">
+        <div class="ba-grid">
+          <div class="ba-form">
+            <div class="ba-two">
+              <label><span>Date</span><input type="date" id="bookDate"></label>
+              <label><span>Time</span><select id="bookTime"><option value="">Pick a service first</option></select></label>
+            </div>
+            <label><span>Stylist</span><select id="bookStylist"><option value="any">First available</option></select></label>
+            <div class="tk-search">
+              <label><span>Client</span>
+                <input id="bookName" autocomplete="off" placeholder="Type 3 letters to find a client, or a new name" role="combobox"
+                  aria-autocomplete="list" aria-controls="bookSugg" aria-expanded="false"></label>
+              <div class="tk-sugg" id="bookSugg" role="listbox" hidden></div>
+            </div>
+            <p class="tk-linked hidden" id="bookLinked"></p>
+            <div class="ba-two">
+              <label><span>Phone</span><input id="bookPhone" type="tel" autocomplete="off"></label>
+              <label><span>Email</span><input type="email" id="bookEmail" autocomplete="off"></label>
+            </div>
+            <label><span>Service</span><select id="bookSvcSel"></select></label>
+            <div class="tk-lines" id="bookLines"></div>
+            <fieldset class="ba-mins">
+              <legend class="sr">Minutes</legend>
+              <label><span>Initial</span><input type="number" id="bookIni" min="5" max="720" step="5" inputmode="numeric"></label>
+              <label><span>Process</span><input type="number" id="bookProc" min="0" max="480" step="5" inputmode="numeric"></label>
+              <label><span>Complete</span><input type="number" id="bookComp" min="0" max="480" step="5" inputmode="numeric"></label>
+              <p class="ba-mins-note" id="bookMinsNote"></p>
+            </fieldset>
+            <label><span>Appt note</span><textarea id="bookNotes" rows="2" placeholder="Optional"></textarea></label>
+            <p class="ba-price"><span>Service price</span><b id="bookPrice">TBD</b></p>
+            <!-- Card on file (2026-11-25): a stylist the no-show policy covers
+                 needs a card on the booking, or nothing is booked (book.js).
+                 Shown by paintBookCof() only for such a stylist (or when the
+                 server says so). The card on file is offered only when the
+                 server says it can be reused, and only once the client has
+                 read its last 4 back; otherwise a card link holds the time. -->
+            <div class="bk-cof hidden" id="bookCof" role="group" aria-labelledby="bookCofH">
+              <p class="bk-cof-h" id="bookCofH"><svg class="ic" aria-hidden="true"><use href="#i-card"/></svg><b>Card on file</b></p>
+              <p class="bk-cof-why" id="bookCofWhy"></p>
+              <div class="bk-cof-opt hidden" id="bookCofSavedOpt">
+                <label class="cof-radio"><input type="radio" name="bookCofWay" value="saved" id="bookCofSaved"><b id="bookCofCard"></b></label>
+                <label class="cof-tick"><input type="checkbox" id="bookCofOk"><span id="bookCofOkText">Client confirmed the card and the no-show fee</span></label>
+              </div>
+              <p class="bk-cof-none hidden" id="bookCofNone"></p>
+              <div class="bk-cof-opt" id="bookCofLinkOpt">
+                <label class="cof-radio"><input type="radio" name="bookCofWay" value="link" id="bookCofLink"><b>Send card link</b></label>
+                <small class="bk-cof-sub">The time is held until they save a card. If they don’t, it goes back on the book.</small>
+              </div>
+            </div>
           </div>
+          <aside class="ba-side">
+            <button type="button" class="btn" id="bookSubmit"><svg class="ic"><use href="#i-check"/></svg>Book Appointment</button>
+            <button type="button" class="btn quiet" id="bookMore"><svg class="ic"><use href="#i-plus"/></svg>Book &amp; Continue</button>
+            <button type="button" class="btn quiet" data-book-close><svg class="ic"><use href="#i-x"/></svg>Close</button>
+            <p class="ba-by"><small>Booked by</small><b id="bookBy"></b></p>
+          </aside>
         </div>
       </section>
-
-      <section class="bw-pane" data-step="client" hidden>
-        <h3 class="bw-q">Who is the client?</h3>
-        <div class="bw-sum" id="bookSummary"></div>
-        <div class="tk-search">
-          <label><span>Name</span>
-            <input id="bookName" autocomplete="off" placeholder="Type 3 letters to find a client" role="combobox"
-              aria-autocomplete="list" aria-controls="bookSugg" aria-expanded="false"></label>
-          <div class="tk-sugg" id="bookSugg" role="listbox" hidden></div>
-        </div>
-        <p class="tk-linked hidden" id="bookLinked"></p>
-        <div class="two">
-          <label><span>Phone</span><input id="bookPhone" type="tel" autocomplete="off"></label>
-          <label><span>Email</span><input type="email" id="bookEmail" autocomplete="off"></label>
-        </div>
-        <label><span>Notes</span><textarea id="bookNotes" rows="2" placeholder="Optional"></textarea></label>
-        <!-- Card on file (2026-11-25): a stylist the no-show policy covers
-             needs a card on the booking, or nothing is booked (book.js).
-             Shown by paintBookCof() only for such a stylist (or when the
-             server says so). The card on file is offered only when the
-             server says it can be reused, and only once the client has
-             read its last 4 back; otherwise a card link holds the time. -->
-        <div class="bk-cof hidden" id="bookCof" role="group" aria-labelledby="bookCofH">
-          <p class="bk-cof-h" id="bookCofH"><svg class="ic" aria-hidden="true"><use href="#i-card"/></svg><b>Card on file</b></p>
-          <p class="bk-cof-why" id="bookCofWhy"></p>
-          <div class="bk-cof-opt hidden" id="bookCofSavedOpt">
-            <label class="cof-radio"><input type="radio" name="bookCofWay" value="saved" id="bookCofSaved"><b id="bookCofCard"></b></label>
-            <label class="cof-tick"><input type="checkbox" id="bookCofOk"><span id="bookCofOkText">Client confirmed the card and the no-show fee</span></label>
-          </div>
-          <p class="bk-cof-none hidden" id="bookCofNone"></p>
-          <div class="bk-cof-opt" id="bookCofLinkOpt">
-            <label class="cof-radio"><input type="radio" name="bookCofWay" value="link" id="bookCofLink"><b>Send card link</b></label>
-            <small class="bk-cof-sub">The time is held until they save a card. If they don’t, it goes back on the book.</small>
-          </div>
-        </div>
-      </section>
+      <section class="ba-pane" data-ba-pane="appts" role="tabpanel" hidden><div id="bookCli-appts"></div></section>
+      <section class="ba-pane" data-ba-pane="history" role="tabpanel" hidden><div id="bookCli-history"></div></section>
+      <section class="ba-pane" data-ba-pane="notes" role="tabpanel" hidden><div id="bookCli-notes"></div></section>
     </div>
-    <input type="hidden" id="bookStylist" value="any"><input type="hidden" id="bookDate"><input type="hidden" id="bookTime">
-    <footer class="bw-foot">
-      <button type="button" class="btn quiet" data-book-close>Cancel</button>
-      <button type="button" class="btn" id="bookNext">Next</button>
-      <button class="btn hidden" id="bookSubmit" value="book">Book appointment</button>
-    </footer>
   </form>
 </dialog>
 
@@ -6429,6 +6451,16 @@ const ic = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/
 const LANG = (() => { try { return localStorage.getItem('ss-lang') === 'es' ? 'es' : 'en'; } catch { return 'en'; } })();
 const LOCALE = LANG === 'es' ? 'es-US' : 'en-US';
 const I18N_ES = {
+  // Book Appointment (2026-12-11)
+  'Book Appointment': 'Reservar cita', 'Appointment': 'Cita', 'Initial': 'Inicio', 'Process': 'Proceso', 'Complete': 'Final',
+  'Appt note': 'Nota de la cita', 'Service price': 'Precio del servicio', 'TBD': 'Por definir', 'Book & Continue': 'Reservar y seguir',
+  'Booked by': 'Reservada por', 'First available': 'El primero disponible', 'Pick a service first': 'Elige primero un servicio',
+  'Finding free times…': 'Buscando horas libres…', 'Choose a time': 'Elige una hora', 'That day has passed': 'Ese día ya pasó',
+  'Nothing free that day': 'No hay horas libres ese día', 'Not working that day': 'No trabaja ese día', 'Could not load times': 'No se pudieron cargar las horas',
+  'Choose a service…': 'Elige un servicio…', 'Add another service…': 'Agrega otro servicio…', 'Nothing else goes with this visit': 'Nada más va con esta visita',
+  'This stylist has no services on': 'Este estilista no tiene servicios activos', 'Pick a client first': 'Elige primero un cliente',
+  'Could not load this client.': 'No se pudo cargar este cliente.', 'Use the stylist’s times': 'Usar los tiempos del estilista',
+  'Type 3 letters to find a client, or a new name': 'Escribe 3 letras para buscar un cliente, o un nombre nuevo',
   // The client's History (2026-12-11)
   'History': 'Historial', 'Date': 'Fecha', 'Show less': 'Mostrar menos', 'No services yet.': 'Aún no hay servicios.',
   // The time clock (2026-12-11)
@@ -6877,6 +6909,8 @@ const I18N_ES_RX = [
   [/^(\d+) appointments? this month$/, '$1 citas este mes'],
   [/^Past appointments \((\d+)\)$/, 'Citas pasadas ($1)'],
   [/^Show all \((\d+)\)$/, 'Mostrar todo ($1)'],
+  [/^(.+) in all, typed for this booking\.$/, '$1 en total, escritos para esta reserva.'],
+  [/^(.+) in all, as (this|the) stylist does it\.$/, (m, t, w) => `${t} en total, como lo hace ${w === 'this' ? 'este' : 'el'} estilista.`],
   // New bookings on Home (2026-11-11).
   [/^No new bookings (today|this week|this month) yet\.$/, (m, p) => `Aún no hay reservas nuevas ${{ today: 'hoy', 'this week': 'esta semana', 'this month': 'este mes' }[p]}.`],
   [/^Booked (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d+), (.+)$/, (m, mo, n, t) => `Reservada el ${n} ${MON3_ES[mo]}, ${t}`],
@@ -14755,20 +14789,21 @@ async function backFromCard() {
  *  price, from `contactDetail`'s `history`. Ten rows, then Show all. A row
  *  opens its ticket. No price is shown as a dash, never guessed. */
 let pxHistAll = false;
-function pxHistoryHtml(rows) {
+function pxHistoryHtml(rows, { plain = false } = {}) {
   if (!Array.isArray(rows)) return '';
+  // Plain: Book Appointment's History tab, every row, nothing to open.
   const cents = (c) => (c == null ? '<span class="muted">–</span>'
     : esc(`$${(c / 100).toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`));
-  const shown = pxHistAll ? rows : rows.slice(0, 10);
+  const shown = pxHistAll || plain ? rows : rows.slice(0, 10);
   const body = rows.length
     ? `<table class="px-hist"><thead><tr><th>Date</th><th>Service</th><th>Stylist</th><th class="num">Price</th></tr></thead><tbody>
-        ${shown.map((h) => `<tr data-ticket="${esc(h.ref)}" tabindex="0" role="button" aria-label="Open the ticket: ${esc(h.service)}, ${esc(fmtWhen(h.startsAt, { month: 'short', day: 'numeric', year: 'numeric' }))}">
+        ${shown.map((h) => `<tr${plain ? '' : ` data-ticket="${esc(h.ref)}" tabindex="0" role="button" aria-label="Open the ticket: ${esc(h.service)}, ${esc(fmtWhen(h.startsAt, { month: 'short', day: 'numeric', year: 'numeric' }))}"`}>
           <td>${esc(fmtWhen(h.startsAt, { month: '2-digit', day: '2-digit', year: 'numeric' }))}</td>
           <td>${esc(h.service)}</td><td>${esc(h.stylist)}</td><td class="num">${cents(h.priceCents)}</td></tr>`).join('')}
       </tbody></table>
-      ${rows.length > 10 ? `<button type="button" class="btn quiet sm px-hist-more" data-px-hist>${pxHistAll ? 'Show less' : `Show all (${rows.length})`}</button>` : ''}`
+      ${rows.length > 10 && !plain ? `<button type="button" class="btn quiet sm px-hist-more" data-px-hist>${pxHistAll ? 'Show less' : `Show all (${rows.length})`}</button>` : ''}`
     : `<p class="px-none">${ic('calendar')}No services yet.</p>`;
-  return `<section class="px-sec"><h3>History</h3>${body}</section>`;
+  return plain ? body : `<section class="px-sec"><h3>History</h3>${body}</section>`;
 }
 
 function pxVisitCardHtml(card, vc) {
@@ -15048,21 +15083,25 @@ const bookYmd = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).pad
 const bookLongDate = (iso) => new Date(`${iso}T12:00:00`)
   .toLocaleDateString(LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
 
-const BOOK_STEPS = ['stylist', 'kind', 'service', 'when', 'client'];
+// Book Appointment is one window (RJ, 2026-12-11, from Envision's Book
+// Appointment): Date, Time, Stylist, Client, Service, Initial, Process and
+// Complete, the note and the price on one page, with the picked client's
+// Appointments, History and Notes in tabs. It replaced the five steps
+// (stylist, kind, service, time, client) of 2026-10-23; what they added is
+// kept: several services as one visit with one stylist, only free times
+// offered, the card on file, Karen's "Help me book".
 let bookPreset = null;
-let bookStep = 0;
-let bookStylistSet = false;   // the stylist question has an answer (First available counts)
-let bookKind = null;          // the kind the next service is picked from
 let bookLines = [];           // the services on the visit, the first leading
-let bookMonth = '';           // 'YYYY-MM', the month the calendar shows
 let bookContact = null;       // the client picked from the search, if any
-// Free times by day, a month at a time, for one set of services and one
-// stylist: one request a month, which also says which days to grey out. The
-// calendar and the times share it, so paging the calendar never loses the
-// chosen day's times.
+let bookTyped = false;        // Initial, Process or Complete typed for this booking
+let bookTab = 'appt';
+// Free times by day, a month at a time, for one set of services, one
+// stylist and one set of typed minutes: one request a month.
 const bookCache = new Map();   // key -> { day: slots } (or the request in flight)
+const bookOwn = new Map();     // key -> { durationMin, breaks }: the visit as the stylist does it
 let bookSuggSeq = 0;
 let bookSuggTimer = null;
+let bookSeq = 0;
 
 /** Stylists who do every service on the visit (anybody, while it is empty). */
 const bookStylistsFor = (lines) => (me.stylists || []).filter((s) => !Array.isArray(s.services)
@@ -15080,39 +15119,21 @@ function bookAddable() {
 const bookQuery = () => (bookLines.length
   ? { service: bookLines[0].slug, with: bookLines.slice(1).map((s) => s.slug).join(',') } : null);
 const bookVisitName = () => bookLines.map((s) => s.name).join(' + ');
-const bookVisitMins = () => bookLines.reduce((n, s) => n + s.durationMin, 0);
-/** "from $N" only when every service has a price: a part-priced total would be a guess. */
+const bookVisitMins = () => {
+  const t = bookTiming();
+  return t ? t.total : bookLines.reduce((n, s) => n + s.durationMin, 0);
+};
+/** The price only when every service has one: a part-priced total would be a guess. */
 const bookVisitPrice = () => (bookLines.length && bookLines.every((s) => s.price != null)
   ? bookLines.reduce((n, s) => n + Number(s.price), 0) : null);
 
-function bookGo(i, dir = 'fwd') {
-  bookStep = Math.max(0, Math.min(BOOK_STEPS.length - 1, i));
-  const step = BOOK_STEPS[bookStep];
-  for (const pane of $('bookDlg').querySelectorAll('.bw-pane')) {
-    const here = pane.dataset.step === step;
-    pane.hidden = !here;
-    pane.classList.remove('fwd', 'bwd');
-    if (here) { void pane.offsetWidth; pane.classList.add(dir); }   // restart the slide
-  }
-  $('bookCount').textContent = `Step ${bookStep + 1} of ${BOOK_STEPS.length}`;
-  $('bookBar').style.width = `${((bookStep + 1) / BOOK_STEPS.length) * 100}%`;
-  $('bookBack').classList.toggle('off', bookStep === 0);
-  $('bookDlg').classList.toggle('wide', step === 'when');
-  ({
-    stylist: paintBookStylists, kind: paintBookKinds, service: paintBookServices,
-    when: paintBookWhen, client: paintBookSummary,
-  })[step]();
-  paintBookFoot();
-  $('bookDlg').querySelector('.bw-body').scrollTop = 0;
-  // Focus follows the question, for the keyboard and for a screen reader.
-  requestAnimationFrame(() => {
-    const pane = $('bookDlg').querySelector(`.bw-pane[data-step="${step}"]`);
-    const target = step === 'client' ? $('bookName') : pane.querySelector('.on') || pane.querySelector('button:not(:disabled), input');
-    target?.focus({ preventScroll: true });
-  });
+/** Initial, Process and Complete as typed, or null while they are the stylist's own. */
+function bookTiming() {
+  if (!bookTyped) return null;
+  const n = (id) => Math.max(0, Math.round(Number($(id).value) || 0));
+  const initial = n('bookIni'); const process = n('bookProc'); const complete = n('bookComp');
+  return { initial, process, complete, total: initial + process + complete };
 }
-// A beat before moving on, so the choice is seen to be made.
-const bookNextStep = () => setTimeout(() => bookGo(bookStep + 1, 'fwd'), 160);
 
 /** The picked time, still free for this visit on the month already loaded. */
 function bookTimeFits() {
@@ -15122,173 +15143,118 @@ function bookTimeFits() {
   return Boolean(t && days && (days[date] || []).some((s) => s.start === t));
 }
 
-/** Next where the question is answered, Book on the last. */
-function paintBookFoot() {
-  const step = BOOK_STEPS[bookStep];
-  const answered = {
-    stylist: bookStylistSet, kind: Boolean(bookKind), service: bookLines.length > 0, when: bookTimeFits(),
-  }[step];
-  $('bookNext').classList.toggle('hidden', step === 'client');
-  $('bookSubmit').classList.toggle('hidden', step !== 'client');
-  $('bookNext').disabled = !answered;
-  $('bookNext').textContent = step === 'service' ? 'Next: day and time' : 'Next';
+function paintBookStylistSel() {
+  const cur = $('bookStylist').value || 'any';
+  $('bookStylist').innerHTML = '<option value="any">First available</option>'
+    + (me.stylists || []).map((s) => `<option value="${esc(s.slug)}">${esc(s.name)}</option>`).join('');
+  $('bookStylist').value = [...$('bookStylist').options].some((o) => o.value === cur) ? cur : 'any';
 }
 
-function paintBookStylists() {
-  const cur = bookStylistSet ? $('bookStylist').value : '';
-  const card = (slug, pic, name, sub) =>
-    `<button type="button" class="bw-opt${cur === slug ? ' on' : ''}" data-stylist="${esc(slug)}">${pic}`
-    + `<span><b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
-  $('bookStylists').innerHTML =
-    card('any', '<span class="bw-any"><svg class="ic"><use href="#i-user"/></svg></span>', 'First available', 'Whoever is free')
-    + (me.stylists || []).map((s) => card(s.slug, `<img src="${esc(personPhoto(s))}" alt="">`, s.name, s.title || '')).join('');
-}
-
-function paintBookKinds() {
+/** The services list: what can still join the visit, by kind. */
+function paintBookSvcSel() {
   const can = bookAddable();
   const kinds = [...BOOK_KINDS.map(([k]) => k), 'other'].filter((k) => can.some((s) => bookKindOf(s) === k));
-  $('bookKindQ').textContent = bookLines.length ? 'What type of service is next?' : 'What type of service?';
-  $('bookKindHave').innerHTML = bookLines.length ? `On this visit: <b>${esc(bookVisitName())}</b>` : '';
-  const st = (me.stylists || []).find((s) => s.slug === $('bookStylist').value);
-  // Just the kind, large (asked for 2026-10-22): the services come next.
-  $('bookKinds').innerHTML = kinds.length
-    ? kinds.map((k) =>
-      `<button type="button" class="bw-opt${bookKind === k ? ' on' : ''}" data-kind="${k}"><b>${esc(bookKindLabel(k))}</b></button>`).join('')
-    : `<p class="bw-empty">${bookLines.length ? 'Nothing else can go with this visit for one stylist.'
-      : `${esc(st?.name || 'Nobody')} has no services switched on yet. Go back and pick someone else.`}</p>`;
-}
-
-function paintBookServices() {
-  $('bookServiceQ').textContent = `Which ${bookKindLabel(bookKind).toLowerCase()} service?`;
-  const taken = new Set(bookLines.map((s) => s.slug));
-  const can = new Set(bookAddable().map((s) => s.slug));
-  const list = me.services.filter((s) => bookKindOf(s) === bookKind && (taken.has(s.slug) || can.has(s.slug)));
-  // A service on the visit stays in the list, ticked; pressing it again takes it off.
-  $('bookServices').innerHTML = list.map((s) => {
-    const on = taken.has(s.slug);
-    return `<button type="button" class="bw-opt${on ? ' on' : ''}" data-service="${esc(s.slug)}" aria-pressed="${on}">`
-      + `<span><b>${esc(s.name)}</b>${s.consultFirst ? '<small>Consultation first</small>' : ''}</span>`
-      + `<span class="meta">${esc(bookMins(s.durationMin))}${s.price != null ? `<br>from $${esc(s.price)}` : ''}</span>`
-      + `${on ? '<svg class="ic ok"><use href="#i-check"/></svg>' : ''}</button>`;
-  }).join('') || '<p class="bw-empty">Nothing here yet.</p>';
-  paintBookLines();
+  const first = bookLines.length ? 'Add another service…' : 'Choose a service…';
+  $('bookSvcSel').innerHTML = `<option value="">${can.length ? first : (bookLines.length
+    ? 'Nothing else goes with this visit' : 'This stylist has no services on')}</option>`
+    + kinds.map((k) => `<optgroup label="${esc(bookKindLabel(k))}">${can.filter((s) => bookKindOf(s) === k)
+      .map((s) => `<option value="${esc(s.slug)}">${esc(s.name)}${s.consultFirst ? ' (consultation first)' : ''}</option>`).join('')}</optgroup>`).join('');
+  $('bookSvcSel').disabled = !can.length;
 }
 
 function paintBookLines() {
-  $('bookVisit').hidden = !bookLines.length;
-  $('bookLines').innerHTML = bookLines.map((s, i) => `<div class="tk-line"><span><b>${esc(s.name)}</b><small>${esc(bookMins(s.durationMin))}`
-    + `${s.price != null ? ` · from $${esc(s.price)}` : ''}</small></span>`
+  // No minutes on the line: Initial, Process and Complete say how long.
+  $('bookLines').innerHTML = bookLines.map((s, i) => `<div class="tk-line"><span><b>${esc(s.name)}</b>`
+    + `${s.price != null ? `<small>$${esc(s.price)}</small>` : ''}</span>`
     + `<button type="button" class="tk-x" data-remove="${i}" aria-label="Remove ${esc(s.name)}"><svg class="ic"><use href="#i-x"/></svg></button></div>`).join('');
   const price = bookVisitPrice();
-  $('bookTotal').innerHTML = bookLines.length > 1
-    ? `About ${esc(bookMins(bookVisitMins()))}${price != null ? ` · from $${price}` : ''}` : '';
-  $('bookAdd').hidden = !bookAddable().length;
+  $('bookPrice').textContent = price != null ? `$${price}` : 'TBD';
 }
 
-function paintBookWhen() {
-  if (!bookMonth) bookMonth = $('bookDate').value.slice(0, 7);
-  $('bookWhenHint').innerHTML = `Free times for <b>${esc(bookVisitName())}</b>, about ${esc(bookMins(bookVisitMins()))}.`;
-  loadBookTimes();
-}
-
-/** The month as a grid: past days and days with nothing free can't be picked. */
-function paintBookCal(known = null) {
-  const [y, m] = bookMonth.split('-').map(Number);
-  const today = salonToday();
-  const cells = Array.from({ length: new Date(y, m - 1, 1).getDay() }, () => '<span></span>');
-  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
-    const iso = bookYmd(y, m, d);
-    const past = iso < today;
-    const full = Boolean(known) && !past && !(known[iso] || []).length;
-    const cls = ['bw-day', iso === $('bookDate').value && 'on', iso === today && 'today', past && 'past'].filter(Boolean).join(' ');
-    cells.push(`<button type="button" class="${cls}" data-day="${iso}"${past || full ? ' disabled' : ''}`
-      + ` aria-label="${esc(bookLongDate(iso))}${full ? ', nothing free' : ''}">${d}</button>`);
-  }
-  const label = new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' });
-  $('bookCal').innerHTML = '<div class="bw-cal-h">'
-    + `<button type="button" class="bw-icon" data-month="-1" aria-label="Previous month"${bookMonth <= today.slice(0, 7) ? ' disabled' : ''}>`
-    + `<svg class="ic"><use href="#i-left"/></svg></button><b>${esc(label)}</b>`
-    + '<button type="button" class="bw-icon" data-month="1" aria-label="Next month"><svg class="ic"><use href="#i-right"/></svg></button></div>'
-    + `<div class="bw-cal-w">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((w) => `<span>${w}</span>`).join('')}</div>`
-    + `<div class="bw-cal-g">${cells.join('')}</div>`;
-}
-
-/** The chosen day's free times, from the month already loaded. */
-function paintBookTimes(days = null) {
-  const box = $('bookTimes');
-  const date = $('bookDate').value;
-  $('bookTimesHead').textContent = bookLongDate(date);
-  if (!days) {
-    box.innerHTML = '<p class="bw-empty">Finding free times…</p>';
-    paintBookFoot();
+/** Initial, Process and Complete: the stylist's own until somebody types. */
+function paintBookMins() {
+  const box = ['bookIni', 'bookProc', 'bookComp'];
+  for (const id of box) $(id).disabled = !bookLines.length;
+  if (!bookLines.length) {
+    for (const id of box) $(id).value = '';
+    $('bookMinsNote').textContent = 'Pick a service first.';
     return;
   }
+  if (bookTyped) {
+    const t = bookTiming();
+    $('bookMinsNote').innerHTML = `${esc(bookMins(t.total))} in all, typed for this booking. `
+      + '<button type="button" class="tk-link" id="bookMinsReset">Use the stylist’s times</button>';
+    return;
+  }
+  const own = bookOwn.get(bookKey($('bookDate').value.slice(0, 7)));
+  const dur = own?.durationMin ?? bookVisitMins();
+  const br = own?.breaks?.[0];
+  $('bookIni').value = br ? br[0] : dur;
+  $('bookProc').value = br ? br[1] : 0;
+  $('bookComp').value = br ? Math.max(0, dur - br[0] - br[1]) : 0;
+  $('bookMinsNote').textContent = own
+    ? `${bookMins(dur)} in all, as ${$('bookStylist').value === 'any' ? 'the stylist' : 'this stylist'} does it.`
+    : `About ${bookMins(dur)}.`;
+}
+
+/** Everything on the Appointment tab, from what is chosen. */
+function paintBook() {
+  paintBookSvcSel();
+  paintBookLines();
+  paintBookMins();
+  loadBookTimes();
+  if ($('bookDlg').open) paintBookCof();
+}
+
+/** The chosen day's free times, as a list to pick from. */
+function paintBookTimes(days = null) {
+  const sel = $('bookTime');
+  const date = $('bookDate').value;
+  const want = sel.value;
+  const opt = (v, t, extra = '') => `<option value="${esc(v)}"${extra}>${esc(t)}</option>`;
+  if (!bookQuery()) { sel.innerHTML = opt('', 'Pick a service first'); sel.disabled = true; return; }
+  if (!days) { sel.innerHTML = opt('', 'Finding free times…'); sel.disabled = true; return; }
   const slots = days[date] || [];
-  const want = $('bookTime').value;
-  // The grid's time, once, if it fits.
+  const today = salonToday();
+  let pick = want;
   const pre = bookPreset?.minutes;
   if (pre != null && date === bookPreset.date) {
+    // The grid's time, once, if it fits.
     const hit = slots.find((s) => salonMinutes(s.start) === pre);
-    if (hit) $('bookTime').value = hit.start;
+    if (hit) pick = hit.start;
     else if (slots.length) note($('bookNote'), `${clock(pre)} is not free for ${bookVisitName()}. Pick another time.`, 'bad');
     bookPreset = { ...bookPreset, minutes: null };
   } else if (want && !slots.some((s) => s.start === want)) {
-    $('bookTime').value = '';
+    pick = '';
     note($('bookNote'), `${bookTimeLabel(want)} no longer fits ${bookVisitName()}. Pick another time.`, 'bad');
   }
-  // Every time in the working day, so it is plain which are gone (asked for
-  // 2026-10-31): the free ones to pick, the rest greyed out and disabled,
-  // "Passed" before now today and "Taken" otherwise. Without the day's hours
-  // (an older server) just the free ones, as before.
-  const today = salonToday();
   const span = (bookOpen.get(bookKey(date.slice(0, 7))) || {})[date];
-  const nowMin = date === today ? salonMinutes(new Date().toISOString()) : -1;
-  const free = new Map(slots.map((s) => [salonMinutes(s.start), s]));
-  const len = bookVisitMins() || 15;
-  const steps = [];
-  if (span && date >= today) for (let m = span[0]; m + len <= span[1]; m += 15) steps.push(m);
-  for (const m of free.keys()) if (!steps.includes(m)) steps.push(m);
-  steps.sort((a, b) => a - b);
-  const timeBtn = (m) => {
-    const s = free.get(m);
-    if (s) return `<button type="button" class="bw-time" data-time="${esc(s.start)}">${bookTimeLabel(s.start)}</button>`;
-    const why = m < nowMin ? 'Passed' : 'Taken';
-    return `<button type="button" class="bw-time gone" disabled title="${why}" aria-label="${esc(clock(m))}, ${why.toLowerCase()}">${esc(clock(m))}</button>`;
-  };
-  box.innerHTML = slots.length
-    ? steps.map(timeBtn).join('')
-    : `<p class="bw-empty">${date < today ? 'That day has passed.' : span ? 'Nothing free that day.' : 'Not working that day.'} Pick another day.</p>`
-      + (span && date >= today ? `<div class="bw-times">${steps.map(timeBtn).join('')}</div>` : '');
-  markBookTime();
-  paintBookFoot();
-}
-
-function markBookTime() {
-  for (const b of $('bookTimes').querySelectorAll('.bw-time')) {
-    const on = b.dataset.time === $('bookTime').value;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-pressed', String(on));
-  }
+  sel.disabled = !slots.length;
+  sel.innerHTML = slots.length
+    ? opt('', 'Choose a time') + slots.map((s) => opt(s.start, bookTimeLabel(s.start))).join('')
+    : opt('', date < today ? 'That day has passed' : span ? 'Nothing free that day' : 'Not working that day');
+  sel.value = slots.some((s) => s.start === pick) ? pick : '';
 }
 
 const bookKey = (month) => {
   const q = bookQuery();
-  return q ? [q.service, q.with, $('bookStylist').value, month].join('|') : '';
+  const t = bookTiming();
+  return q ? [q.service, q.with, $('bookStylist').value, t ? `${t.initial}/${t.process}/${t.complete}` : '', month].join('|') : '';
 };
 const bookReady = (key) => {
   const v = key && bookCache.get(key);
   return v && !(v instanceof Promise) ? v : null;
 };
 
-/** A month's free times for the visit, asked once. */
-/** Each month's working day per date ([start, finish] in minutes), by the
-    same key as its times: what the time list draws greyed out. */
+/** Each month's working day per date ([start, finish] in minutes), by the same key as its times. */
 const bookOpen = new Map();
+/** A month's free times for the visit, asked once. */
 async function bookMonthDays(month) {
   const key = bookKey(month);
   if (!key) return null;
   if (!bookCache.has(key)) {
     const q = bookQuery();
+    const t = bookTiming();
     const [y, m] = month.split('-').map(Number);
     const today = salonToday();
     const first = bookYmd(y, m, 1);
@@ -15296,8 +15262,10 @@ async function bookMonthDays(month) {
     const from = first < today ? today : first;
     const ask = from > last ? Promise.resolve({}) : api('/api/staff/availability?' + new URLSearchParams({
       service: q.service, stylist: $('bookStylist').value, date: from, to: last, ...(q.with ? { with: q.with } : {}),
+      ...(t ? { initial: t.initial, process: t.process, complete: t.complete } : {}),
     })).then((d) => {
       bookOpen.set(key, d.open || {});
+      bookOwn.set(key, { durationMin: d.service?.durationMin, breaks: d.breaks || [] });
       return Object.fromEntries(d.days.map((x) => [x.date, x.slots]));
     });
     bookCache.set(key, ask);
@@ -15306,48 +15274,84 @@ async function bookMonthDays(month) {
   return bookCache.get(key);
 }
 
-/** The chosen day's times, and the month the calendar shows. */
+/** The chosen day's times, and the stylist's own minutes once they are known. */
 async function loadBookTimes() {
-  if (!bookQuery()) return;
+  if (!bookQuery()) { paintBookTimes(); return; }
   const month = $('bookDate').value.slice(0, 7);
   const key = bookKey(month);
+  const seq = ++bookSeq;
   paintBookTimes(bookReady(key));
-  refreshBookCal();
   try {
     const days = await bookMonthDays(month);
-    if (key !== bookKey($('bookDate').value.slice(0, 7)) || BOOK_STEPS[bookStep] !== 'when') return;   // something changed meanwhile
+    if (seq !== bookSeq || key !== bookKey($('bookDate').value.slice(0, 7))) return;   // something changed meanwhile
     paintBookTimes(days);
+    if (!bookTyped) paintBookMins();
   } catch (err) {
-    $('bookTimes').innerHTML = '<p class="bw-empty">Could not load times.</p>';
+    if (seq !== bookSeq) return;
+    $('bookTime').innerHTML = '<option value="">Could not load times</option>';
     if (err.message !== 'signed out') note($('bookNote'), err.message);
   }
 }
 
-async function refreshBookCal() {
-  const key = bookKey(bookMonth);
-  paintBookCal(bookReady(key));
-  try {
-    const days = await bookMonthDays(bookMonth);
-    if (BOOK_STEPS[bookStep] === 'when' && key === bookKey(bookMonth)) paintBookCal(days);
-  } catch { /* the times say so */ }
+// ── the picked client's Appointments, History and Notes ─────────────────
+
+const bookCli = new Map();   // contact id -> its profile (or the request in flight)
+function bookCliTabs() {
+  const on = Boolean(bookContact?.id);
+  for (const b of $('bookDlg').querySelectorAll('[data-ba-tab]')) {
+    if (b.dataset.baTab === 'appt') continue;
+    b.disabled = !on;
+    b.title = on ? '' : 'Pick a client first';
+  }
+  if (!on && bookTab !== 'appt') bookShowTab('appt');
+  else if (on && bookTab !== 'appt') paintBookCli();
 }
 
-function paintBookSummary() {
-  const st = $('bookStylist').value;
-  const person = (me.stylists || []).find((x) => x.slug === st);
-  const pic = person ? `<img src="${esc(personPhoto(person))}" alt="">`
-    : '<span class="bw-any"><svg class="ic"><use href="#i-user"/></svg></span>';
-  const date = new Date(`${$('bookDate').value}T12:00:00`)
-    .toLocaleDateString(LOCALE, { weekday: 'short', month: 'short', day: 'numeric' });
-  const time = $('bookTime').value ? `, ${bookTimeLabel($('bookTime').value)}` : '';
-  const price = bookVisitPrice();
-  $('bookSummary').innerHTML = `<div class="bw-with">${pic}<span><small>Booked with</small>`
-    + `<b>${esc(person?.name || 'First available')}</b></span></div>`
-    + `<p class="bw-svcs">${esc(bookVisitName())}</p>`
-    + `<div class="bw-facts"><span><em>When</em> ${esc(date + time)}</span>`
-    + `<span><em>About</em> ${esc(bookMins(bookVisitMins()))}</span>`
-    + (price != null ? `<span><em>From</em> $${price}</span>` : '') + '</div>';
-  paintBookCof();
+function bookShowTab(tab) {
+  bookTab = tab;
+  for (const b of $('bookDlg').querySelectorAll('[data-ba-tab]')) {
+    const on = b.dataset.baTab === tab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  }
+  for (const p of $('bookDlg').querySelectorAll('[data-ba-pane]')) p.hidden = p.dataset.baPane !== tab;
+  if (tab !== 'appt') paintBookCli();
+}
+
+async function paintBookCli() {
+  const id = bookContact?.id;
+  const box = $(`bookCli-${bookTab}`);
+  if (!id || !box) return;
+  if (!bookCli.has(id)) {
+    box.innerHTML = '<p class="px-none">Loading…</p>';
+    const ask = api(`/api/staff/contacts?id=${encodeURIComponent(id)}`);
+    bookCli.set(id, ask);
+    ask.then((d) => bookCli.set(id, d), () => bookCli.delete(id));
+  }
+  let d;
+  try { d = await bookCli.get(id); } catch (err) {
+    box.innerHTML = `<p class="px-none">${esc(err.message === 'signed out' ? '' : 'Could not load this client.')}</p>`;
+    return;
+  }
+  if (bookContact?.id !== id) return;
+  const when = (iso) => fmtWhen(iso, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+    + ` · ${fmtWhen(iso, { hour: 'numeric', minute: '2-digit' })}`;
+  const chip = (a) => (a.status === 'cancelled' ? '<span class="chip warn">Cancelled</span>'
+    : a.status === 'completed' ? '<span class="chip ok">Done</span>'
+      : a.status === 'no_show' ? '<span class="chip warn">No show</span>'
+        : new Date(a.startsAt) > Date.now() ? '<span class="chip info">Upcoming</span>' : '<span class="chip">Booked</span>');
+  if (bookTab === 'appts') {
+    const list = d.appointments || [];
+    box.innerHTML = list.length
+      ? `<ul class="px-appts">${list.map((a) => `<li><span class="when">${esc(when(a.startsAt))}</span>`
+        + `<span class="what" title="${esc(a.service)} with ${esc(a.stylist)}">${esc(a.service)} · ${esc(a.stylist)}</span>${chip(a)}</li>`).join('')}</ul>`
+      : `<p class="px-none">${ic('calendar')}No appointments yet.</p>`;
+  } else if (bookTab === 'history') {
+    box.innerHTML = pxHistoryHtml(d.history || [], { plain: true });
+  } else if (bookTab === 'notes') {
+    const n = d.contact?.notes;
+    box.innerHTML = n ? `<p class="ba-notes">${esc(n)}</p>` : `<p class="px-none">${ic('edit')}No notes yet.</p>`;
+  }
 }
 
 // ── the client: found from the third letter ──────────────────────────────
@@ -15359,8 +15363,10 @@ function hideBookSugg() {
 
 function linkBookContact(c) {
   bookContact = c;
-  // Their card on file (or why there is none) is looked up again for them.
-  if (BOOK_STEPS[bookStep] === 'client' && $('bookDlg').open) paintBookCof();
+  // Their card on file (or why there is none) is looked up again for them,
+  // and their Appointments, History and Notes tabs open.
+  if ($('bookDlg').open) paintBookCof();
+  bookCliTabs();
   $('bookLinked').classList.toggle('hidden', !c);
   if (c) {
     const visits = Number(c.visits) || 0;
@@ -15585,124 +15591,104 @@ $('bookKarenBtn').onclick = openKarenFromTicket;
 function openBooking(contact, preset = null) {
   bookPreset = preset;
   bookLines = [];
-  bookKind = null;
+  bookTyped = false;
   bookCache.clear();
+  bookCli.clear();
   note($('bookNote'), '');
-  $('bookTitle').textContent = contact?.name ? `Book ${contact.name}` : 'New appointment';
+  $('bookTitle').textContent = contact?.name ? `Book ${contact.name}` : 'Book Appointment';
   $('bookName').value = contact?.name || '';
   $('bookPhone').value = contact?.phone || '';
   $('bookEmail').value = contact?.email || '';
   $('bookNotes').value = '';
+  $('bookBy').textContent = me?.user?.name || '';
   bookCofReset();
-  // Who the no-show policy covers, read before the client step needs it.
+  // Who the no-show policy covers, read before the card box needs it.
   loadMoneyCfg().catch(() => {});
-  linkBookContact(contact?.id ? contact : null);
   hideBookSugg();
-  // A column on the grid answers the stylist; anything else asks.
+  // A column on the grid answers the stylist; otherwise First available.
+  paintBookStylistSel();
   const st = (me.stylists || []).find((s) => s.slug === preset?.stylist);
   $('bookStylist').value = st ? st.slug : 'any';
-  bookStylistSet = Boolean(st);
-  $('bookTime').value = '';
-  // A past day can't be booked, so the calendar starts no earlier than today.
+  // A past day can't be booked, so the date starts no earlier than today.
   const start = preset?.date || (page === 'appointments' && day) || salonToday();
+  $('bookDate').min = salonToday();
   $('bookDate').value = start < salonToday() ? salonToday() : start;
-  bookMonth = $('bookDate').value.slice(0, 7);
+  $('bookTime').innerHTML = '<option value="">Pick a service first</option>';
+  linkBookContact(contact?.id ? contact : null);
+  bookShowTab('appt');
   openDialog($('bookDlg'));
-  bookGo(st ? 1 : 0);
+  paintBook();
+  requestAnimationFrame(() => (bookContact ? $('bookSvcSel') : $('bookName')).focus({ preventScroll: true }));
 }
 
-$('bookStylists').onclick = (e) => {
-  const b = e.target.closest('[data-stylist]');
-  if (!b) return;
+/** A typed change of stylist, services or minutes starts the times again. */
+function bookChanged({ minutes = true } = {}) {
+  if (minutes) bookTyped = false;
   note($('bookNote'), '');
-  const slug = b.dataset.stylist;
-  if (slug !== $('bookStylist').value) {
-    $('bookStylist').value = slug;
-    // What the new stylist does not do comes off the visit, said plainly.
-    const kept = [];
-    for (const s of bookLines) if (bookStylistDoes(slug, [...kept, s])) kept.push(s);
-    const dropped = bookLines.filter((s) => !kept.includes(s));
-    bookLines = kept;
-    if (dropped.length) {
-      const who = (me.stylists || []).find((s) => s.slug === slug)?.name || 'They';
-      note($('bookNote'), `${who} does not do ${dropped.map((s) => s.name).join(' or ')} with this visit, so it came off.`, 'bad');
-    }
-    if (bookKind && !bookAddable().some((s) => bookKindOf(s) === bookKind)
-      && !bookLines.some((s) => bookKindOf(s) === bookKind)) bookKind = null;
+  paintBook();
+}
+
+$('bookStylist').onchange = () => {
+  const slug = $('bookStylist').value;
+  // What the new stylist does not do comes off the visit, said plainly.
+  const kept = [];
+  for (const s of bookLines) if (bookStylistDoes(slug, [...kept, s])) kept.push(s);
+  const dropped = bookLines.filter((s) => !kept.includes(s));
+  bookLines = kept;
+  bookChanged();
+  if (dropped.length) {
+    const who = (me.stylists || []).find((s) => s.slug === slug)?.name || 'They';
+    note($('bookNote'), `${who} does not do ${dropped.map((s) => s.name).join(' or ')} with this visit, so it came off.`, 'bad');
   }
-  bookStylistSet = true;
-  paintBookStylists();
-  bookNextStep();
 };
-$('bookKinds').onclick = (e) => {
-  const b = e.target.closest('[data-kind]');
-  if (!b) return;
-  bookKind = b.dataset.kind;
-  note($('bookNote'), '');
-  paintBookKinds();
-  bookNextStep();
-};
-$('bookServices').onclick = (e) => {
-  const b = e.target.closest('[data-service]');
-  if (!b) return;
-  const at = bookLines.findIndex((s) => s.slug === b.dataset.service);
-  const s = at < 0 && me.services.find((x) => x.slug === b.dataset.service);
-  // A service not on the visit joins it; one already on it comes off.
-  if (at >= 0) bookLines.splice(at, 1);
-  else if (s) bookLines.push(s);
-  note($('bookNote'), '');
-  paintBookServices();
-  paintBookFoot();
-  // Under a long list (Color has seven) the visit and "Add another service"
-  // would sit out of sight, so the first sign of the pick is shown.
-  if (s) $('bookVisit').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+$('bookSvcSel').onchange = () => {
+  const s = me.services.find((x) => x.slug === $('bookSvcSel').value);
+  if (s && !bookLines.some((x) => x.slug === s.slug)) bookLines.push(s);
+  bookChanged();
 };
 $('bookLines').onclick = (e) => {
   const b = e.target.closest('[data-remove]');
   if (!b) return;
   bookLines.splice(Number(b.dataset.remove), 1);
-  note($('bookNote'), '');
-  paintBookServices();
-  paintBookFoot();
+  bookChanged();
 };
-// Round again: kind, then service, the visit kept.
-$('bookAdd').onclick = () => { note($('bookNote'), ''); bookGo(BOOK_STEPS.indexOf('kind'), 'bwd'); };
-$('bookTimes').onclick = (e) => {
-  const b = e.target.closest('[data-time]');
-  if (!b) return;
-  $('bookTime').value = b.dataset.time;
-  note($('bookNote'), '');
-  markBookTime();
-  paintBookFoot();
-  bookNextStep();
-};
-$('bookCal').onclick = (e) => {
-  const mo = e.target.closest('[data-month]');
-  if (mo && !mo.disabled) {
-    const [y, m] = bookMonth.split('-').map(Number);
-    const d = new Date(y, m - 1 + Number(mo.dataset.month), 1);
-    bookMonth = bookYmd(d.getFullYear(), d.getMonth() + 1, 1).slice(0, 7);
-    refreshBookCal();
-    return;
-  }
-  const b = e.target.closest('[data-day]');
-  if (!b || b.disabled) return;
-  $('bookDate').value = b.dataset.day;
-  $('bookTime').value = '';
+$('bookDate').onchange = () => {
+  if (!$('bookDate').value || $('bookDate').value < salonToday()) $('bookDate').value = salonToday();
   note($('bookNote'), '');
   loadBookTimes();
 };
-$('bookBack').onclick = () => { note($('bookNote'), ''); bookGo(bookStep - 1, 'bwd'); };
-$('bookNext').onclick = () => { if (!$('bookNext').disabled) bookGo(bookStep + 1, 'fwd'); };
+$('bookTime').onchange = () => { note($('bookNote'), ''); };
+// Initial, Process, Complete: typed, the times follow a moment later.
+let bookMinsTimer = null;
+for (const id of ['bookIni', 'bookProc', 'bookComp']) {
+  $(id).addEventListener('input', () => {
+    bookTyped = true;
+    note($('bookNote'), '');
+    const t = bookTiming();
+    $('bookMinsNote').innerHTML = `${esc(bookMins(t.total))} in all, typed for this booking. `
+      + '<button type="button" class="tk-link" id="bookMinsReset">Use the stylist’s times</button>';
+    clearTimeout(bookMinsTimer);
+    bookMinsTimer = setTimeout(loadBookTimes, 450);
+  });
+}
+$('bookMinsNote').addEventListener('click', (e) => {
+  if (e.target.closest('#bookMinsReset')) bookChanged();
+});
+for (const b of $('bookDlg').querySelectorAll('[data-ba-tab]')) {
+  b.onclick = () => { if (!b.disabled) bookShowTab(b.dataset.baTab); };
+}
 for (const b of $('bookDlg').querySelectorAll('[data-book-close]')) b.onclick = () => closeDialog($('bookDlg'));
+$('bookSubmit').onclick = () => bookNow(false);
+$('bookMore').onclick = () => bookNow(true);
 
-$('bookForm').onsubmit = async (e) => {
-  e.preventDefault();
-  // Enter in a field submits the form: only the last question books.
-  if (BOOK_STEPS[bookStep] !== 'client') return;
-  if (e.submitter && e.submitter.value !== 'book') return;
-  if (!bookLines.length) { note($('bookNote'), 'Add at least one service.'); bookGo(BOOK_STEPS.indexOf('kind'), 'bwd'); return; }
-  if (!bookTimeFits()) { note($('bookNote'), 'Pick a time.'); bookGo(BOOK_STEPS.indexOf('when'), 'bwd'); return; }
+// Enter in a box books nothing: only the two Book buttons do.
+$('bookForm').onsubmit = (e) => { e.preventDefault(); };
+
+/** Book it. With `more` (Book & Continue) the window stays open for the
+ *  same client, day and stylist, ready for their next appointment. */
+async function bookNow(more) {
+  if (!bookLines.length) { note($('bookNote'), 'Add at least one service.'); $('bookSvcSel').focus(); return; }
+  if (!bookTimeFits()) { note($('bookNote'), 'Pick a time.'); $('bookTime').focus(); return; }
   if (!$('bookName').value.trim()) { note($('bookNote'), 'Type the client’s name.'); $('bookName').focus(); return; }
   if (!bookContact && !$('bookPhone').value.trim() && !$('bookEmail').value.trim()) {
     note($('bookNote'), 'Add a phone number or an email, so the salon can reach them.');
@@ -15711,7 +15697,9 @@ $('bookForm').onsubmit = async (e) => {
   }
   const cof = bookCofBody();
   if (cof.error) { note($('bookNote'), cof.error); $('bookCof').scrollIntoView({ block: 'nearest' }); return; }
+  const t = bookTiming();
   $('bookSubmit').disabled = true;
+  $('bookMore').disabled = true;
   try {
     const r = await api('/api/staff/book', {
       method: 'POST',
@@ -15726,12 +15714,28 @@ $('bookForm').onsubmit = async (e) => {
         stylist: $('bookStylist').value,
         start: $('bookTime').value,
         notes: $('bookNotes').value,
+        ...(t ? { timing: { initial: t.initial, process: t.process, complete: t.complete } } : {}),
       }),
     });
-    closeDialog($('bookDlg'));
+    const who = $('bookName').value;
     day = $('bookDate').value;
-    toast(r?.cardRequired ? heldToast($('bookName').value, r.cardLink) : `Booked ${$('bookName').value}.`);
-    go('appointments');
+    toast(r?.cardRequired ? heldToast(who, r.cardLink) : `Booked ${who}.`);
+    if (more) {
+      // The same client, day and stylist; the next services and time to pick.
+      bookLines = [];
+      bookTyped = false;
+      bookCache.clear();
+      bookCofReset();
+      if (bookContact?.id) bookCli.delete(bookContact.id);
+      $('bookNotes').value = '';
+      $('bookTime').innerHTML = '<option value="">Pick a service first</option>';
+      paintBook();
+      $('bookSvcSel').focus();
+      if (page === 'appointments') refreshDiary?.();
+    } else {
+      closeDialog($('bookDlg'));
+      go('appointments');
+    }
   } catch (err) {
     if (err.message === 'signed out') return;
     note($('bookNote'), err.message);
@@ -15747,15 +15751,17 @@ $('bookForm').onsubmit = async (e) => {
       paintBookCof();
       return;
     }
-    // Somebody took it while this was open: back to the times, fresh, with
-    // everything else answered kept.
+    // Somebody took it while this was open: the times again, fresh, with
+    // everything else kept.
     if (/taken|available|free/i.test(err.message)) {
-      $('bookTime').value = '';
       bookCache.clear();
-      bookGo(BOOK_STEPS.indexOf('when'), 'bwd');
+      loadBookTimes();
     }
-  } finally { $('bookSubmit').disabled = false; }
-};
+  } finally {
+    $('bookSubmit').disabled = false;
+    $('bookMore').disabled = false;
+  }
+}
 
 // ───────────────────────────── Karen ─────────────────────────────
 //

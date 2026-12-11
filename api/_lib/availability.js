@@ -213,6 +213,11 @@ function overlapsAny(startMs, endMs, spans) {
  * `length` ({ durationMin, bufferMin, breaks }) is an existing appointment's
  * own, for moving it.
  *
+ * `timing` ({ durationMin, breaks }, from deskTiming in timing.js) is the
+ * desk's Initial, Process and Complete for a new booking (2026-12-11): the
+ * visit is that long with that break, its lines and price still the
+ * stylist's own.
+ *
  * `visits` maps each stylist's id to the visit as they would do it
  * (timing.js): its length, clean-down, price and processing breaks. A slot is
  * offered with a stylist only where the parts they would be working are free.
@@ -223,7 +228,7 @@ function overlapsAny(startMs, endMs, spans) {
 export async function availableSlots(client, tenant, {
   serviceSlug, stylistSlug, fromDate, toDate, extraServiceSlugs = [],
   excludeAppointmentId = null, minLeadMin = MIN_LEAD_MIN, centro = false,
-  google = false, length = null,
+  google = false, length = null, timing = null,
 }) {
   const zone = tenant.timezone;
   // A booking held for a card whose time ran out must not keep the time from
@@ -257,7 +262,14 @@ export async function availableSlots(client, tenant, {
   // services table's. Moving an appointment that already exists keeps its
   // own length and breaks, which for a visit of several services is longer
   // than its first service.
-  const visitFor = (stylist) => (length
+  const visitFor = (stylist) => (timing
+    ? {
+      ...combineServices(timedService(service, stylist.details), extras.map((x) => timedService(x, stylist.details))),
+      durationMin: timing.durationMin,
+      bufferMin: 0,
+      breaks: cleanBreaks(timing.breaks, timing.durationMin),
+    }
+    : length
     ? {
       ...combineServices(service, extras),
       durationMin: length.durationMin,
