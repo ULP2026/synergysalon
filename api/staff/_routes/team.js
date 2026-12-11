@@ -15,7 +15,7 @@
  * non-admin's copy.
  */
 import {
-  assertSameOrigin, canManageTeam, notAgencySql, requireStaff, requireTeamAdmin, TEAM_ADMIN_ROLES,
+  assertSameOrigin, canManageTeam, isAgency, notAgencySql, requireStaff, requireTeamAdmin, TEAM_ADMIN_ROLES,
 } from '../../_lib/auth.js';
 import { randomBytes, createHash } from 'node:crypto';
 
@@ -286,6 +286,8 @@ export default handler({
               -- 050: whether they have a Stripe account for payroll (never its id).
               (to_jsonb(u) ->> 'stripe_account_id') IS NOT NULL AS stripe_connected,
               (to_jsonb(u) ->> 'also_stylist')::boolean AS also_stylist,
+              -- 075: "Uses the time clock".
+              coalesce((to_jsonb(u) ->> 'time_clock')::boolean, false) AS time_clock,
               a.name AS approved_by_name,
               s.name AS stylist_name, s.slug AS stylist_slug, s.title AS stylist_title,
               -- Bookable is not a column anyone sets: it is whether this person
@@ -339,6 +341,8 @@ export default handler({
         // Whether an owner or admin also takes bookings (074); true for
         // everyone else, who are bookable by their services alone.
         alsoStylist: !TEAM_ADMIN_ROLES.includes(r.role) || r.also_stylist !== false,
+        // Whether they clock in and out (075, RJ 2026-12-11).
+        timeClock: r.time_clock === true,
         status: r.status,
         note: r.note,
         avatar: r.avatar,
@@ -729,6 +733,15 @@ export default handler({
           if (typeof body.alsoStylist !== 'boolean') throw new HttpError(400, 'Also works as a stylist must be on or off.');
           if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change that.');
           add('also_stylist', body.alsoStylist);
+        }
+        // "Uses the time clock" (075, RJ 2026-12-11): only those marked see
+        // the clock. The owner and admins set it; never the agency's login,
+        // which is not on the team.
+        if (body.timeClock !== undefined) {
+          if (typeof body.timeClock !== 'boolean') throw new HttpError(400, 'Uses the time clock must be on or off.');
+          if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change that.');
+          if (isAgency(target)) throw new HttpError(400, 'The agency’s login does not use the time clock.');
+          add('time_clock', body.timeClock);
         }
         const hours = readHours(body.hours);
         if (!sets.length && !hours) throw new HttpError(400, 'Nothing to change.');
