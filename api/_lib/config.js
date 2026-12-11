@@ -79,9 +79,11 @@ export const GOOGLE_OPTIONAL_STYLISTS = {
  * booked her. She stays on the team, on Appt. Book and bookable by the desk
  * and Karen for the team; the website, the guest's own reschedule and Karen
  * for clients leave her out (availability.js, services.js, starting prices).
+ * She was put back online on 2026-12-11 (asked for by RJ, with her at the
+ * salon); the list is kept, empty, so a stylist can be hidden again by slug.
  */
 export const ONLINE_HIDDEN_STYLISTS = {
-  synergy: ['sydaria-davila'],
+  synergy: [],
 };
 
 /**

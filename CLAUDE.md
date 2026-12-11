@@ -476,7 +476,8 @@ stylist on the team but never offers them online, Google or not: not in
 the survey's list (`/api/services`), no guest times or online booking
 (`availableSlots` with `google: true`, so the guest's reschedule and Karen
 for clients too), no starting price. The desk, Appt. Book and Karen for
-the team book them as before. `tests/online-hidden.integration.test.js`.
+the team book them as before. Sydaria was put back online on 2026-12-11
+(asked for by RJ); the list is empty and the test hides a ZZ slug. `tests/online-hidden.integration.test.js`.
 The desk still books anyone. Google only ever takes
 time away: for guests (`google: true`
 on the public paths: `/api/availability`, `/api/enquiry`, `/api/book`

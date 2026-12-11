@@ -1,7 +1,8 @@
 /**
  * A stylist kept on the team but off online booking (asked for 2026-12-10:
  * Sydaria tests the app's booking and was being booked by real guests from
- * the website). ONLINE_HIDDEN_STYLISTS in config.js: the website survey does
+ * the website; she was put back online on 2026-12-11, asked for by RJ, so the
+ * list is empty and the rule is tested with a ZZ slug of its own). ONLINE_HIDDEN_STYLISTS in config.js: the website survey does
  * not list her, guests get no times with her and cannot book her, "first
  * available" never lands on her, and the starting prices leave her out. The
  * desk and the team still book her as before.
@@ -21,7 +22,7 @@ import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
 import services from '../api/services.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
-const SLUG = 'sydaria-davila';
+const SLUG = 'zz-online-hidden';
 
 function call(route, url) {
   return new Promise((resolve) => {
@@ -35,8 +36,8 @@ function call(route, url) {
   });
 }
 
-test('Sydaria is the salon\'s one stylist kept off online booking', () => {
-  assert.deepEqual(ONLINE_HIDDEN_STYLISTS.synergy, [SLUG]);
+test('Sydaria is back on online booking (2026-12-11)', () => {
+  assert.ok(!(ONLINE_HIDDEN_STYLISTS.synergy ?? []).includes('sydaria-davila'));
 });
 
 test('a stylist hidden from online booking: no times, no booking, not listed; the desk still books', { skip }, async () => {
@@ -49,6 +50,8 @@ test('a stylist hidden from online booking: no times, no booking, not listed; th
     await db.query(`DELETE FROM staff_users WHERE email = 'zz-hidden-stylist@example.com'`);
   };
   await clean();
+  const list = (ONLINE_HIDDEN_STYLISTS.synergy ??= []);
+  list.push(SLUG);
   const c = await db.connect();
   try {
     // Google connected (a pasted address) with nothing in it, Tami's services
@@ -94,6 +97,7 @@ test('a stylist hidden from online booking: no times, no booking, not listed; th
     assert.ok(!r.body.stylists.some((x) => x.slug === SLUG), 'not in the survey\'s stylists');
     assert.ok(!r.body.services.some((v) => v.stylists.includes(SLUG)), 'not under any service');
   } finally {
+    list.splice(list.indexOf(SLUG), 1);
     setGoogleReaderForTests(async () => []);
     c.release();
     await clean();
