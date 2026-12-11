@@ -477,7 +477,8 @@ the survey's list (`/api/services`), no guest times or online booking
 (`availableSlots` with `google: true`, so the guest's reschedule and Karen
 for clients too), no starting price. The desk, Appt. Book and Karen for
 the team book them as before. Sydaria was put back online on 2026-12-11
-(asked for by RJ); the list is empty and the test hides a ZZ slug. `tests/online-hidden.integration.test.js`.
+(asked for by RJ) and hidden again later that day (asked for by RJ), so the
+list is `['sydaria-davila']`; the test also hides a ZZ slug of its own. `tests/online-hidden.integration.test.js`.
 The desk still books anyone. Google only ever takes
 time away: for guests (`google: true`
 on the public paths: `/api/availability`, `/api/enquiry`, `/api/book`

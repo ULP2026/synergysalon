@@ -1,8 +1,9 @@
 /**
  * A stylist kept on the team but off online booking (asked for 2026-12-10:
  * Sydaria tests the app's booking and was being booked by real guests from
- * the website; she was put back online on 2026-12-11, asked for by RJ, so the
- * list is empty and the rule is tested with a ZZ slug of its own). ONLINE_HIDDEN_STYLISTS in config.js: the website survey does
+ * the website; she was put back online on 2026-12-11, asked for by RJ, and
+ * hidden again later that day, also asked for by RJ; the rule is tested with a
+ * ZZ slug of its own, so it holds whoever is on the list). ONLINE_HIDDEN_STYLISTS in config.js: the website survey does
  * not list her, guests get no times with her and cannot book her, "first
  * available" never lands on her, and the starting prices leave her out. The
  * desk and the team still book her as before.
@@ -36,8 +37,8 @@ function call(route, url) {
   });
 }
 
-test('Sydaria is back on online booking (2026-12-11)', () => {
-  assert.ok(!(ONLINE_HIDDEN_STYLISTS.synergy ?? []).includes('sydaria-davila'));
+test('Sydaria is kept off online booking again (RJ, 2026-12-11, later the same day)', () => {
+  assert.deepEqual(ONLINE_HIDDEN_STYLISTS.synergy, ['sydaria-davila']);
 });
 
 test('a stylist hidden from online booking: no times, no booking, not listed; the desk still books', { skip }, async () => {
