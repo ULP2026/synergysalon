@@ -21,10 +21,15 @@ export const SECRET = 'whsec_test_zz';
 export const PM = 'pm_zz_tp';
 export const CUS = 'cus_zz_tp';
 const QUIET = ['RESEND_API_KEY', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
-  'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'ANTHROPIC_API_KEY', 'TICKET_CHECKOUT', 'PAYOUTS_FROM'];
+  'TOKEN_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'ANTHROPIC_API_KEY', 'TICKET_CHECKOUT', 'PAYOUTS_FROM', 'SAVED_CARD_CHECKOUT'];
 
-/** No provider is reachable, and ticket checkout is on unless told otherwise. Returns the undo. */
-export function quietEnv({ checkout = 'on' } = {}) {
+/** A client's signature at checkout: the smallest PNG there is. */
+export const SIGNED = {
+  signature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+};
+
+/** No provider is reachable, and ticket checkout (and a saved card at it) is on unless told otherwise. Returns the undo. */
+export function quietEnv({ checkout = 'on', savedCard = 'on' } = {}) {
   const saved = Object.fromEntries(QUIET.map((k) => [k, process.env[k]]));
   for (const k of QUIET) delete process.env[k];
   process.env.STRIPE_WEBHOOK_SECRET = SECRET;
@@ -32,6 +37,7 @@ export function quietEnv({ checkout = 'on' } = {}) {
   // payable tests move it themselves.
   process.env.PAYOUTS_FROM = '2020-01-01T00:00:00Z';
   if (checkout) process.env.TICKET_CHECKOUT = checkout;
+  if (savedCard) process.env.SAVED_CARD_CHECKOUT = savedCard;
   return () => {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   };
@@ -95,7 +101,7 @@ export async function cleanup(key) {
   const db = pool();
   const mine = `SELECT id FROM tenants WHERE slug LIKE 'zz-tp-${key}%'`;
   await db.query("DELETE FROM stripe_events WHERE id LIKE 'evt_zz_tp_%'");
-  for (const t of ['balance_entries', 'holdback_ledger', 'visit_payments', 'message_sends', 'cashout_requests', 'fee_charges', 'appointments']) {
+  for (const t of ['balance_entries', 'holdback_ledger', 'pay_links', 'visit_payments', 'message_sends', 'cashout_requests', 'fee_charges', 'appointments']) {
     await db.query(`DELETE FROM ${t} WHERE tenant_id IN (${mine})`).catch((err) => { if (err.code !== '42P01') throw err; });
   }
   await db.query(`DELETE FROM tenants WHERE slug LIKE 'zz-tp-${key}%'`);
@@ -205,6 +211,16 @@ export function stripe(state = {}) {
   const tag = Math.random().toString(36).slice(2, 8);
   const drop = () => { throw new TypeError('fetch failed'); };
   const missing = (what) => { throw new StripeError(`No such ${what}`, { status: 404, code: 'resource_missing' }); };
+  // The client passed their bank's check: the waiting PaymentIntent is paid.
+  state.finish3ds = (id) => {
+    const it = state.intents.get(id);
+    const ch = {
+      id: `ch_zz_tp_3ds_${id}`, object: 'charge', status: 'succeeded', amount: it.amount, amount_refunded: 0, currency: 'usd',
+      payment_intent: id, created: Math.floor(Date.now() / 1000), balance_transaction: { id: 'txn', fee: state.feeCents },
+    };
+    state.charges.set(ch.id, ch);
+    Object.assign(it, { status: 'succeeded', latest_charge: ch.id, next_action: null });
+  };
   state.feeArrives = () => { state.feeLate = false; for (const c of state.charges.values()) c.balance_transaction = { id: 'txn', fee: state.feeCents }; };
   setStripeTransport(async (method, path, params, headers) => {
     const key = headers['Idempotency-Key'] || null;
@@ -224,6 +240,22 @@ export function stripe(state = {}) {
         state.keyed.set(key, { err });
         state.refuse = null;
         throw err;
+      }
+      // The bank wants the cardholder to confirm (3-D Secure). Asked to fail
+      // rather than wait (the desk's own charge), Stripe refuses outright.
+      if (state.ask3ds) {
+        if (params.error_on_requires_action === true) {
+          const err = new StripeError('Your card was declined. This transaction requires authentication.',
+            { status: 402, type: 'card_error', code: 'authentication_required', paymentIntentId: id });
+          state.intents.set(id, { id, object: 'payment_intent', status: 'requires_payment_method', amount: params.amount, currency: 'usd', metadata: params.metadata, customer: params.customer, latest_charge: null, last_payment_error: { message: err.message, code: err.code } });
+          state.keyed.set(key, { err });
+          throw err;
+        }
+        const waiting = { id, object: 'payment_intent', status: 'requires_action', amount: params.amount, currency: 'usd', metadata: params.metadata,
+          customer: params.customer, latest_charge: null, client_secret: `${id}_secret_zz`, next_action: { type: 'use_stripe_sdk' } };
+        state.intents.set(id, waiting);
+        state.keyed.set(key, { pi: waiting });
+        return waiting;
       }
       const ch = {
         id: `ch_zz_tp_${tag}_${state.n}`, object: 'charge', status: 'succeeded', amount: params.amount, amount_refunded: 0, currency: 'usd',

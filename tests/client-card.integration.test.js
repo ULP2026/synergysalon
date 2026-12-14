@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 
 import { cardDestination } from '../api/_lib/card-codes.js';
-import { call, cleanup, hook, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
+import { SIGNED, call, cleanup, hook, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -69,7 +69,7 @@ test('saved on Stripe, confirmed on the way back, and usable at checkout', { ski
     const c = (await call(f.cookie.nina, 'GET', `checkout?ref=${v.ref}`)).body;
     assert.deepEqual(c.cards, [{ card: 'client', brand: 'visa', last4: '1881' }]);
     const paid = await call(f.cookie.nina, 'POST', 'checkout', {
-      ref: v.ref, action: 'pay', requestId: crypto.randomUUID(), method: 'card', card: 'client', last4: '1881', authorized: true, tipCents: 0, totalCents: 10000,
+      ref: v.ref, action: 'pay', requestId: crypto.randomUUID(), method: 'card', card: 'client', last4: '1881', authorized: true, consent: SIGNED, tipCents: 0, totalCents: 10000,
     });
     assert.equal(paid.body.ok, true, JSON.stringify(paid.body));
     const pi = s.calls.find((x) => x.method === 'POST' && x.path === '/payment_intents').params;

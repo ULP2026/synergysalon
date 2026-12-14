@@ -8,6 +8,8 @@
  *           'card-code'    a code to the client on record, to reuse their card
  *           'card-verify'  check that code ({ code })
  *           'card-use'     attach the saved card, after a code or with { c }
+ *           'approve-pay'  pay at Checkout with the saved card, the client's own tap ({ approve })
+ *           'approve-check' what Stripe says after the client's bank check
  *   PATCH   reschedule
  *   DELETE  cancel (inside the policy's window, only with &late=ok)
  *
@@ -27,6 +29,7 @@ import {
 import { CLIENT_PRICES } from './_lib/config.js';
 import { EXCLUSION_VIOLATION, pool, transaction } from './_lib/db.js';
 import { flagFee } from './_lib/fees.js';
+import { approveCheck, approvePay, payLinkView } from './_lib/pay-link.js';
 import { cardFeesOn, publishableKey } from './_lib/stripe.js';
 import { sendCancellation, sendReschedule } from './_lib/email.js';
 import { mirrorToGoogle } from './_lib/google-mirror.js';
@@ -150,6 +153,14 @@ export default handler({
     const session = url.searchParams.get('cs') || '';
     const link = url.searchParams.get('c');
 
+    // A payment to approve (pay-link.js): the booking's own link first, then
+    // that payment link, which must belong to this very booking.
+    const approve = url.searchParams.get('approve');
+    if (approve) {
+      const appt = await load(pool(), req, tenant);
+      return json(res, 200, await payLinkView(tenant, appt, approve));
+    }
+
     if (step === 'choose' || (step === 'saved' && session)) {
       // The token first: nothing below runs for somebody without the link.
       const first = await load(pool(), req, tenant);
@@ -213,6 +224,11 @@ export default handler({
     const db = pool();
     const appt = await load(db, req, tenant);
     const action = String(body.action || '');
+
+    if (action === 'approve-pay' || action === 'approve-check') {
+      const id = body.approve ?? url.searchParams.get('approve');
+      return json(res, 200, await (action === 'approve-pay' ? approvePay : approveCheck)(tenant, appt, id));
+    }
 
     if (action === 'card') {
       assertHeld(appt);

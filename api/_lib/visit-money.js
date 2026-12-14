@@ -30,6 +30,14 @@ import { visitShare } from './visit-share.js';
  */
 export const ticketCheckoutOn = () => process.env.TICKET_CHECKOUT === 'on';
 
+/**
+ * A saved card as a way to pay at Checkout (item 3, 2026-12-14). Its own
+ * switch, off unless SAVED_CARD_CHECKOUT=on: the cards were saved under the
+ * no-show wording, so Chief ruled it stays off on live until the client's
+ * own signature is built and tested. Cash and outside-card do not ask it.
+ */
+export const savedCardCheckoutOn = () => process.env.SAVED_CARD_CHECKOUT === 'on';
+
 // Money that has moved, however it stands now. A try that is still going or
 // was refused has nothing to record.
 const MOVED = ['paid', 'refunded', 'disputed', 'dispute_lost'];

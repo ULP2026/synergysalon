@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
-import { call, cleanup, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
+import { SIGNED, call, cleanup, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -38,7 +38,7 @@ function bank() {
 const get = async (f, who) => (await call(f.cookie[who], 'GET', 'payroll')).body;
 const post = (f, who, body) => call(f.cookie[who], 'POST', 'payroll', body);
 const payFor = (f, a, o = {}) => call(f.cookie.owner, 'POST', 'checkout', {
-  ref: a.ref, action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, ...o,
+  ref: a.ref, action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, consent: SIGNED, ...o,
 });
 
 test("opening Payroll asks Stripe for a fee its notice never brought", { skip }, async () => {

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
-import { arrange, call, cleanup, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
+import { SIGNED, arrange, call, cleanup, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -46,7 +46,7 @@ function bank({ slow = 0 } = {}) {
 const get = async (f, who) => (await call(f.cookie[who], 'GET', 'payroll')).body;
 const post = (f, who, body) => call(f.cookie[who], 'POST', 'payroll', body);
 const pay = (f, a, o = {}) => call(f.cookie.owner, 'POST', 'checkout', {
-  ref: a.ref, action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, ...o,
+  ref: a.ref, action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, consent: SIGNED, ...o,
 });
 const written = async (f) => Number((await f.db.query(
   'SELECT COALESCE(sum(amount_cents), 0)::int AS c FROM balance_entries WHERE stylist_id = $1::uuid', [f.chairs.nina.id])).rows[0].c);

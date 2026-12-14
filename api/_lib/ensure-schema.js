@@ -15,6 +15,7 @@ import { GOOGLE_OPTIONAL_STYLISTS } from './config.js';
 import { DROP_CLEAN_DOWNS_ONCE } from './clean-down.js';
 import { STYLIST_NOSHOW_SCHEMA } from './stylist-noshow-schema.js';
 import { TIME_CLOCK_SCHEMA } from './time-clock-schema.js';
+import { CHECKOUT_CONSENT_SCHEMA } from './checkout-consent-schema.js';
 import { TICKET_SCHEMA } from './ticket-schema.js';
 
 const STATEMENTS = [
@@ -717,6 +718,9 @@ END $$`,
   ...STYLIST_NOSHOW_SCHEMA,
   // 075: the time clock (time-clock-schema.js).
   ...TIME_CLOCK_SCHEMA,
+  // 077: what the client signed when a saved card paid for a visit
+  // (checkout-consent-schema.js).
+  ...CHECKOUT_CONSENT_SCHEMA,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.

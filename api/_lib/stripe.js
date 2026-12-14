@@ -458,6 +458,26 @@ export function chargePresent({ customer, paymentMethod, amountCents, group, met
 }
 
 /**
+ * A saved card charged while the client is on their own phone, approving it
+ * (pay-link.js). Unlike chargePresent, a bank that wants the cardholder to
+ * confirm (3-D Secure) leaves the PaymentIntent waiting, `requires_action`
+ * with its client_secret, for Stripe.js on the client's page to finish.
+ */
+export function chargeWithClient({ customer, paymentMethod, amountCents, group, metadata, idempotencyKey }) {
+  return call('POST', '/payment_intents', {
+    amount: amountCents,
+    currency: 'usd',
+    customer,
+    payment_method: paymentMethod,
+    payment_method_types: ['card'],
+    confirm: true,
+    use_stripe_sdk: true,
+    transfer_group: group,
+    metadata,
+  }, { idempotencyKey });
+}
+
+/**
  * The PaymentIntent made for a visit payment, found by the payment's id in
  * its metadata, or null: how a charge whose answer was lost is found again.
  * A listing, not Stripe's search, which runs a minute or more behind.

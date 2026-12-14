@@ -352,7 +352,7 @@ export async function useSavedCard(db, tenant, appointmentId, { source, confirme
  * on that very number (the A2P rule: only people who opted in are texted).
  * Never used for the saved scope: that is cardDestination's alone.
  */
-async function bookingAddress(db, tenantId, a) {
+export async function bookingAddress(db, tenantId, a) {
   const email = String(a.guest_email || '').trim().toLowerCase();
   if (email.includes('@') && !emailProblem(email)) {
     return { channel: 'email', to: email, name: a.guest_name, hint: maskEmail(email) };

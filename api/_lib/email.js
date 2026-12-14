@@ -666,6 +666,23 @@ export function sendCardLinkEmail({ to, name, url, service, stylist, when, until
   });
 }
 
+/**
+ * The link a client opens to approve a payment with their saved card when
+ * their bank wants to confirm it (pay-link.js). Not an automation and not
+ * kept in Email History, because it holds a working link to the booking.
+ */
+export function sendPayLinkEmail({ to, name, url, total, last4, words }, tenant = {}) {
+  const shop = shopFrom(tenant);
+  return send(shop, to, `Please approve your payment to ${shop.name}`, {
+    heading: `Hi ${first(name)},`,
+    intro: `Please approve your payment of ${total} with your card ending ${last4}. `
+      + 'Your bank may ask you to confirm it. The link works for 30 minutes.',
+    rows: [['Total', total], ['Card', `Ending ${last4}`], ['You agree', words]],
+    action: { label: 'Approve payment', href: url },
+    footnote: 'If you are not at the salon or did not expect this, ignore this email: nothing is charged.',
+  });
+}
+
 /** A sent welcome or reminder rebuilt from its log row (Email History), with a placeholder for the link that is never kept. */
 export function previewInvite(kept, tenant = {}) {
   return welcomeEmail({ ...kept, link: null }, tenant);

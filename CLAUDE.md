@@ -817,6 +817,49 @@ Where it lives in the console (Task 12):
   `contactDetail`'s `visitCard`, in the viewer's chair (`pxVisitCardHtml`).
   It is only shown, never copied onto the client.
   `tests/profile-visit-card.integration.test.js`.
+- **A saved card pays at Checkout only with the client's signature**
+  (item 3, built 2026-12-14; Chief's ruling, task comment 1800200000133534:
+  the cards were saved under the no-show wording, so a desk's yes is not
+  the client's). Its own switch, `SAVED_CARD_CHECKOUT=on`
+  (`savedCardCheckoutOn()`, visit-money.js), unset everywhere, so a deploy
+  turns saved-card payments at Checkout off on live until RJ sets it after
+  the Stripe test-mode run; cash and outside-card do not ask it (409
+  `SAVED_CARD_OFF`). On the client's screen the words (`consentWords`, the
+  console; `consentLine`, visit-pay.js, the one stored: "I agree to pay
+  $72.00 to Synergy Salon today with my Visa ending 1234 for this
+  visit.") sit over a signature box (`wirePaySig`); Pay waits for a
+  signature, and a new tip clears it. The server refuses a card without a
+  PNG data URL of at most 200 KB (400 `NO_CONSENT`) and keeps, on the try
+  itself, `consent_via`, `consent_text`, `consent_signature`,
+  `consent_cents`, `consent_at` (migration 077, also in ensure-schema,
+  `checkout-consent-schema.js`); a declined try keeps them too. The
+  ticket's payment row shows "Signed by the client" with the picture.
+  With no card of their own, Checkout also offers the card saved on the
+  client's next booked visit in the same chair (`upcoming`), charged under
+  that visit's customer and never copied.
+  `tests/checkout-consent.integration.test.js`, `tests/checkout-consent-ui.test.js`.
+  **When the bank asks** (3-D Secure, part 2, same day): the try ends
+  `requires_action`, nothing taken, and Checkout offers **Send the client
+  a link to approve** (`payLink` in the console). `pay-link.js`: a
+  `pay_links` row (077) with the card, tip and total the client agreed
+  to, thirty minutes (`LINK_MINUTES`), sent by email or a consented text
+  to where the card was saved, else the booking's own address
+  (`cardDestination`, `bookingAddress`), never shown to the desk (it is
+  the manage link plus `&approve=<id>`); a new one cancels the last, and
+  `link-cancel` takes it back. Sending charges nothing and is refused for
+  everything a card payment is (`checkTry`, shared with `payVisit`), and
+  409 `NO_WAY_TO_REACH`. On `appointment.html?approve=` the client sees the
+  same words and presses Approve and pay (`approve-pay`): one payment, its
+  request id the link's id, `consent_via = 'link'`, the words, the amount
+  and the time kept, `authorized_by` the sender; charged with the client
+  present (`chargeWithClient`, no `error_on_requires_action`), so a bank
+  check returns its client secret and Stripe.js (loaded only then) runs
+  `handleNextAction`, then `approve-check`. `settleIntent` keeps such a
+  try `charging` for the link's thirty minutes instead of letting it go.
+  The ticket shows "Waiting for the client to approve ... link until";
+  the payment row "Approved by the client on their phone". Needs
+  `STRIPE_PUBLISHABLE_KEY`. `tests/checkout-pay-link.integration.test.js`,
+  `tests/checkout-pay-link-ui.test.js`.
 - **The ticket: no Delete Ticket, History, New client or Returning**
   (Sydaria's list, items 5 and 6, asked for by RJ on 2026-12-12). Delete
   Ticket is gone from the ticket for everyone, owners included: Cancel

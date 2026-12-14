@@ -85,9 +85,9 @@ test('the tip is worked out in whole cents, and choosing none is a choice', () =
 
 test('what is sent is what the client was shown, with their yes', () => {
   const { payBody } = lift(['payBody']);
-  const p = { co: CO, way: 'visit', requestId: 'u1', tip: 2000, keptBy: null };
+  const p = { co: CO, way: 'visit', requestId: 'u1', tip: 2000, keptBy: null, sig: 'data:image/png;base64,S' };
   assert.deepEqual(payBody(p), { ref: 'R1', action: 'pay', requestId: 'u1', tipCents: 2000, totalCents: 12000,
-    method: 'card', card: 'visit', last4: '4242', authorized: true });
+    method: 'card', card: 'visit', last4: '4242', authorized: true, consent: { signature: 'data:image/png;base64,S' } });
   assert.deepEqual(payBody({ ...p, way: 'cash', keptBy: 'stylist' }),
     { ref: 'R1', action: 'pay', requestId: 'u1', tipCents: 2000, totalCents: 12000, method: 'cash', keptBy: 'stylist' });
   assert.deepEqual(payBody({ ...p, way: 'outside_card', keptBy: 'salon' }).method, 'outside_card');

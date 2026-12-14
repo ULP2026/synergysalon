@@ -35,11 +35,12 @@ import {
   StripeError, cardFeesOn, chargePresent, findPaymentIntent, getCharge, getPaymentIntent, refundCharge, stripeReady,
 } from './stripe.js';
 import { tenantById } from './tenant.js';
-import { recordShare, ticketCheckoutOn } from './visit-money.js';
+import { recordShare, savedCardCheckoutOn, ticketCheckoutOn } from './visit-money.js';
 import { visitLines, visitLinesSql, visitNameSql } from './visit.js';
 
 export const TIP_PCTS = [15, 20, 25];            // and a custom amount, or none
-const LIVE = ['charging', 'paid', 'disputed'];
+export const LIVE = ['charging', 'paid', 'disputed'];
+export const LINK_MINUTES = 30;                  // a pay link, and a client confirming with their bank, wait this long
 const METHODS = ['card', 'cash', 'outside_card'];
 const CLOSED = ['cancelled', 'no_show'];
 const CARD_MIN = 50;                             // Stripe takes no less, in cents
@@ -48,9 +49,35 @@ const LOOK_AFTER_MS = 15000;                     // a charge still going is aske
 const GIVE_UP_MS = 10 * 60000;                   // one Stripe has no trace of by then was never made
 
 const dollars = (cents) => `$${(cents / 100).toFixed(2)}`;
+const SIGNATURE_MAX = 200 * 1024;                // characters of a data URL: a signature, not a photo
+const PNG_MAGIC = '89504e470d0a1a0a';
+const BRANDS = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover',
+  diners: 'Diners Club', jcb: 'JCB', unionpay: 'UnionPay' };
+const brandName = (b) => {
+  const k = String(b || '').toLowerCase();
+  return BRANDS[k] || (k ? k[0].toUpperCase() + k.slice(1) : 'card');
+};
+
+/**
+ * The words a client signs to pay with a saved card. Built here from what is
+ * about to be charged, never taken from the browser; the client's screen
+ * writes the same sentence (staff/index.html, consentWords), and what is
+ * stored is this one.
+ */
+export const consentLine = ({ salon, totalCents, brand, last4 }) =>
+  `I agree to pay ${dollars(totalCents)} to ${salon} today with my ${brandName(brand)} ending ${last4} for this visit.`;
+
+/** A PNG data URL of a signature, or null: anything else is not one. */
+function signatureFrom(consent) {
+  const sig = consent && typeof consent === 'object' ? consent.signature : null;
+  const head = 'data:image/png;base64,';
+  if (typeof sig !== 'string' || !sig.startsWith(head) || sig.length > SIGNATURE_MAX) return null;
+  const bytes = Buffer.from(sig.slice(head.length), 'base64');
+  return bytes.length > 8 && bytes.subarray(0, 8).toString('hex') === PNG_MAGIC ? sig : null;
+}
 const total = (p) => p.service_cents + p.tip_cents;
-const refuse = (code, message) => ({ code, message });
-const stop = (why, extra) => Object.assign(new HttpError(409, why.message, why.code), extra ? { extra } : null);
+export const refuse = (code, message) => ({ code, message });
+export const stop = (why, extra) => Object.assign(new HttpError(409, why.message, why.code), extra ? { extra } : null);
 
 // Money Stripe took that needs a person; the code stays on the payment.
 const ERRORS = {
@@ -73,6 +100,10 @@ export const paymentView = (p) => ({
   by: p.authorized_by_name,
   at: p.charged_at || p.authorized_at,
   receiptSentAt: p.receipt_sent_at,
+  // What the client agreed to, for a saved card paid with since item 3.
+  consent: p.consent_via
+    ? { via: p.consent_via, at: p.consent_at, text: p.consent_text, signature: p.consent_signature }
+    : null,
 });
 
 /** Every payment and try on a visit, newest first. */
@@ -82,12 +113,12 @@ export async function paymentsFor(appointmentId, db = { query }) {
   return rows;
 }
 const paymentById = async (id) => (await query('SELECT * FROM visit_payments WHERE id = $1::uuid', [id])).rows[0];
-const answer = async (id) => {
+export const answer = async (id) => {
   const p = await paymentById(id);
   return { ok: p.status === 'paid', payment: paymentView(p) };
 };
 
-async function visitFor(db, tenant, ref, { lock = false } = {}) {
+export async function visitFor(db, tenant, ref, { lock = false } = {}) {
   const { rows: [a] } = await db.query(
     `SELECT a.id, a.ref, a.status, a.starts_at, a.price_cents, a.contact_id, a.stylist_id, a.guest_name, a.guest_email,
             a.hold_until, a.card_pm_id, a.card_brand, a.card_last4, a.card_customer_id,
@@ -97,7 +128,13 @@ async function visitFor(db, tenant, ref, { lock = false } = {}) {
             c.name AS contact_name, c.email AS contact_email, c.stripe_customer_id,
             c.card_on_file IS NOT FALSE AS client_card_on, c.card_pm_id AS client_pm_id, c.card_brand AS client_brand, c.card_last4 AS client_last4,
             (c.card_exp_year, c.card_exp_month) >= (EXTRACT(YEAR FROM now())::int, EXTRACT(MONTH FROM now())::int) AS client_card_good,
-            (SELECT array_agg(h.slug) FROM services h WHERE h.tenant_id = a.tenant_id AND to_jsonb(h) ->> 'price_unit' = 'hour') AS hourly
+            (SELECT array_agg(h.slug) FROM services h WHERE h.tenant_id = a.tenant_id AND to_jsonb(h) ->> 'price_unit' = 'hour') AS hourly,
+            (SELECT jsonb_build_object('pm', n.card_pm_id, 'customer', n.card_customer_id, 'brand', n.card_brand, 'last4', n.card_last4)
+               FROM appointments n
+              WHERE n.contact_id = a.contact_id AND n.tenant_id = a.tenant_id AND n.stylist_id = a.stylist_id AND n.id <> a.id
+                AND n.status = 'booked' AND n.starts_at >= now()
+                AND n.card_pm_id IS NOT NULL AND n.card_customer_id IS NOT NULL AND n.card_last4 IS NOT NULL
+              ORDER BY n.starts_at LIMIT 1) AS upcoming_card
        FROM appointments a
        JOIN stylists s ON s.id = a.stylist_id
        JOIN services v ON v.id = a.service_id
@@ -135,6 +172,13 @@ async function visitFor(db, tenant, ref, { lock = false } = {}) {
   if (a.client_pm_id && a.client_card_on && a.stripe_customer_id && a.client_card_good && a.client_pm_id !== a.card_pm_id) {
     a.cards.push({ card: 'client', pm: a.client_pm_id, customer: a.stripe_customer_id, brand: a.client_brand, last4: a.client_last4 });
   }
+  // With no card of their own, the one saved on their next visit in this
+  // chair, as their profile shows it (contacts.js, visitCard); charged under
+  // the customer it was saved with, and never copied onto the client.
+  const up = a.upcoming_card;
+  if (!a.client_pm_id && up && !a.cards.some((c) => c.pm === up.pm)) {
+    a.cards.push({ card: 'upcoming', pm: up.pm, customer: up.customer, brand: up.brand, last4: up.last4 });
+  }
   return a;
 }
 
@@ -145,7 +189,7 @@ const LIVE_WHY = {
 };
 
 /** Why this visit cannot be paid for now, or null. The screen and the press both ask here. */
-function whyNot(tenant, a, live) {
+export function whyNot(tenant, a, live) {
   if (live) return LIVE_WHY[live.status];
   if (!ticketCheckoutOn()) return refuse('CHECKOUT_OFF', 'Taking payment in the app is not switched on.');
   if (a.status === 'cancelled') return refuse('VISIT_STATUS', 'This visit is cancelled. Reopen it to take payment.');
@@ -166,8 +210,9 @@ function whyNot(tenant, a, live) {
 }
 
 /** Why a card cannot be used, when the visit itself can be paid for. */
-function whyNoCard(a) {
+export function whyNoCard(a) {
   if (!cardFeesOn()) return refuse('CHARGES_OFF', 'Card charges are not switched on yet.');
+  if (!savedCardCheckoutOn()) return refuse('SAVED_CARD_OFF', 'Paying with a saved card is not switched on yet.');
   if (!a.cards.length) return refuse('NO_CARD', 'There is no card saved for this client.');
   return null;
 }
@@ -188,6 +233,7 @@ export async function checkoutFor(tenant, user, ref) {
     visitStatus: a.status,
     startsAt: a.starts_at,
     client: a.contact_name || a.guest_name,
+    salon: tenant.name,
     email: a.contact_email || a.guest_email || null,
     stylist: a.stylist_name,
     lines: a.bill,
@@ -215,6 +261,9 @@ export async function payVisit(tenant, user, ref, body) {
   if (byCard && body.authorized !== true) {
     throw new HttpError(400, "Show the client the total and the card's last 4 digits and get their yes first.", 'NOT_AUTHORIZED');
   }
+  // The client's own signature under the words (Chief, item 3): a desk's yes is not theirs.
+  const signature = byCard ? signatureFrom(body.consent) : null;
+  if (byCard && !signature) throw new HttpError(400, 'The client has to sign to pay with a saved card.', 'NO_CONSENT');
   if (!byCard && !['salon', 'stylist'].includes(keptBy)) throw new HttpError(400, 'Say who kept the money: the salon or the stylist.');
   const used = () => new HttpError(409, 'That request was already used for another payment.', 'REQUEST_USED');
 
@@ -227,35 +276,26 @@ export async function payVisit(tenant, user, ref, body) {
         if (seen.appointment_id !== a.id || seen.method !== method || total(seen) !== totalCents || seen.tip_cents !== tipCents) throw used();
         return { p: seen, again: true };
       }
-      const live = (await paymentsFor(a.id, c)).find((p) => LIVE.includes(p.status));
-      const why = whyNot(tenant, a, live) || (byCard ? whyNoCard(a) : null);
-      if (why) throw stop(why);
-      const card = byCard ? a.cards.find((x) => x.card === body.card) : null;
-      if (byCard && !card) throw stop(refuse('NO_CARD', 'That card is no longer saved. Open checkout again.'));
-      if (byCard && card.last4 !== body.last4) {
-        throw stop(refuse('CARD_CHANGED', `The saved card ends ${card.last4}. Show it to the client again.`), { last4: card.last4 });
-      }
-      const due = a.serviceCents + tipCents;
-      if (due !== totalCents) {
-        throw stop(refuse('TOTAL_CHANGED', `The total is now ${dollars(due)}. Show it to the client again.`),
-          { serviceCents: a.serviceCents, totalCents: due });
-      }
-      if (due === 0) throw stop(refuse('NOTHING_TO_PAY', 'There is nothing to pay: the visit costs $0 and there is no tip.'));
-      if (byCard && due < CARD_MIN) throw stop(refuse('CARD_MINIMUM', `A card payment has to be at least ${dollars(CARD_MIN)}.`));
+      const { card, due } = await checkTry(c, tenant, a, { byCard, card: body.card, last4: body.last4, tipCents, totalCents });
       // Recorded with its share in one go, which locks the stylist: locked
       // here first, or two visits paid at once each wait on the other.
       if (!byCard) await c.query('SELECT 1 FROM stylists WHERE id = $1::uuid FOR UPDATE', [a.stylist_id]);
       const { rows: [p] } = await c.query(
         `INSERT INTO visit_payments (tenant_id, appointment_id, stylist_id, request_id, method, status, service_cents, tip_cents, lines,
                                      arrangement, kept_by, card_pm_id, card_customer_id, card_brand, card_last4,
-                                     charged_at, authorized_by, authorized_by_name)
+                                     charged_at, authorized_by, authorized_by_name,
+                                     consent_via, consent_text, consent_signature, consent_cents, consent_at)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::int, $8::int, $9::jsonb,
                  $10::jsonb, $11::text, $12::text, $13::text, $14::text, $15::text,
-                 CASE WHEN $6::text = 'paid' THEN now() END, $16::uuid, $17::text)
+                 CASE WHEN $6::text = 'paid' THEN now() END, $16::uuid, $17::text,
+                 $18::text, $19::text, $20::text, $21::int, CASE WHEN $18::text IS NULL THEN NULL ELSE now() END)
          RETURNING *`,
         [tenant.id, a.id, a.stylist_id, requestId, method, byCard ? 'charging' : 'paid', a.serviceCents, tipCents, JSON.stringify(a.bill),
           JSON.stringify(a.arrangement), byCard ? null : keptBy, card?.pm ?? null, card?.customer ?? null, card?.brand ?? null,
-          card?.last4 ?? null, user.id, user.name || user.email]);
+          card?.last4 ?? null, user.id, user.name || user.email,
+          byCard ? 'signature' : null,
+          byCard ? consentLine({ salon: tenant.name, totalCents: due, brand: card.brand, last4: card.last4 }) : null,
+          signature, byCard ? due : null]);
       if (!byCard) await recordShare(c, p.id);
       return { p };
     });
@@ -269,6 +309,50 @@ export async function payVisit(tenant, user, ref, body) {
   else if (byCard) await charge(p);
   else await nowPaid(p.id);
   return answer(p.id);
+}
+
+/**
+ * Whether this visit can be paid now as asked, and with what: the card named
+ * (by its place, checked by its last 4) and the total the client was shown,
+ * worked out again here. Throws the refusal; a payment and a pay link both
+ * ask it, under the visit's lock.
+ */
+export async function checkTry(c, tenant, a, { byCard, card: which, last4, tipCents, totalCents }) {
+  const live = (await paymentsFor(a.id, c)).find((p) => LIVE.includes(p.status));
+  const why = whyNot(tenant, a, live) || (byCard ? whyNoCard(a) : null);
+  if (why) throw stop(why);
+  const card = byCard ? a.cards.find((x) => x.card === which) : null;
+  if (byCard && !card) throw stop(refuse('NO_CARD', 'That card is no longer saved. Open checkout again.'));
+  if (byCard && card.last4 !== last4) {
+    throw stop(refuse('CARD_CHANGED', `The saved card ends ${card.last4}. Show it to the client again.`), { last4: card.last4 });
+  }
+  const due = a.serviceCents + tipCents;
+  if (due !== totalCents) {
+    throw stop(refuse('TOTAL_CHANGED', `The total is now ${dollars(due)}. Show it to the client again.`),
+      { serviceCents: a.serviceCents, totalCents: due });
+  }
+  if (due === 0) throw stop(refuse('NOTHING_TO_PAY', 'There is nothing to pay: the visit costs $0 and there is no tip.'));
+  if (byCard && due < CARD_MIN) throw stop(refuse('CARD_MINIMUM', `A card payment has to be at least ${dollars(CARD_MIN)}.`));
+  return { card, due };
+}
+
+/**
+ * A card try written as `charging` before Stripe is called, with what the
+ * client agreed to: a signature at the desk or the tap on a pay link.
+ */
+export async function insertCardTry(c, { tenant, a, requestId, tipCents, card, due, actor, consent }) {
+  const { rows: [p] } = await c.query(
+    `INSERT INTO visit_payments (tenant_id, appointment_id, stylist_id, request_id, method, status, service_cents, tip_cents, lines,
+                                 arrangement, card_pm_id, card_customer_id, card_brand, card_last4, authorized_by, authorized_by_name,
+                                 consent_via, consent_text, consent_signature, consent_cents, consent_at)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'card', 'charging', $5::int, $6::int, $7::jsonb,
+             $8::jsonb, $9::text, $10::text, $11::text, $12::text, $13::uuid, $14::text,
+             $15::text, $16::text, $17::text, $18::int, now())
+     RETURNING *`,
+    [tenant.id, a.id, a.stylist_id, requestId, a.serviceCents, tipCents, JSON.stringify(a.bill), JSON.stringify(a.arrangement),
+      card.pm, card.customer, card.brand, card.last4, actor.id, actor.name,
+      consent.via, consentLine({ salon: tenant.name, totalCents: due, brand: card.brand, last4: card.last4 }), consent.signature ?? null, due]);
+  return p;
 }
 
 /** Sends one try at the card, after its row is committed. */
@@ -296,13 +380,13 @@ async function charge(p) {
   await settleIntent(p.id, pi);
 }
 
-const keepIntent = (id, pi) => pi && query(
+export const keepIntent = (id, pi) => pi && query(
   'UPDATE visit_payments SET payment_intent_id = COALESCE(payment_intent_id, $2::text) WHERE id = $1::uuid', [id, pi]);
 
-const BANK_ASKS = "The card's bank wants the client to approve this payment, which cannot be done here. Nothing was taken. Use another card or another way to pay.";
+const BANK_ASKS = "The card's bank wants the client to approve this payment. Nothing was taken. Send the client a link to approve it on their phone, or use another way to pay.";
 
 /** Stripe said no. Only a payment still going is marked; its PaymentIntent is let go so it can never be paid later. */
-async function notTaken(paymentId, code, message, piId = null) {
+export async function notTaken(paymentId, code, message, piId = null) {
   const bank = code === 'authentication_required';
   const { rows: [p] } = await query(
     `UPDATE visit_payments SET status = $2::text, error = $3::text, payment_intent_id = COALESCE(payment_intent_id, $4::text)
@@ -322,7 +406,15 @@ async function notTaken(paymentId, code, message, piId = null) {
  * is told "paid" without that figure, which follows.
  */
 export async function settleIntent(paymentId, pi, { wait = false } = {}) {
-  if (pi?.status === 'requires_action') return notTaken(paymentId, 'authentication_required', null, pi.id);
+  if (pi?.status === 'requires_action') {
+    // The client approving on their own phone is still with their bank: left
+    // going, never cancelled under them, for as long as a link lasts.
+    const { rows: [mine] } = await query(
+      `SELECT 1 FROM visit_payments WHERE id = $1::uuid AND consent_via = 'link' AND status = 'charging'
+          AND consent_at > now() - make_interval(mins => $2::int)`, [paymentId, LINK_MINUTES]);
+    if (mine) { await keepIntent(paymentId, pi.id); return 'charging'; }
+    return notTaken(paymentId, 'authentication_required', null, pi.id);
+  }
   if (pi?.status === 'requires_payment_method' || pi?.status === 'canceled') {
     return notTaken(paymentId, pi.last_payment_error?.code, pi.last_payment_error?.message, pi.id);
   }
@@ -375,7 +467,7 @@ export async function settleIntent(paymentId, pi, { wait = false } = {}) {
 }
 
 /** Asks Stripe what became of a charge. Reads only: it can never charge. True when the payment may have changed. */
-async function lookUp(p) {
+export async function lookUp(p) {
   if (!stripeReady()) return false;
   try {
     const pi = p.payment_intent_id ? await getPaymentIntent(p.payment_intent_id)

@@ -11,7 +11,7 @@ import test, { after, before } from 'node:test';
 
 import guestPage from '../api/appointment.js';
 import { karenReply } from '../api/_lib/karen-sms.js';
-import { CUS, PM, arrange, call, cleanup, day, noStripe, quietEnv, renter, setup, stripe, visit, written } from './ticket-fixtures.js';
+import { CUS, PM, SIGNED, arrange, call, cleanup, day, noStripe, quietEnv, renter, setup, stripe, visit, written } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -21,7 +21,7 @@ after(() => { restore(); noStripe(); });
 const look = (f, who, a) => call(f.cookie[who], 'GET', `checkout?ref=${a.ref}`);
 const post = (f, who, a, body) => call(f.cookie[who], 'POST', 'checkout', { ref: a.ref, ...body });
 const card = (o = {}) => ({
-  action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, ...o,
+  action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, consent: SIGNED, ...o,
 });
 const cash = (o = {}) => ({ action: 'pay', requestId: randomUUID(), method: 'cash', keptBy: 'salon', tipCents: 0, totalCents: 10000, ...o });
 const charges = (s) => s.calls.filter((c) => c.method === 'POST' && c.path === '/payment_intents');
@@ -40,6 +40,7 @@ test('what checkout shows: the lines, the total, the tips to offer and the card'
       visitStatus: 'booked',
       startsAt: null,
       client: 'ZZ TP Client',
+      salon: 'ZZ TP Salon',
       email: `zz-tp-pay1-client@example.com`,
       stylist: 'ZZ TP nina',
       lines: [{ name: 'ZZ cut', priceCents: 6000, perHour: false }, { name: 'ZZ color', priceCents: 4500, perHour: false }],
@@ -53,6 +54,7 @@ test('what checkout shows: the lines, the total, the tips to offer and the card'
       payments: [],
       canRefund: false,
       canEditTicket: true,
+      link: null,
     });
     assert.equal((await look(f, 'owner', a)).body.canRefund, true);
     assert.equal((await look(f, 'rosa', a)).status, 404, 'somebody else\'s visit');
@@ -137,12 +139,13 @@ test('a card on file: the total and last 4 authorised, charged once, the balance
     const r = await post(f, 'nina', a, press);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.ok, true);
-    const { id, at, ...shown } = r.body.payment;
+    const { id, at, consent, ...shown } = r.body.payment;
     assert.ok(id && at);
     assert.deepEqual(shown, {
       method: 'card', keptBy: null, status: 'paid', card: { brand: 'visa', last4: '4242' }, serviceCents: 10000, tipCents: 2000,
       totalCents: 12000, refundedCents: 0, error: null, by: 'ZZ TP nina', receiptSentAt: null,
     });
+    assert.deepEqual([consent.via, consent.text], ['signature', 'I agree to pay $120.00 to ZZ TP Salon today with my Visa ending 4242 for this visit.']);
     const [c] = charges(s);
     assert.deepEqual([c.params.amount, c.params.customer, c.params.payment_method, c.params.confirm, c.params.off_session, c.params.error_on_requires_action],
       [12000, CUS, PM, true, undefined, true]);

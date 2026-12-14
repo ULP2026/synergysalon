@@ -124,6 +124,17 @@
     </div>
   </section>
 
+  <section id="pay" class="card hidden" aria-labelledby="payTitle">
+    <h2 id="payTitle">Approve your payment</h2>
+    <div class="row"><span>Total</span><b id="payTotal"></b></div>
+    <div class="row"><span>Card</span><b id="payCard"></b></div>
+    <p id="payWords" style="margin:14px 0;font-weight:600"></p>
+    <div class="actions">
+      <button type="button" class="btn" id="payGo">Approve and pay</button>
+    </div>
+    <p class="muted" id="payNote" style="margin:12px 0 0;font-size:14px">Your bank may ask you to confirm. Nothing is charged until you approve.</p>
+  </section>
+
   <p class="muted" style="margin-top:28px;font-size:15px">Questions? Call or text the salon at
     <a href="tel:+18136542055">813.654.2055</a>.</p>
 </main>
@@ -418,7 +429,76 @@
     }).catch(function (e) { say(e.message, true); }).then(function () { b.disabled = false; });
   };
 
-  load();
+  // A payment the salon asked the client to approve (pay-link.js): only
+  // this, never the booking's other steps. Stripe.js is loaded only when the
+  // bank asks the client to confirm.
+  var approve = q.get('approve') || '', checks = 0;
+  function money(c) { return '$' + (c / 100).toFixed(2); }
+  function payState(d) {
+    var a = d.approve || d;
+    var go = $('payGo');
+    go.classList.add('hidden');
+    if (a.state === 'open') { go.classList.remove('hidden'); go.disabled = false; go.textContent = 'Approve and pay'; return; }
+    $('payNote').textContent = '';
+    if (a.state === 'paid') { $('payTitle').textContent = 'Paid'; say('Thank you! Your payment went through. You can close this page.'); return; }
+    if (a.state === 'processing') {
+      if (++checks > 24) { say('This is taking longer than usual. The salon can see when it goes through.'); return; }
+      say('Checking with your bank\u2026'); setTimeout(checkPay, 2500); return;
+    }
+    if (a.state === 'confirm') { confirmWithBank(a); return; }
+    if (a.state === 'failed') { say((a.message || 'Your card was not charged.') + ' Please let the salon know.', true); return; }
+    if (a.state === 'expired') { say('This link has run out. Please ask the salon for a new one.', true); return; }
+    say('The salon cancelled this link. Please ask them for a new one.', true);
+  }
+  function checkPay() {
+    call('POST', '&approve=' + encodeURIComponent(approve), { action: 'approve-check', approve: approve })
+      .then(payState).catch(function (e) { say(e.message, true); });
+  }
+  function confirmWithBank(a) {
+    say('Your bank wants you to confirm this payment.');
+    var go = function () {
+      window.Stripe(a.publishableKey).handleNextAction({ clientSecret: a.clientSecret })
+        .then(function (r) {
+          if (r && r.error) {
+            // Closed or refused at the bank: nothing was charged. Approve again
+            // reopens the same payment, never a second one.
+            say(r.error.message + ' Nothing was charged. You can try again.', true);
+            var b = $('payGo');
+            b.classList.remove('hidden');
+            busy(b, false, 'Try again');
+            return;
+          }
+          checkPay();
+        });
+    };
+    if (window.Stripe) return go();
+    var sc = document.createElement('script');
+    sc.src = 'https://js.stripe.com/v3/';
+    sc.onload = go;
+    sc.onerror = function () { say('We could not reach your bank\'s page. Please let the salon know.', true); };
+    document.head.appendChild(sc);
+  }
+  function loadPay() {
+    $('title').textContent = 'Your payment';
+    $('lede').textContent = '';
+    call('GET', '&approve=' + encodeURIComponent(approve)).then(function (d) {
+      var a = d.approve;
+      $('payTotal').textContent = money(a.totalCents);
+      $('payCard').textContent = (a.brand ? a.brand.charAt(0).toUpperCase() + a.brand.slice(1) + ' ' : '') + 'ending ' + a.last4;
+      $('payWords').textContent = a.words;
+      $('pay').classList.remove('hidden');
+      payState(a);
+    }).catch(function (e) { say(e.message, true); });
+  }
+  $('payGo').onclick = function () {
+    var b = this;
+    busy(b, true, 'Approving\u2026');
+    quiet();
+    call('POST', '&approve=' + encodeURIComponent(approve), { action: 'approve-pay', approve: approve })
+      .then(payState).catch(function (e) { busy(b, false, 'Approve and pay'); say(e.message, true); });
+  };
+
+  if (approve) loadPay(); else load();
 })();
 </script>
 </body>

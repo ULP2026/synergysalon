@@ -3236,6 +3236,9 @@
   .vp-amt { display: grid; justify-items: end; gap: 4px; flex: none; }
   .vp-amt b { font-variant-numeric: tabular-nums; }
   .vp-why { margin: 8px 0 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink); }
+  .vp-consent { margin: 8px 0 0; display: grid; gap: 4px; }
+  .vp-consent small { color: var(--muted); }
+  .vp-sig { display: block; max-width: 220px; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
   .vp-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
   .vp.tried { background: var(--raise); }
   /* Checkout. The staff step is an ordinary window; the client's fills the
@@ -3296,6 +3299,13 @@
   .pay-other .cof-money > i { font-size: 1.3rem; left: 14px; }
   .pay-mid .pay-go { height: 64px; font-size: 1.2rem; white-space: normal; line-height: 1.2; }
   .pay-fine { margin: 12px 0 0; text-align: center; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; }
+  /* Item 3: the client signs under the words before a saved card pays. */
+  .pay-sign { margin: 16px 0 0; text-align: left; }
+  .pay-words { margin: 0 0 8px; font-size: var(--fs-sm); line-height: 1.5; color: var(--ink); }
+  .pay-sig { display: block; width: 100%; height: 160px; border: 1.5px dashed var(--line-strong, var(--line)); border-radius: 12px;
+    background: #fff; touch-action: none; cursor: crosshair; }
+  .pay-sig-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; min-height: 32px; }
+  .pay-sig-foot small { color: var(--muted); }
   .pay-mark { display: grid; place-items: center; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%;
               background: color-mix(in srgb, var(--ok) 16%, var(--card)); color: var(--ok); }
   .pay-mark .ic { width: 44px; height: 44px; }
@@ -8964,6 +8974,18 @@ function cardLabel(card) {
 }
 
 /**
+ * The words a client signs to pay with a saved card (item 3). The server
+ * writes the same sentence from what it charges and stores its own
+ * (visit-pay.js, consentLine); tests/checkout-consent-ui.test.js holds the two
+ * to each other.
+ */
+function consentWords(salon, totalCents, card) {
+  const b = String(card.brand || '').toLowerCase();
+  const brand = CARD_BRANDS[b] || (b ? b[0].toUpperCase() + b.slice(1) : 'card');
+  return `I agree to pay $${(totalCents / 100).toFixed(2)} to ${salon} today with my ${brand} ending ${card.last4} for this visit.`;
+}
+
+/**
  * What the client agrees to at the desk when their card on file is used,
  * from the policy that will be stored on the visit (the salon's as loaded):
  * the card's last 4, the fee and the window. Its version goes with the
@@ -12261,6 +12283,10 @@ function paymentRow(p, canRefund) {
       <span class="vp-amt"><b>${esc(finMoney(p.totalCents))}</b><span class="chip ${cls}">${esc(label)}</span>
         ${p.refundedCents ? `<small>${esc(finMoney(p.refundedCents))} refunded</small>` : ''}</span></div>
     ${p.error ? `<p class="vp-why">${esc(p.error)}</p>` : ''}
+    ${p.consent ? `<div class="vp-consent"><small>${p.consent.via === 'link' ? 'Approved by the client on their phone' : 'Signed by the client'}${
+      p.consent.at ? ` · <span data-no-i18n>${esc(fmtWhen(p.consent.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span>` : ''}</small>
+      ${/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.consent.signature || '') ? `<img class="vp-sig" src="${esc(p.consent.signature)}" alt="The client's signature">` : ''}
+      <small data-no-i18n>${esc(p.consent.text)}</small></div>` : ''}
     ${p.status === 'charging' ? '<p class="vp-why">Waiting for Stripe’s answer. Do not take another payment until it is known.</p>' : ''}
     ${said ? `<p class="note ${said.kind}">${esc(said.text)}</p>` : ''}
     ${vpRefundPanel(p)}
@@ -12276,7 +12302,9 @@ function ticketMoney(a) {
   // Why it cannot be paid for is said only where somebody might expect to:
   // not on a visit still days away, nor on one that was called off.
   const why = unpaid && co.why && !['TOO_EARLY', 'VISIT_STATUS', 'AWAITING_CARD'].includes(co.why.code) ? `<p class="tkt-hint">${esc(co.why.message)}</p>` : '';
-  const none = unpaid && co.on ? `<div class="vp-none"><div class="tkt-pay"><span>Status</span><span class="chip">Not paid yet</span></div>${why}</div>` : '';
+  // A link sent for the client to approve on their phone (pay-link.js).
+  const sent = unpaid && co.link ? `<p class="tkt-hint">${esc(`Waiting for the client to approve ${finMoney(co.link.totalCents)} on their phone · link until ${holdUntilText(co.link.expiresAt)}`)}</p>` : '';
+  const none = unpaid && co.on ? `<div class="vp-none"><div class="tkt-pay"><span>Status</span><span class="chip">Not paid yet</span></div>${sent || why}</div>` : '';
   return none + co.payments.map((p) => paymentRow(p, co.canRefund)).join('');
 }
 
@@ -12374,7 +12402,8 @@ function payBody(p) {
   const card = p.co.cards.find((c) => c.card === p.way);
   return {
     ref: p.co.ref, action: 'pay', requestId: p.requestId, tipCents: p.tip, totalCents: p.co.serviceCents + p.tip,
-    ...(card ? { method: 'card', card: card.card, last4: card.last4, authorized: true } : { method: p.way, keptBy: p.keptBy }),
+    ...(card ? { method: 'card', card: card.card, last4: card.last4, authorized: true, consent: { signature: p.sig } }
+      : { method: p.way, keptBy: p.keptBy }),
   };
 }
 const payCard = () => pay.co.cards.find((c) => c.card === pay.way);
@@ -12393,6 +12422,7 @@ function showClient(noteText = null) {
   pay.pick = null;
   pay.other = '';
   pay.tip = null;
+  pay.sig = null;
   pay.note = noteText;
   pay.requestId = crypto.randomUUID();
   paintPay();
@@ -12450,9 +12480,14 @@ function payClientHtml() {
     ${co.tipChoices.length ? `<div class="pay-tips">${co.tipChoices.map((x) => t(String(x.pct), `${x.pct}%`, esc(finMoney(x.cents)))).join('')}</div>` : ''}
     <div class="pay-tips two">${t('other', 'Other amount')}${t('none', 'No tip')}</div>
     ${pay.pick === 'other' ? `<label class="pay-other"><span>Tip amount</span><span class="cof-money"><i aria-hidden="true">$</i><input id="payOther" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(pay.other)}"></span></label>` : ''}
-    <button type="button" class="btn pay-go" data-pay="${card ? 'pay' : 'take'}"${ok ? '' : ' disabled'}>${
+    ${card && ok ? `<div class="pay-sign">
+      <p class="pay-words" data-no-i18n>${esc(consentWords(co.salon || me.salon.name, co.serviceCents + tip, card))}</p>
+      <canvas id="paySig" class="pay-sig" aria-label="Sign here with your finger"></canvas>
+      <div class="pay-sig-foot"><small>${pay.sig ? 'Signed' : 'Sign above with your finger to agree'}</small>${
+        pay.sig ? '<button type="button" class="btn quiet sm" data-pay="sig-clear">Clear</button>' : ''}</div></div>` : ''}
+    <button type="button" class="btn pay-go" data-pay="${card ? 'pay' : 'take'}"${ok && (!card || pay.sig) ? '' : ' disabled'}>${
       !ok ? 'Choose a tip to continue' : card ? `Pay ${esc(total)} with ${esc(cardLabel(card))}` : `Continue with ${esc(total)}`}</button>
-    ${card ? '<p class="pay-fine">Pressing Pay approves this one payment on your card.</p>' : ''}</div>`;
+    ${card ? '<p class="pay-fine">Your signature approves this one payment on your card.</p>' : ''}</div>`;
 }
 
 function payTakeHtml() {
@@ -12486,9 +12521,19 @@ function payResultHtml() {
       ${pay.note ? `<p class="note bad" role="alert">${esc(pay.note)}</p>` : ''}
       ${end('Check', 'check')}${end('Back to the ticket', 'close', true)}</div>`;
   }
-  return `<div class="pay-mid"><span class="pay-mark no">${ic('x')}</span><h2 id="payDlgTitle" role="status">The payment did not go through</h2>
-      <p class="pay-sub">${esc(p?.error || 'The card was not charged.')}</p>
-      ${end('Choose another way to pay', 'retry')}${end('Back to the ticket', 'close', true)}</div>`;
+  if (pay.said === 'link') {
+    const l = pay.link;
+    return `<div class="pay-mid"><span class="pay-mark wait">${ic('card')}</span><h2 id="payDlgTitle" role="status">Link sent to the client’s ${l.sentTo === 'sms' ? 'phone' : 'email'}</h2>
+      <p class="pay-sub">${esc(`They approve ${finMoney(l.totalCents)} on their own phone, where their bank can ask them. The link works until ${holdUntilText(l.expiresAt)}.`)}</p>
+      ${pay.note ? `<p class="note${pay.noteBad ? ' bad' : ''}" role="status">${esc(pay.note)}</p>` : ''}
+      ${end('Check again', 'link-check')}${end('Cancel the link', 'link-cancel', true)}${end('Back to the ticket', 'close', true)}</div>`;
+  }
+  // The bank wants the client to confirm: they can, on their own phone.
+  const bank = p?.status === 'requires_action' && payCard();
+  return `<div class="pay-mid"><span class="pay-mark no">${ic('x')}</span><h2 id="payDlgTitle" role="status">${bank ? 'The bank wants the client to approve' : 'The payment did not go through'}</h2>
+      <p class="pay-sub">${esc(bank ? 'Nothing was taken. Send the client a link to approve this payment on their own phone, or choose another way to pay.' : p?.error || 'The card was not charged.')}</p>
+      ${pay.note ? `<p class="note bad" role="alert">${esc(pay.note)}</p>` : ''}
+      ${bank ? end('Send the client a link to approve', 'link') : ''}${end('Choose another way to pay', 'retry', bank)}${end('Back to the ticket', 'close', true)}</div>`;
 }
 
 function paintPay() {
@@ -12496,6 +12541,59 @@ function paintPay() {
   $('payDlg').classList.toggle('full', full);
   $('payIn').innerHTML = pay.step === 'staff' ? payStaffHtml() : pay.step === 'client' ? payClientHtml()
     : pay.step === 'take' ? payTakeHtml() : payResultHtml();
+  if ($('paySig')) wirePaySig($('paySig'));
+}
+
+/**
+ * The signature box on the client's screen. A redraw makes a new canvas, so
+ * what was signed is painted back from pay.sig. A stroke counts once the
+ * finger has travelled a little (a tap is not a signature); its end keeps the
+ * whole box as a PNG, which is what the server stores.
+ */
+function wirePaySig(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const box = cv.getBoundingClientRect();
+  cv.width = Math.max(1, Math.round(box.width * dpr));
+  cv.height = Math.max(1, Math.round(box.height * dpr));
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  g.lineWidth = 2.5;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.strokeStyle = '#1b1d3a';
+  if (pay.sig) {
+    const img = new Image();
+    img.onload = () => g.drawImage(img, 0, 0, box.width, box.height);
+    img.src = pay.sig;
+  }
+  let last = null;
+  let travelled = 0;
+  const at = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    last = at(e);
+    travelled = 0;
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    const p = at(e);
+    g.beginPath();
+    g.moveTo(last[0], last[1]);
+    g.lineTo(p[0], p[1]);
+    g.stroke();
+    travelled += Math.hypot(p[0] - last[0], p[1] - last[1]);
+    last = p;
+  });
+  const end = () => {
+    if (!last) return;
+    last = null;
+    if (travelled < 20 && !pay.sig) return;
+    pay.sig = cv.toDataURL('image/png');
+    repaintPay();
+  };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
 }
 /** Redraws keeping the finger's place: the button pressed keeps the focus. */
 function repaintPay(selector) {
@@ -12558,6 +12656,45 @@ async function checkPay() {
   return undefined;
 }
 
+/**
+ * The link the client approves on their phone when their bank asks
+ * (pay-link.js): the same card and total they agreed to here. The desk never
+ * sees the link itself.
+ */
+async function payLink(act, b) {
+  b.disabled = true;
+  const mine = pay;
+  const card = payCard();
+  try {
+    if (act === 'link') {
+      const r = await payPost({ ref: pay.co.ref, action: 'link', card: card.card, last4: card.last4, tipCents: pay.tip, totalCents: pay.co.serviceCents + pay.tip, authorized: true });
+      if (pay !== mine) return;
+      pay.link = r.link;
+      pay.said = 'link';
+      pay.note = null;
+    } else if (act === 'link-cancel') {
+      await payPost({ ref: pay.co.ref, action: 'link-cancel', link: pay.link.id });
+      if (pay !== mine) return;
+      closePay();
+      return;
+    } else {
+      const co = await loadCheckout(pay.co.ref);
+      if (pay !== mine) return;
+      pay.co = co;
+      if (co.payment?.status === 'paid') { pay.payment = co.payment; pay.said = 'paid'; }
+      else if (co.payment?.status === 'charging') { pay.note = 'The client approved. Their bank is still confirming.'; pay.noteBad = false; }
+      else if (co.link) { pay.note = 'Not approved yet.'; pay.noteBad = false; }
+      else { pay.note = co.payments[0]?.error || 'The link was not used in time. Send a new one or choose another way to pay.'; pay.noteBad = true; }
+    }
+  } catch (err) {
+    if (err.message === 'signed out') { pay = null; closeDialog($('payDlg')); return; }
+    if (pay !== mine) return;
+    pay.note = err.message;
+    pay.noteBad = true;
+  }
+  paintPay();
+}
+
 function closePay() {
   const ref = pay?.co.ref;
   pay = null;
@@ -12568,7 +12705,7 @@ function closePay() {
 $('payIn').addEventListener('click', async (e) => {
   if (!pay) return;
   const tip = e.target.closest('[data-tip]');
-  if (tip) { pay.pick = tip.dataset.tip; repaintPay(pay.pick === 'other' ? '#payOther' : `[data-tip="${pay.pick}"]`); return; }
+  if (tip) { pay.pick = tip.dataset.tip; pay.sig = null; repaintPay(pay.pick === 'other' ? '#payOther' : `[data-tip="${pay.pick}"]`); return; }
   const kept = e.target.closest('[data-kept]');
   if (kept) { pay.keptBy = kept.dataset.kept; repaintPay(`[data-kept="${pay.keptBy}"]`); return; }
   const b = e.target.closest('button[data-pay]');
@@ -12577,9 +12714,11 @@ $('payIn').addEventListener('click', async (e) => {
   if (act === 'close') { closePay(); return; }
   if (act === 'save-card') { saveClientCard(b, apptOpen?.contactId); return; }
   if (act === 'show') { showClient(); return; }
+  if (act === 'sig-clear') { pay.sig = null; repaintPay(); return; }
   if (act === 'back' || act === 'staff') { pay.step = 'staff'; pay.note = null; paintPay(); return; }
   if (act === 'price') { pay = null; closeDialog($('payDlg')); priceEdit = apptOpen.ref; svcEdit = null; paintTicket(apptOpen); priceBoxes()[0]?.focus(); return; }
   if (act === 'check') { checkPay(); return; }
+  if (act === 'link' || act === 'link-check' || act === 'link-cancel') { payLink(act, b); return; }
   if (act === 'take') { pay.tip = tipCents(pay.pick, pay.co, pay.other); pay.step = 'take'; paintPay(); return; }
   if (act === 'pay') { if (payCard()) pay.tip = tipCents(pay.pick, pay.co, pay.other); sendPay(); return; }
   if (act === 'retry') {
@@ -12602,6 +12741,7 @@ $('payIn').addEventListener('change', (e) => {
 $('payIn').addEventListener('input', (e) => {
   if (!pay || e.target.id !== 'payOther') return;
   pay.other = e.target.value;
+  pay.sig = null;
   const at = e.target.selectionStart;
   repaintPay('#payOther');
   $('payOther').setSelectionRange(at, at);
