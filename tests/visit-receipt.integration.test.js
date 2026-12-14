@@ -6,15 +6,18 @@
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 
-import { SIGNED, call, cleanup, hook, mailbox, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
+import { call, cleanup, hook, mailbox, noStripe, quietEnv, setup, signed, stripe, visit } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
 before(() => { restore = quietEnv(); });
 after(() => { noStripe(); restore(); });
 
-const pay = (f, v, o) => call(f.cookie.nina, 'POST', 'checkout', { ref: v.ref, action: 'pay', requestId: crypto.randomUUID(), ...o });
-const CARD = { method: 'card', card: 'client', last4: '4242', authorized: true, consent: SIGNED };
+// A card payment is signed for the total it sends.
+const pay = (f, v, o) => call(f.cookie.nina, 'POST', 'checkout', {
+  ref: v.ref, action: 'pay', requestId: crypto.randomUUID(), ...o, ...(o.method === 'card' ? { consent: signed(o.totalCents) } : {}),
+});
+const CARD = { method: 'card', card: 'client', last4: '4242', authorized: true };
 const sends = async (f) => (await f.db.query(
   'SELECT id, kind, to_email, subject, status, error, contact_id FROM message_sends WHERE tenant_id = $1::uuid ORDER BY sent_at', [f.t.id])).rows;
 

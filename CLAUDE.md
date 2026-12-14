@@ -829,7 +829,11 @@ Where it lives in the console (Task 12):
   $72.00 to Synergy Salon today with my Visa ending 1234 for this
   visit.") sit over a signature box (`wirePaySig`); Pay waits for a
   signature, and a new tip clears it. The server refuses a card without a
-  PNG data URL of at most 200 KB (400 `NO_CONSENT`) and keeps, on the try
+  PNG data URL of at most 200 KB (400 `NO_CONSENT`). The signature carries
+  the total it was signed for (`consent.cents`, read as the stroke ends):
+  none is 400 `NO_CONSENT`, and a total other than the one charged is 409
+  `TOTAL_CHANGED`, so the client signs again (Boss's review, 2026-12-15).
+  It keeps, on the try
   itself, `consent_via`, `consent_text`, `consent_signature`,
   `consent_cents`, `consent_at` (migration 077, also in ensure-schema,
   `checkout-consent-schema.js`); a declined try keeps them too. The

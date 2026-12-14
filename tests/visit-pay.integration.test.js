@@ -11,7 +11,7 @@ import test, { after, before } from 'node:test';
 
 import guestPage from '../api/appointment.js';
 import { karenReply } from '../api/_lib/karen-sms.js';
-import { CUS, PM, SIGNED, arrange, call, cleanup, day, noStripe, quietEnv, renter, setup, stripe, visit, written } from './ticket-fixtures.js';
+import { CUS, PM, arrange, call, cleanup, day, noStripe, quietEnv, renter, setup, signed, stripe, visit, written } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -21,7 +21,7 @@ after(() => { restore(); noStripe(); });
 const look = (f, who, a) => call(f.cookie[who], 'GET', `checkout?ref=${a.ref}`);
 const post = (f, who, a, body) => call(f.cookie[who], 'POST', 'checkout', { ref: a.ref, ...body });
 const card = (o = {}) => ({
-  action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, consent: SIGNED, ...o,
+  action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, consent: signed(o.totalCents ?? 12000), ...o,
 });
 const cash = (o = {}) => ({ action: 'pay', requestId: randomUUID(), method: 'cash', keptBy: 'salon', tipCents: 0, totalCents: 10000, ...o });
 const charges = (s) => s.calls.filter((c) => c.method === 'POST' && c.path === '/payment_intents');

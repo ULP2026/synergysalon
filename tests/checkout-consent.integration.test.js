@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
 import { savedCardCheckoutOn } from '../api/_lib/visit-money.js';
-import { PM, SIGNED, call, cleanup, day, noStripe, quietEnv, setup, stripe, visit } from './ticket-fixtures.js';
+import { PM, SIGNED, call, cleanup, day, noStripe, quietEnv, setup, signed, stripe, visit } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -19,10 +19,11 @@ after(() => { restore(); noStripe(); });
 
 const look = (f, who, a) => call(f.cookie[who], 'GET', `checkout?ref=${a.ref}`);
 const post = (f, who, a, body) => call(f.cookie[who], 'POST', 'checkout', { ref: a.ref, ...body });
-const card = (o = {}) => ({
-  action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000,
-  authorized: true, consent: SIGNED, ...o,
-});
+// Signed for the total sent, unless a test says what was signed.
+const card = (o = {}) => {
+  const b = { action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, ...o };
+  return 'consent' in o ? b : { ...b, consent: signed(b.totalCents) };
+};
 const cash = (o = {}) => ({ action: 'pay', requestId: randomUUID(), method: 'cash', keptBy: 'salon', tipCents: 0, totalCents: 10000, ...o });
 const charges = (s) => s.calls.filter((c) => c.method === 'POST' && c.path === '/payment_intents');
 const rows = async (f, a) => (await f.db.query('SELECT * FROM visit_payments WHERE appointment_id = $1::uuid ORDER BY created_at', [a.id])).rows;
@@ -87,6 +88,29 @@ test('no signature, or something that is not one, charges nothing', { skip }, as
     assert.equal(charges(s).length, 0);
     assert.equal((await rows(f, a)).length, 0);
   } finally { await cleanup('cc2'); }
+});
+
+test('a signature is for the total the client saw: a tip changed after signing needs a new one', { skip }, async () => {
+  const f = await setup('cc8');
+  const s = stripe();
+  try {
+    const a = await visit(f);
+    // Signed at $100 with no tip, then the desk sends the total with a $20 tip under that same signature.
+    const r = await post(f, 'nina', a, card({ tipCents: 2000, totalCents: 12000, consent: signed(10000) }));
+    assert.deepEqual([r.status, r.body.code], [409, 'TOTAL_CHANGED']);
+    // A signature that names no total, or not as a whole number of cents, is not tied to anything.
+    for (const consent of [SIGNED, signed('12000'), signed(120), signed(12000.5), signed(null)]) {
+      const bad = await post(f, 'nina', a, card({ consent }));
+      assert.ok([400, 409].includes(bad.status) && ['NO_CONSENT', 'TOTAL_CHANGED'].includes(bad.body.code), JSON.stringify(bad.body));
+    }
+    assert.deepEqual([(await post(f, 'nina', a, card({ consent: SIGNED }))).body.code], ['NO_CONSENT']);
+    assert.equal(charges(s).length, 0, 'nothing charged');
+    assert.equal((await rows(f, a)).length, 0, 'nothing kept');
+    // Signed again for the new total: it goes through, for that amount.
+    const ok = await post(f, 'nina', a, card({ tipCents: 2000, totalCents: 12000, consent: signed(12000) }));
+    assert.equal(ok.body.ok, true, JSON.stringify(ok.body));
+    assert.deepEqual([(await rows(f, a))[0].consent_cents, charges(s)[0].params.amount], [12000, 12000]);
+  } finally { await cleanup('cc8'); }
 });
 
 test('signed: charged once, and the words, amount, time and signature kept on the payment', { skip }, async () => {

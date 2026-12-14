@@ -12402,7 +12402,7 @@ function payBody(p) {
   const card = p.co.cards.find((c) => c.card === p.way);
   return {
     ref: p.co.ref, action: 'pay', requestId: p.requestId, tipCents: p.tip, totalCents: p.co.serviceCents + p.tip,
-    ...(card ? { method: 'card', card: card.card, last4: card.last4, authorized: true, consent: { signature: p.sig } }
+    ...(card ? { method: 'card', card: card.card, last4: card.last4, authorized: true, consent: { signature: p.sig, cents: p.sigCents } }
       : { method: p.way, keptBy: p.keptBy }),
   };
 }
@@ -12590,6 +12590,9 @@ function wirePaySig(cv) {
     last = null;
     if (travelled < 20 && !pay.sig) return;
     pay.sig = cv.toDataURL('image/png');
+    // The total they saw as they signed: the server charges nothing else under it.
+    const t = tipCents(pay.pick, pay.co, pay.other);
+    pay.sigCents = Number.isInteger(t) ? pay.co.serviceCents + t : null;
     repaintPay();
   };
   cv.addEventListener('pointerup', end);

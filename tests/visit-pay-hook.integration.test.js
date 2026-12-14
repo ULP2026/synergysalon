@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
 import { setFeeReadWaitsForTests } from '../api/_lib/settlement.js';
-import { SIGNED, call, cleanup, eventId, hook, mailbox, noStripe, quietEnv, setup, stripe, visit, written } from './ticket-fixtures.js';
+import { call, cleanup, eventId, hook, mailbox, noStripe, quietEnv, setup, signed, stripe, visit, written } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -15,7 +15,7 @@ before(() => { restore = quietEnv(); setFeeReadWaitsForTests([1, 1]); });
 after(() => { restore(); noStripe(); setFeeReadWaitsForTests(null); });
 
 const pay = (f, a, o = {}) => call(f.cookie.nina, 'POST', 'checkout', {
-  ref: a.ref, action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, consent: SIGNED, ...o,
+  ref: a.ref, action: 'pay', requestId: randomUUID(), method: 'card', card: 'client', last4: '4242', tipCents: 2000, totalCents: 12000, authorized: true, consent: signed(o.totalCents ?? 12000), ...o,
 });
 const only = (map) => [...map.values()].at(-1);
 const result = async (...a) => { const r = await hook(...a); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.result; };

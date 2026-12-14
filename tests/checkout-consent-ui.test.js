@@ -64,11 +64,13 @@ test('cash and outside-card are not signed for', () => {
   assert.doesNotMatch(html2, /data-take[^>]*disabled|data-pay="take"[^>]*disabled/);
 });
 
-test('the signature goes with a card payment, never with cash', () => {
+test('the signature goes with a card payment, with the total it was signed for, never with cash', () => {
   const { payBody } = lift(['payBody']);
-  const p = { co: CO, way: 'client', requestId: 'u1', tip: 1200, keptBy: null, sig: SIG };
+  const p = { co: CO, way: 'client', requestId: 'u1', tip: 1200, keptBy: null, sig: SIG, sigCents: 7200 };
   assert.deepEqual(payBody(p), { ref: 'R1', action: 'pay', requestId: 'u1', tipCents: 1200, totalCents: 7200,
-    method: 'card', card: 'client', last4: '1234', authorized: true, consent: { signature: SIG } });
+    method: 'card', card: 'client', last4: '1234', authorized: true, consent: { signature: SIG, cents: 7200 } });
+  // The total is read when the stroke ends, from the tip on the screen then.
+  assert.match(body('wirePaySig'), /pay\.sig = cv\.toDataURL\('image\/png'\);[\s\S]{0,200}pay\.sigCents = Number\.isInteger\(t\) \? pay\.co\.serviceCents \+ t : null;/);
   assert.equal(payBody({ ...p, way: 'cash', keptBy: 'salon' }).consent, undefined);
 });
 

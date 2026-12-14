@@ -264,6 +264,11 @@ export async function payVisit(tenant, user, ref, body) {
   // The client's own signature under the words (Chief, item 3): a desk's yes is not theirs.
   const signature = byCard ? signatureFrom(body.consent) : null;
   if (byCard && !signature) throw new HttpError(400, 'The client has to sign to pay with a saved card.', 'NO_CONSENT');
+  // A signature is for the total the client saw when they signed (Boss's
+  // review of item 3): the screen sends it with the picture, and a total
+  // that has moved since (a new tip) needs them to sign again.
+  const signedCents = byCard ? body.consent.cents : null;
+  if (byCard && !Number.isInteger(signedCents)) throw new HttpError(400, 'The client has to sign for the total.', 'NO_CONSENT');
   if (!byCard && !['salon', 'stylist'].includes(keptBy)) throw new HttpError(400, 'Say who kept the money: the salon or the stylist.');
   const used = () => new HttpError(409, 'That request was already used for another payment.', 'REQUEST_USED');
 
@@ -277,6 +282,10 @@ export async function payVisit(tenant, user, ref, body) {
         return { p: seen, again: true };
       }
       const { card, due } = await checkTry(c, tenant, a, { byCard, card: body.card, last4: body.last4, tipCents, totalCents });
+      if (byCard && signedCents !== due) {
+        throw stop(refuse('TOTAL_CHANGED', `The client signed for ${dollars(signedCents)} and the total is ${dollars(due)}. Ask them to sign again.`),
+          { serviceCents: a.serviceCents, totalCents: due });
+      }
       // Recorded with its share in one go, which locks the stylist: locked
       // here first, or two visits paid at once each wait on the other.
       if (!byCard) await c.query('SELECT 1 FROM stylists WHERE id = $1::uuid FOR UPDATE', [a.stylist_id]);

@@ -28,6 +28,9 @@ export const SIGNED = {
   signature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
 };
 
+/** The client's signature for one total, in cents: a signature is for the amount they saw. */
+export const signed = (cents) => ({ ...SIGNED, cents });
+
 /** No provider is reachable, and ticket checkout (and a saved card at it) is on unless told otherwise. Returns the undo. */
 export function quietEnv({ checkout = 'on', savedCard = 'on' } = {}) {
   const saved = Object.fromEntries(QUIET.map((k) => [k, process.env[k]]));
