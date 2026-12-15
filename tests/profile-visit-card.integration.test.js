@@ -14,7 +14,7 @@ import test from 'node:test';
 
 import pg from 'pg';
 
-import { contactDetail } from '../api/staff/_routes/contacts.js';
+import { contactDetail, fillVisitCardName } from '../api/staff/_routes/contacts.js';
 
 const url = process.env.DATABASE_URL;
 const skip = url ? false : 'DATABASE_URL is not set';
@@ -58,18 +58,29 @@ test('a card saved on an upcoming visit shows on the profile, the client untouch
     let d = await contactDetail(tenant, id, c);
     assert.equal(d.contact.visitCard, null);
 
-    // A past visit and a cancelled one with cards do not count.
+    // A card the client put on any visit shows, even one already past (RJ,
+    // 2026-12-15: ULP TEST's no-show visit had ••5389 and the profile said
+    // nothing): with nothing to come, the newest visit that carries one.
     await visit(-3, { last4: '1111' });
-    await visit(2, { status: 'cancelled', last4: '2222' });
     d = await contactDetail(tenant, id, c);
-    assert.equal(d.contact.visitCard, null);
+    assert.equal(d.contact.visitCard.last4, '1111');
+    assert.equal(d.contact.visitCard.upcoming, false);
+    const cancelled = await visit(2, { status: 'cancelled', last4: '2222' });
+    d = await contactDetail(tenant, id, c);
+    assert.equal(d.contact.visitCard.last4, '2222');
+    assert.equal(d.contact.visitCard.upcoming, false);
+    assert.equal(d.contact.visitCard.startsAt, new Date(cancelled.starts_at).toISOString());
 
-    // The soonest booked visit to come with a card is named.
+    // A booked visit still to come comes first: the soonest of them.
     const later = await visit(9, { last4: '3333', brand: 'visa' });
     const soon = await visit(4, { last4: '5389' });
     d = await contactDetail(tenant, id, c);
-    assert.deepEqual(d.contact.visitCard, { startsAt: new Date(soon.starts_at).toISOString(), brand: 'mastercard', last4: '5389' });
+    assert.deepEqual(d.contact.visitCard,
+      { startsAt: new Date(soon.starts_at).toISOString(), brand: 'mastercard', last4: '5389', upcoming: true, name: null });
     assert.ok(later);
+    // The Stripe id rides along for the name, never in the answer.
+    assert.equal(d.contact.visitCard.pm, 'pm_zz_5389');
+    assert.ok(!JSON.stringify(d.contact.visitCard).includes('pm_zz'));
 
     // Whose card it is has not changed: the client still has none of their own.
     assert.equal(d.contact.card, null);
@@ -96,4 +107,33 @@ test('a card saved on an upcoming visit shows on the profile, the client untouch
     await c.query('ROLLBACK');
     await c.end();
   }
+});
+
+test('the name on a visit card is read from Stripe once, and never stops the profile', async () => {
+  let asked = 0;
+  const read = async (pm) => { asked += 1; return { id: pm, billing_details: { name: '  ZZ Card Holder ' } }; };
+  const vc = { last4: '5389', name: null };
+  Object.defineProperty(vc, 'pm', { value: 'pm_zz_name_1', enumerable: false });
+  await fillVisitCardName(vc, read);
+  assert.equal(vc.name, 'ZZ Card Holder');
+  const again = { last4: '5389', name: null };
+  Object.defineProperty(again, 'pm', { value: 'pm_zz_name_1', enumerable: false });
+  await fillVisitCardName(again, read);
+  assert.equal(again.name, 'ZZ Card Holder');
+  assert.equal(asked, 1, 'kept, not asked twice');
+
+  // No name typed on Stripe's page: none shown.
+  const blank = { name: null };
+  Object.defineProperty(blank, 'pm', { value: 'pm_zz_name_2', enumerable: false });
+  await fillVisitCardName(blank, async () => ({ billing_details: { name: null } }));
+  assert.equal(blank.name, null);
+
+  // Stripe failing leaves the card shown without a name.
+  const down = { name: null };
+  Object.defineProperty(down, 'pm', { value: 'pm_zz_name_3', enumerable: false });
+  await fillVisitCardName(down, async () => { throw new Error('Stripe is down'); });
+  assert.equal(down.name, null);
+
+  // Nothing to read: nothing asked.
+  await fillVisitCardName(null, () => { throw new Error('not asked'); });
 });

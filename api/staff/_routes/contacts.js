@@ -377,25 +377,40 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
 
   // A card saved on a website visit stays on that visit unless the booking
   // owned this client (card-hold.js, ownsContact), so the profile would say
-  // "no card" for a client whose next visit has one. Name the soonest
-  // booked visit still to come that carries a card, in the viewer's chair,
-  // and only while the client has no card of their own. It is shown, never
-  // copied: whose card it is stays as the hold decided.
+  // "no card" for a client whose visit has one. Name the card the client put
+  // on a visit, in the viewer's chair, while they have no card of their own:
+  // the soonest booked visit still to come, else the newest visit that has
+  // one, past, no-show or cancelled alike (RJ, 2026-12-15: ULP TEST's
+  // no-show visit had ••5389 and the profile said nothing; "when the client
+  // put their card, show it"). It is shown, never copied: whose card it is
+  // stays as the hold decided. The Stripe id rides along unseen (not
+  // enumerable, so never in the answer) for the name on the card.
   let visitCard = null;
   if (!c.card_pm_id) {
     const { rows: vc } = await q(
-      `SELECT a.starts_at, to_jsonb(a) ->> 'card_brand' AS brand, to_jsonb(a) ->> 'card_last4' AS last4
+      `SELECT a.starts_at, to_jsonb(a) ->> 'card_brand' AS brand, to_jsonb(a) ->> 'card_last4' AS last4,
+              to_jsonb(a) ->> 'card_pm_id' AS pm,
+              (a.status = 'booked' AND a.starts_at >= now()) AS upcoming
          FROM appointments a
         WHERE a.contact_id = $1::uuid AND a.tenant_id = $2::uuid
-          AND a.status = 'booked' AND a.starts_at >= now()
           AND (to_jsonb(a) ->> 'card_pm_id') IS NOT NULL
+          AND (to_jsonb(a) ->> 'card_last4') IS NOT NULL
           AND ($3::uuid[] IS NULL OR a.stylist_id = ANY($3::uuid[]))
-        ORDER BY a.starts_at
+        ORDER BY upcoming DESC,
+                 CASE WHEN a.status = 'booked' AND a.starts_at >= now() THEN a.starts_at END ASC,
+                 a.starts_at DESC
         LIMIT 1`,
       [id, tenantId, onlyIds],
     );
-    if (vc[0]?.last4) {
-      visitCard = { startsAt: new Date(vc[0].starts_at).toISOString(), brand: vc[0].brand, last4: vc[0].last4 };
+    if (vc[0]) {
+      visitCard = {
+        startsAt: new Date(vc[0].starts_at).toISOString(),
+        brand: vc[0].brand,
+        last4: vc[0].last4,
+        upcoming: vc[0].upcoming === true,
+        name: null,
+      };
+      Object.defineProperty(visitCard, 'pm', { value: vc[0].pm, enumerable: false });
     }
   }
 
@@ -785,6 +800,37 @@ async function fillCardName(tenantId, contactId, card) {
   }
 }
 
+// The name on a visit's card, by its Stripe id: appointments keep no name,
+// so it is asked of Stripe once per warm function and kept here ('' when the
+// card has none). Bounded so a long-lived function cannot grow it forever.
+const visitCardNames = new Map();
+
+/**
+ * The name the client typed on Stripe's card page, for a card on one of their
+ * visits (contactDetail's visitCard). Like fillCardName, never in the way of
+ * the profile: Stripe slow or failing leaves the card shown without a name.
+ */
+export async function fillVisitCardName(vc, read = getPaymentMethod) {
+  if (!vc?.pm) return;
+  if (visitCardNames.has(vc.pm)) {
+    vc.name = visitCardNames.get(vc.pm) || null;
+    return;
+  }
+  try {
+    const pm = await Promise.race([
+      read(vc.pm),
+      new Promise((_, no) => { setTimeout(() => no(new Error('Stripe took too long')), 4000).unref?.(); }),
+    ]);
+    const name = String(pm?.billing_details?.name || '').trim().slice(0, 120);
+    if (visitCardNames.size > 500) visitCardNames.clear();
+    visitCardNames.set(vc.pm, name);
+    vc.name = name || null;
+  } catch (err) {
+    console.warn('visit card name not read from Stripe', err.message);
+    vc.name = null;
+  }
+}
+
 /**
  * Remove card (2026-12-05): the saved card is taken off its customer in
  * Stripe first, so it can never be charged again, and only then cleared here,
@@ -1018,6 +1064,7 @@ export default handler({
       const detail = isId ? await contactDetail(tenant.id, id, null, chairIds(chair)) : null;
       if (!detail) throw new HttpError(404, 'No such client.');
       await fillCardName(tenant.id, id, detail.contact.card);
+      if (stripeReady()) await fillVisitCardName(detail.contact.visitCard);
       return json(res, 200, detail);
     }
 

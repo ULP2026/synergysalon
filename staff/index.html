@@ -6849,6 +6849,7 @@ const I18N_ES = {
   'Disputed: not counted until the bank decides': 'En disputa: no cuenta hasta que decida el banco',
   'Save a card': 'Guardar una tarjeta',
   'Card saved on their upcoming visit': 'Tarjeta guardada en su próxima cita',
+  'Card saved at a visit': 'Tarjeta guardada en una cita',
   'It stays with that booking. Save a card here to keep one for every visit.': 'Se queda con esa cita. Guarde una tarjeta aquí para tenerla en todas sus citas.',
   'Save the client’s card': 'Guardar la tarjeta del cliente',
   'Replace the card': 'Cambiar la tarjeta',
@@ -15000,9 +15001,12 @@ function pxHistoryHtml(rows, { plain = false } = {}) {
 
 function pxVisitCardHtml(card, vc) {
   if (card || !vc) return '';
+  // A card on a visit already past (or cancelled) shows too, with that
+  // visit's day (RJ, 2026-12-15): whatever card the client put in is seen.
   return `<div class="px-savedcard">
         <p class="psc-row">${ic('card')}<b>${esc(cardLabel(vc))}</b><small>${esc(dateLabel(minutesDate(vc.startsAt)))}</small></p>
-        <p class="psc-name">Card saved on their upcoming visit</p>
+        ${vc.name ? `<p class="psc-name">Name on card: <span data-no-i18n>${esc(vc.name)}</span></p>` : ''}
+        <p class="psc-name">${vc.upcoming ? 'Card saved on their upcoming visit' : 'Card saved at a visit'}</p>
         <p class="psc-name">It stays with that booking. Save a card here to keep one for every visit.</p>
       </div>`;
 }

@@ -816,6 +816,12 @@ Where it lives in the console (Task 12):
   5389 · Tomorrow, Dec 12", "Card saved on their upcoming visit"), from
   `contactDetail`'s `visitCard`, in the viewer's chair (`pxVisitCardHtml`).
   It is only shown, never copied onto the client.
+  Since 2026-12-15 (RJ: "when the client put their card, show it") a card
+  on a visit already past, a no-show or a cancelled one shows too: the
+  soonest booked visit to come first, else the newest visit carrying a card
+  ("Card saved at a visit", with its day), with the name on the card read
+  from Stripe once per warm function (`fillVisitCardName`; none shown when
+  the client typed none, or when Stripe is slow).
   `tests/profile-visit-card.integration.test.js`.
 - **A saved card pays at Checkout only with the client's signature**
   (item 3, built 2026-12-14; Chief's ruling, task comment 1800200000133534:
