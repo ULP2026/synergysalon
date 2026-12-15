@@ -3011,6 +3011,12 @@ Where it lives in the console (Task 12):
   alsoStylist}` or `/api/staff/profile {alsoStylist}`, owner and admins
   only; off hides their services and hours (`#memberWork.not-sty`). A role
   change and the chair it implies now save in one transaction.
+  Promoting somebody to Owner or Admin without saying anything about the
+  switch (the window's Save sends the role alone, and the switch only shows
+  once they are an owner or admin) turns it on if they have an active chair
+  (2026-12-15: making Sydaria Admin was refused, `HAS_APPOINTMENTS`, because
+  her one booked visit would have lost its chair). Somebody with no chair
+  stays off; `alsoStylist` sent with the role still wins.
   `tests/stylist-noshow.integration.test.js`,
   `tests/noshow-fee-policy-ui.test.js`.
 - **The time clock** (asked for 2026-12-11, RJ: "a timer like ClickUp, for

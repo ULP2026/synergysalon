@@ -245,3 +245,52 @@ test('an admin takes bookings only with Also works as a stylist on, and it waits
     await cleanup(db);
   }
 });
+
+test('a stylist made Admin keeps working as a stylist: her chair and visits stay', { skip }, async () => {
+  await ensureSchema();
+  const db = pool();
+  await cleanup(db);
+  try {
+    const { t, add } = await makeSalon(db);
+    const owner = await add('zz-stylns-own3@example.com', 'Ownc ZZ', 'owner');
+    const sty = await add('zz-stylns-sty@example.com', 'Stya ZZ', 'stylist', { services: { cuts: { on: true } } });
+    const desk = await add('zz-stylns-desk@example.com', 'Deska ZZ', 'front_desk');
+    const o = await sessionFor(owner);
+    const chairOf = async (id) => (await db.query('SELECT id, active FROM stylists WHERE staff_user_id = $1', [id])).rows[0] || null;
+    const alsoOf = async (id) => (await db.query('SELECT also_stylist FROM staff_users WHERE id = $1', [id])).rows[0].also_stylist;
+
+    let r = await teamCall(o, { id: sty.id, action: 'update', services: { cuts: { on: true } } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const chair = await chairOf(sty.id);
+    assert.equal(chair?.active, true);
+    const { rows: [svc] } = await db.query(
+      `INSERT INTO services (tenant_id, slug, name, category, duration_min, active) VALUES ($1, 'zz-stylns-cut3', 'ZZ Cut', 'cuts', 30, true) RETURNING id`, [t.id]);
+    const { rows: [ct] } = await db.query("INSERT INTO contacts (tenant_id, name, email) VALUES ($1, 'ZZ Guest', 'zz-stylns-guest3@example.com') RETURNING id", [t.id]);
+    await db.query(
+      `INSERT INTO appointments (tenant_id, stylist_id, service_id, contact_id, guest_name, guest_email, starts_at, duration_min, during, status, channel, ref, manage_token)
+       VALUES ($1, $2, $3, $4, 'ZZ Guest', 'zz-stylns-guest3@example.com', now() + interval '3 days', 30,
+               tstzrange(now() + interval '3 days', now() + interval '3 days 30 minutes'), 'booked', 'staff', 'ZZSTYLNS3', 'zz-stylns-token3')`,
+      [t.id, chair.id, svc.id, ct.id]);
+
+    // The Team window's Save sends the role alone (the switch shows only for
+    // owners and admins): promoting her must not close her chair.
+    r = await teamCall(o, { id: sty.id, action: 'update', role: 'admin' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await chairOf(sty.id)).active, true);
+    assert.equal(await alsoOf(sty.id), true);
+
+    // Somebody with no chair stays off the booking page when promoted.
+    r = await teamCall(o, { id: desk.id, action: 'update', role: 'admin' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(await chairOf(desk.id), null);
+    assert.equal(await alsoOf(desk.id), false);
+
+    // Said outright, the switch still wins.
+    await db.query("UPDATE appointments SET status = 'cancelled' WHERE ref = 'ZZSTYLNS3'");
+    r = await teamCall(o, { id: sty.id, action: 'update', role: 'admin', alsoStylist: false });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await chairOf(sty.id)).active, false);
+  } finally {
+    await cleanup(db);
+  }
+});

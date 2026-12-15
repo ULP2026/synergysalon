@@ -733,6 +733,18 @@ export default handler({
           if (typeof body.alsoStylist !== 'boolean') throw new HttpError(400, 'Also works as a stylist must be on or off.');
           if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change that.');
           add('also_stylist', body.alsoStylist);
+        } else if (body.role !== undefined && TEAM_ADMIN_ROLES.includes(body.role)
+          && !TEAM_ADMIN_ROLES.includes(target.role)) {
+          // Promoted to Owner or Admin without a word on the switch (the Team
+          // window's Save sends the role alone, and shows the switch only to
+          // owners and admins): somebody who was taking bookings goes on
+          // taking them. Off, their chair would close, or be refused while a
+          // visit is still to come (Sydaria, 2026-12-15). Same rule as 074's
+          // backfill: on only for an active chair.
+          const { rows: [c] } = await query(
+            'SELECT 1 FROM stylists WHERE tenant_id = $1 AND staff_user_id = $2 AND active LIMIT 1',
+            [tenant.id, target.id]);
+          add('also_stylist', Boolean(c));
         }
         // "Uses the time clock" (075, RJ 2026-12-11): only those marked see
         // the clock. The owner and admins set it; never the agency's login,
