@@ -290,6 +290,21 @@ test('a stylist made Admin keeps working as a stylist: her chair and visits stay
     r = await teamCall(o, { id: sty.id, action: 'update', role: 'admin', alsoStylist: false });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal((await chairOf(sty.id)).active, false);
+
+    // The separate role action follows the same rule (Boss, 2026-12-15).
+    r = await teamCall(o, { id: sty.id, action: 'role', role: 'stylist' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await chairOf(sty.id)).active, true);
+    r = await teamCall(o, { id: sty.id, action: 'role', role: 'admin' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await chairOf(sty.id)).active, true, 'still taking bookings');
+    assert.equal(await alsoOf(sty.id), true);
+    // Already an admin: the switch is left as the owner set it.
+    r = await teamCall(o, { id: sty.id, action: 'update', alsoStylist: false });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await teamCall(o, { id: sty.id, action: 'role', role: 'owner' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(await alsoOf(sty.id), false);
   } finally {
     await cleanup(db);
   }

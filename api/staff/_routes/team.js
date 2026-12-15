@@ -215,6 +215,20 @@ async function guardBalance(tenant, body, staffId, chairIds, name) {
   throw err;
 }
 
+/**
+ * Whether this person is taking bookings. Promoted to Owner or Admin without
+ * a word on "Also works as a stylist" (the Team window's Save sends the role
+ * alone, and shows the switch only to owners and admins), somebody who was
+ * goes on taking them: off, their chair would close, or be refused while a
+ * visit is still to come (Sydaria, 2026-12-15). Same rule as 074's backfill:
+ * on only for an active chair.
+ */
+async function hasOpenChair(tenantId, userId) {
+  const { rows } = await query(
+    'SELECT 1 FROM stylists WHERE tenant_id = $1 AND staff_user_id = $2 AND active LIMIT 1', [tenantId, userId]);
+  return rows.length > 0;
+}
+
 export default handler({
   async GET(req, res) {
     // The Team list and removals read stylists.removed_at (022); the live
@@ -672,8 +686,12 @@ export default handler({
         // With the booking side in the same transaction: an owner or admin
         // is bookable only with "Also works as a stylist" on (roster.js), and
         // a refusal there (visits still to come) leaves the role as it was.
+        const promoted = TEAM_ADMIN_ROLES.includes(role) && !TEAM_ADMIN_ROLES.includes(target.role);
+        const keeps = promoted ? await hasOpenChair(tenant.id, target.id) : null;
         await transaction(async (client) => {
-          await client.query('UPDATE staff_users SET role = $2 WHERE id = $1', [target.id, role]);
+          await client.query(
+            `UPDATE staff_users SET role = $2, also_stylist = COALESCE($3::boolean, also_stylist) WHERE id = $1`,
+            [target.id, role, keeps]);
           const { rows: after } = await client.query(
             `SELECT id, name, to_jsonb(u) ->> 'username' AS username, to_jsonb(u) -> 'services' AS services
                FROM staff_users u WHERE id = $1`, [target.id]);
@@ -735,16 +753,7 @@ export default handler({
           add('also_stylist', body.alsoStylist);
         } else if (body.role !== undefined && TEAM_ADMIN_ROLES.includes(body.role)
           && !TEAM_ADMIN_ROLES.includes(target.role)) {
-          // Promoted to Owner or Admin without a word on the switch (the Team
-          // window's Save sends the role alone, and shows the switch only to
-          // owners and admins): somebody who was taking bookings goes on
-          // taking them. Off, their chair would close, or be refused while a
-          // visit is still to come (Sydaria, 2026-12-15). Same rule as 074's
-          // backfill: on only for an active chair.
-          const { rows: [c] } = await query(
-            'SELECT 1 FROM stylists WHERE tenant_id = $1 AND staff_user_id = $2 AND active LIMIT 1',
-            [tenant.id, target.id]);
-          add('also_stylist', Boolean(c));
+          add('also_stylist', await hasOpenChair(tenant.id, target.id));
         }
         // "Uses the time clock" (075, RJ 2026-12-11): only those marked see
         // the clock. The owner and admins set it; never the agency's login,

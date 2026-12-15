@@ -385,34 +385,7 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
   // put their card, show it"). It is shown, never copied: whose card it is
   // stays as the hold decided. The Stripe id rides along unseen (not
   // enumerable, so never in the answer) for the name on the card.
-  let visitCard = null;
-  if (!c.card_pm_id) {
-    const { rows: vc } = await q(
-      `SELECT a.starts_at, to_jsonb(a) ->> 'card_brand' AS brand, to_jsonb(a) ->> 'card_last4' AS last4,
-              to_jsonb(a) ->> 'card_pm_id' AS pm,
-              (a.status = 'booked' AND a.starts_at >= now()) AS upcoming
-         FROM appointments a
-        WHERE a.contact_id = $1::uuid AND a.tenant_id = $2::uuid
-          AND (to_jsonb(a) ->> 'card_pm_id') IS NOT NULL
-          AND (to_jsonb(a) ->> 'card_last4') IS NOT NULL
-          AND ($3::uuid[] IS NULL OR a.stylist_id = ANY($3::uuid[]))
-        ORDER BY upcoming DESC,
-                 CASE WHEN a.status = 'booked' AND a.starts_at >= now() THEN a.starts_at END ASC,
-                 a.starts_at DESC
-        LIMIT 1`,
-      [id, tenantId, onlyIds],
-    );
-    if (vc[0]) {
-      visitCard = {
-        startsAt: new Date(vc[0].starts_at).toISOString(),
-        brand: vc[0].brand,
-        last4: vc[0].last4,
-        upcoming: vc[0].upcoming === true,
-        name: null,
-      };
-      Object.defineProperty(visitCard, 'pm', { value: vc[0].pm, enumerable: false });
-    }
-  }
+  const visitCard = c.card_pm_id ? null : await visitCardOf(q, tenantId, id, onlyIds);
 
   // Pushes to the CRM that went through, for this person or their bookings.
   // History: nothing has been sent there since 21 October 2026, but what was
@@ -831,6 +804,94 @@ export async function fillVisitCardName(vc, read = getPaymentMethod) {
   }
 }
 
+/** The card a client put on a visit (see contactDetail), or null: { startsAt, brand, last4, upcoming, name } and its Stripe id unseen. */
+async function visitCardOf(q, tenantId, contactId, onlyIds = null) {
+  const { rows: [v] } = await q(
+    `SELECT a.starts_at, to_jsonb(a) ->> 'card_brand' AS brand, to_jsonb(a) ->> 'card_last4' AS last4,
+            to_jsonb(a) ->> 'card_pm_id' AS pm,
+            (a.status = 'booked' AND a.starts_at >= now()) AS upcoming
+       FROM appointments a
+      WHERE a.contact_id = $1::uuid AND a.tenant_id = $2::uuid
+        AND (to_jsonb(a) ->> 'card_pm_id') IS NOT NULL
+        AND (to_jsonb(a) ->> 'card_last4') IS NOT NULL
+        AND ($3::uuid[] IS NULL OR a.stylist_id = ANY($3::uuid[]))
+      ORDER BY upcoming DESC,
+               CASE WHEN a.status = 'booked' AND a.starts_at >= now() THEN a.starts_at END ASC,
+               a.starts_at DESC
+      LIMIT 1`,
+    [contactId, tenantId, onlyIds],
+  );
+  if (!v) return null;
+  const card = {
+    startsAt: new Date(v.starts_at).toISOString(),
+    brand: v.brand,
+    last4: v.last4,
+    upcoming: v.upcoming === true,
+    name: null,
+  };
+  Object.defineProperty(card, 'pm', { value: v.pm, enumerable: false });
+  return card;
+}
+
+/** The card off its customer in Stripe, so it can never be charged again. One already gone there is fine; a refusal is a 502. */
+async function takeOutOfStripe(pm) {
+  if (!stripeReady()) return;
+  try {
+    await detachPaymentMethod(pm);
+  } catch (err) {
+    const gone = err instanceof StripeError
+      && (err.code === 'resource_missing' || /not attached/i.test(err.message || ''));
+    if (!gone) {
+      throw new HttpError(502, `Stripe did not remove the card (${err.message}). Nothing changed. Please try again.`, 'STRIPE_REFUSED');
+    }
+  }
+}
+
+/**
+ * Remove a card the client saved on a visit (Boss, 2026-12-15): the one the
+ * profile shows, in the viewer's chair, and only if it is still that one
+ * (`last4`). Out of Stripe first, then off every visit of theirs carrying it,
+ * past ones too, or it would go on showing. A visit keeps the brand and last 4
+ * as the record of what was used; the booking itself is untouched (its hold
+ * ended when the card was saved, so nothing releases it).
+ *
+ * Refused while a fee on one of those visits could still be charged: the
+ * stylist decides that first. A paid fee can still be refunded without it.
+ */
+export async function removeVisitCard(tenantId, body, onlyIds = null, user = null) {
+  const id = requireString(body.id, 'Contact', { max: 64 });
+  if (!UUID.test(id)) throw new HttpError(400, 'Client is not valid.');
+  const { rows: [c] } = await query(
+    "SELECT to_jsonb(contacts) ->> 'card_pm_id' AS own FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid", [id, tenantId]);
+  if (!c) throw new HttpError(404, 'That client no longer exists.');
+  const card = c.own ? null : await visitCardOf(query, tenantId, id, onlyIds);
+  if (!card) throw new HttpError(409, 'There is no card on a visit to remove.', 'NO_CARD');
+  if (String(body.last4 || '') !== card.last4) {
+    throw new HttpError(409, 'The card shown has changed. Open the profile again and check it first.', 'CARD_CHANGED');
+  }
+  if (await hasColumn('fee_charges', 'appointment_id')) {
+    const { rows } = await query(
+      `SELECT 1 FROM fee_charges f JOIN appointments a ON a.id = f.appointment_id
+        WHERE a.contact_id = $1::uuid AND a.tenant_id = $2::uuid AND a.card_pm_id = $3::text
+          AND f.status IN ('pending_review', 'charging', 'failed', 'requires_action') LIMIT 1`,
+      [id, tenantId, card.pm]);
+    if (rows.length) {
+      throw new HttpError(409, 'A no-show or late-cancel fee on this card is still waiting. Approve or waive it in Fees to review first.', 'FEE_WAITING');
+    }
+  }
+  await takeOutOfStripe(card.pm);
+  await transaction(async (tx) => {
+    const { rowCount } = await tx.query(
+      `UPDATE appointments SET card_pm_id = NULL, card_customer_id = NULL, updated_at = now()
+        WHERE contact_id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id = $3::text`, [id, tenantId, card.pm]);
+    if (!rowCount) return;
+    await tx.query('UPDATE contacts SET card_on_file = false, updated_at = now() WHERE id = $1::uuid AND tenant_id = $2::uuid', [id, tenantId]);
+    await logChanges(tx.query.bind(tx), tenantId, id, user, [{ field: 'card_removed', old: cardText(card.brand, card.last4), new: null }]);
+  });
+  // An older visit may carry another card, which shows next.
+  return { id, card: null, cardOnFile: false, visitCard: await visitCardOf(query, tenantId, id, onlyIds) };
+}
+
 /**
  * Remove card (2026-12-05): the saved card is taken off its customer in
  * Stripe first, so it can never be charged again, and only then cleared here,
@@ -849,17 +910,7 @@ export async function removeCard(tenantId, body, db = null, user = null) {
        FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid`, [id, tenantId]);
   if (!c) throw new HttpError(404, 'That client no longer exists.');
   if (!c.pm) throw new HttpError(409, 'There is no saved card to remove.', 'NO_CARD');
-  if (stripeReady()) {
-    try {
-      await detachPaymentMethod(c.pm);
-    } catch (err) {
-      const gone = err instanceof StripeError
-        && (err.code === 'resource_missing' || /not attached/i.test(err.message || ''));
-      if (!gone) {
-        throw new HttpError(502, `Stripe did not remove the card (${err.message}). Nothing changed. Please try again.`, 'STRIPE_REFUSED');
-      }
-    }
-  }
+  await takeOutOfStripe(c.pm);
   const run = async (tx) => {
     const { rows } = await tx.query(
       `UPDATE contacts
@@ -1239,6 +1290,9 @@ export default handler({
     if (body.op === 'card-setup') return json(res, 200, await startClientCard(req, tenant, user, body.id));
     if (body.op === 'card-confirm') return json(res, 200, await confirmClientCard(tenant, body.id, body.session));
     if (body.op === 'removeCard') return json(res, 200, await removeCard(tenant.id, body, null, user));
+    if (body.op === 'removeVisitCard') {
+      return json(res, 200, await removeVisitCard(tenant.id, body, (await chairOf(user))?.ids ?? null, user));
+    }
     if (body.op === 'tags') return json(res, 200, await setTags(tenant.id, body, null, user));
     // A text or an email written on their profile (2026-10-31).
     if (body.op === 'message') {

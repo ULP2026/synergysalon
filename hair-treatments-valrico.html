@@ -808,7 +808,15 @@
    or no answer, and the line stays hidden. */
 (function () {
   var TZ = 'America/New_York', KEY = 'ss-earliest-2', value;
-  function day(offset) { return new Date(Date.now() + offset * 864e5).toLocaleDateString('en-CA', { timeZone: TZ }); }
+  // YYYY-MM-DD on the salon's clock, part by part: a browser may write the
+  // Canadian format another way (Safari did in the app, 2026-12-14).
+  function ymd(when) {
+    var o = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: TZ, calendar: 'gregory', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .formatToParts(when).forEach(function (p) { o[p.type] = p.value; });
+    return o.year + '-' + o.month + '-' + o.day;
+  }
+  function day(offset) { return ymd(new Date(Date.now() + offset * 864e5)); }
   function find(from, tries) {
     return fetch('/api/availability?service=womens-cut&from=' + day(from) + '&to=' + day(from + 13))
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -828,7 +836,7 @@
   // "TOMORROW 9:00a with Dina", under Book Online.
   function words(v) {
     if (!v || !v.start) return '';
-    var at = new Date(v.start), d = at.toLocaleDateString('en-CA', { timeZone: TZ });
+    var at = new Date(v.start), d = ymd(at);
     var when = d === day(0) ? 'TODAY' : d === day(1) ? 'TOMORROW'
       : at.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ }).toUpperCase();
     var t = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ }).replace(/\s?([AP])M$/i, function (_, x) { return x.toLowerCase(); });

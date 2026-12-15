@@ -823,6 +823,13 @@ Where it lives in the console (Task 12):
   from Stripe once per warm function (`fillVisitCardName`; none shown when
   the client typed none, or when Stripe is slow).
   `tests/profile-visit-card.integration.test.js`.
+  It has its own **Remove card** (Boss, 2026-12-15; `removeVisitCard`,
+  `PATCH {op: 'removeVisitCard', last4}`): out of Stripe first, then off
+  every visit of theirs carrying it, past ones too; the visit keeps the
+  brand and last 4 as a record, and the booking is untouched. Refused while
+  a fee on that card still waits (409 `FEE_WAITING`) or when the card shown
+  is no longer the one there (409 `CARD_CHANGED`).
+  `tests/visit-card-remove.integration.test.js`.
 - **A saved card pays at Checkout only with the client's signature**
   (item 3, built 2026-12-14; Chief's ruling, task comment 1800200000133534:
   the cards were saved under the no-show wording, so a desk's yes is not
@@ -908,6 +915,9 @@ Where it lives in the console (Task 12):
   party), and the salon is emailed once (`sendReversalRefusedAlert`,
   `reverse_alerted_at`). Anything unclear is left for the next run: the
   webhook answers 500, the console's refund 502 saying the refund went.
+- **A fee refunded in full pays nothing out** (Boss, 2026-12-15): every
+  share is owed back, `applyRefund` relabels the fee (`labelFee`), Resend is
+  a 409, and the console shows no Resend payout and no "waiting" line.
 - **A refund is made once per press.** PATCH `{fee, action:'refund'}`
   needs `expectedRefundedCents`, the refunded total the console showed;
   under the lock a different total is 409 `REFUND_CHANGED` with the
@@ -2337,6 +2347,8 @@ Where it lives in the console (Task 12):
   notes, price or ref; their cancelled visits not at all; their blocks with
   no reason (`busyOnly`); their hours, lunch and Google column (titles
   "Busy", no account) as a colleague's. The day's count stays their own.
+  In Month and Week another chair's time is a plain block too (`busyChip`;
+  its processing names nobody, `procSays`).
   `mine` and `calendars` come with every diary answer. Nothing on another
   chair can be opened, dragged or booked into (`data-other`, the Week
   view's open time too), and the server's own-chair rules are unchanged.
@@ -3037,7 +3049,8 @@ Where it lives in the console (Task 12):
   once they are an owner or admin) turns it on if they have an active chair
   (2026-12-15: making Sydaria Admin was refused, `HAS_APPOINTMENTS`, because
   her one booked visit would have lost its chair). Somebody with no chair
-  stays off; `alsoStylist` sent with the role still wins.
+  stays off; `alsoStylist` sent with the role still wins. The separate
+  `action: 'role'` follows the same rule (`hasOpenChair`).
   `tests/stylist-noshow.integration.test.js`,
   `tests/noshow-fee-policy-ui.test.js`.
 - **The time clock** (asked for 2026-12-11, RJ: "a timer like ClickUp, for
@@ -3143,8 +3156,9 @@ date with `toLocaleDateString('en-CA')`, and in Safari on Sydaria's Mac
 (2026-12-14) it came out in another format, so Appt. Book sent the server a
 date it refused ("Date must be a date like 2026-10-01"). `ymdIn` in the
 console reads year, month and day by `formatToParts`; use it.
-`tests/salon-date-format-ui.test.js`. The public pages' booking scripts
-still use `en-CA`.
+`tests/salon-date-format-ui.test.js`. The public pages' Soonest Opening
+(`ss-earliest`) reads its dates the same way (`ymd`, 2026-12-15); an export
+brings `en-CA` back: `node --test tests/public-date-format.test.js`.
 
 **Never grow a window's inside from a zero basis.** A dialog with only a
 max-height is as tall as its content, and in some Safari versions a part

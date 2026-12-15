@@ -1694,6 +1694,35 @@ test('Resend pays a share that was waiting for an account, once there is one', {
   });
 });
 
+test('a fully refunded fee owes no share: no waiting label, and Resend sends nothing even once there is an account', { skip }, async () => {
+  // Boss, 2026-12-15, from the live $1 test: refunded in full, and the row
+  // still offered Resend payout for a share that was waiting for an account.
+  await withFixtures({ salonAccount: null }, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    assert.equal((await feeRow(db, c.fee.id)).error, 'payout_pending');
+    const part = await refund(f, 'owner', c.fee.id, 4000, 0);
+    assert.equal(part.status, 200, JSON.stringify(part.body));
+    assert.equal((await feeRow(db, c.fee.id)).error, 'payout_pending', 'part refunded: the rest still waits');
+    const full = await refund(f, 'owner', c.fee.id, 6000, 4000);
+    assert.equal(full.status, 200, JSON.stringify(full.body));
+    const row = await feeRow(db, c.fee.id);
+    assert.deepEqual([row.status, row.refunded_cents, row.error], ['refunded', FEE, null]);
+
+    // The salon connects Stripe later, and the old label is put back by hand
+    // (the live row was refunded before this): still nothing goes.
+    await db.query('UPDATE tenants SET stripe_account_id = $2::text WHERE id = $1::uuid', [f.t.id, SALON_ACCT]);
+    await db.query("UPDATE fee_charges SET error = 'payout_pending' WHERE id = $1::uuid", [c.fee.id]);
+    const before = posts(state, '/transfers').length;
+    const r = await money(f, 'owner', { fee: c.fee.id, action: 'resend' });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /refunded in full/);
+    assert.equal(posts(state, '/transfers').length, before, 'nothing sent');
+    assert.equal((await shares(db, c.fee.id)).salon.transferId, null);
+  });
+});
+
 test('a Resend that keyed a share and stopped before sending is finished under its own key', { skip }, async () => {
   await withFixtures({ salonAccount: null }, async (db, f, state) => {
     await arrange(db, f, commission);

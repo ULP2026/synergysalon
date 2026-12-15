@@ -1076,6 +1076,9 @@
   .cal-ev:hover { background:var(--indigo-deep); }
   .cal-ev b { font-weight:650; }
   .cal-ev.off { background:var(--raise); color:var(--muted); text-decoration:line-through; }
+  /* Another stylist's booked time (Whose calendar), as on the Day view. */
+  .cal-ev.cal-other, .cal-ev.cal-other:hover { cursor:default; background:var(--surface-2, #f1f1f5); color:var(--muted);
+                    box-shadow:inset 0 0 0 1px var(--line-2); transform:none; }
   /* Room between a day's entries in Month, so none touch (2026-11-06). */
   .cal-cell > .cal-ev + .cal-ev { margin-top: 3px; }
   /* Month drag (2026-11-02): the chip follows the pointer; the day under it
@@ -6606,7 +6609,7 @@ const I18N_ES = {
   // A client's profile
   'Book appointment': 'Reservar cita', 'Contact details': 'Datos de contacto', 'Source': 'Origen', 'Added': 'Agregado', 'Created': 'Creado', 'Select': 'Seleccionar', 'Select all': 'Seleccionar todo', 'Export': 'Exportar', 'Import': 'Importar', 'Delete': 'Eliminar', 'None selected': 'Ninguno seleccionado', 'Import clients and leads': 'Importar clientes y prospectos', 'Choose a CSV file': 'Elige un archivo CSV', 'or drop it here': 'o suéltalo aquí', 'Download a template': 'Descargar una plantilla', 'Choose another file': 'Elegir otro archivo', 'Leads': 'Prospectos',
   'Visits': 'Visitas', 'Last visit': 'Última visita', 'Tags and status': 'Etiquetas y estado', 'Payments': 'Pagos',
-  'Card on file': 'Tarjeta registrada', 'Remove card': 'Quitar tarjeta', 'Name on card': 'Nombre en la tarjeta',
+  'Card on file': 'Tarjeta registrada', 'Remove card': 'Quitar tarjeta', 'Stylist free': 'Estilista libre', 'Name on card': 'Nombre en la tarjeta',
   'Contact preferences': 'Preferencias de contacto', 'Text messages': 'Mensajes de texto',
   'Add note': 'Agregar nota', 'No notes yet.': 'Aún no hay notas.', 'Delete client': 'Eliminar cliente',
   'Activity': 'Actividad', 'Appointments': 'Citas', 'SMS': 'SMS', 'Automations': 'Automatizaciones', 'Forms': 'Formularios',
@@ -7149,7 +7152,7 @@ document.addEventListener('click', (e) => {
  */
 function ymdIn(when, timeZone) {
   const parts = new Intl.DateTimeFormat('en-US', {
-    year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}),
+    calendar: 'gregory', year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}),
   }).formatToParts(when);
   const get = (t) => parts.find((p) => p.type === t)?.value;
   return `${get('year')}-${get('month')}-${get('day')}`;
@@ -9387,8 +9390,12 @@ const feeWhy = (code) => (code ? FEE_WHY[code] || code : '');
 // for it are written for developers ("If the customer is off session, ask
 // them to return to your application..."), so the console says it plainly.
 const FEE_BANK = 'The client’s bank wants the client to approve this charge, so nothing was taken. Ask them to call their bank, then press Try again, or waive it.';
-const feeWhyFor = (f) => (f.status === 'requires_action' ? FEE_BANK : feeWhy(f.error));
 const RESENDABLE = ['payout_pending', 'payout_failed', 'payout_unknown', 'send_error', 'not_created'];
+// Refunded in full, no share is owed to anyone, so nothing waits to be sent
+// (Boss, 2026-12-15: the live $1 test still offered Resend payout).
+const feeRefunded = (f) => (f.refundedCents || 0) >= f.amountCents;
+const feeWhyFor = (f) => (f.status === 'requires_action' ? FEE_BANK
+  : feeRefunded(f) && RESENDABLE.includes(f.error) ? '' : feeWhy(f.error));
 
 async function loadFees() {
   const host = $('feeCard');
@@ -9424,7 +9431,7 @@ function feeActs(f) {
   if (moneyCfg?.canEdit) {
     // While its own refund panel is open, the panel's buttons are the ones to press.
     if (f.status === 'succeeded' && (f.refundedCents || 0) < f.amountCents && feeRefund?.id !== f.id) out.push(b('refund', 'Refund'));
-    if (RESENDABLE.includes(f.error)) out.push(b('resend', 'Resend payout'));
+    if (RESENDABLE.includes(f.error) && !feeRefunded(f)) out.push(b('resend', 'Resend payout'));
   }
   return out.join('');
 }
@@ -13212,6 +13219,20 @@ function shiftMonth(ym, n) {
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const PER_CELL = 3;        // then "+N more", so one busy day cannot push the grid open
 
+/**
+ * Another stylist's time (Whose calendar) in Month and Week: "Booked" and
+ * when, as a plain block, since there is nothing to open (Boss, 2026-12-15).
+ */
+function busyChip(a, { cls = '', style = '', time = '', s = salonMinutes(a.startsAt), e = s + a.durationMin } = {}) {
+  return `<div class="cal-ev cal-other${cls ? ` ${cls}` : ''}"${style ? ` style="${style}"` : ''}
+              title="${esc(`Booked · ${exactClock(s)} to ${exactClock(e)}${a.stylist ? ` with ${a.stylist}` : ''}`)}">${time}<b>Booked</b>${a.stylist && cls ? `<span>${esc(a.stylist)}</span>` : ''}</div>`;
+}
+
+/** A processing break's hover text. Another stylist's says neither whose it is nor what. */
+function procSays(a, p) {
+  return `${a.busyOnly ? 'Processing' : `${a.guestName}'s color processing`}, ${exactClock(p.s)} to ${exactClock(p.e)}: ${a.stylist || 'the stylist'} is free.`;
+}
+
 function renderMonth(d) {
   monthData = d;
   document.querySelector('.main').style.removeProperty('--diary-w');
@@ -13238,6 +13259,7 @@ function renderMonth(d) {
   while (cells.length > 35 && cells.slice(35).every((c) => c.out)) cells.length = 35;
 
   const chip = (a) => {
+    if (a.busyOnly) return busyChip(a, { time: `<b>${esc(exactClock(salonMinutes(a.startsAt)))}</b> ` });
     const cls = a.status === 'cancelled' ? 'off' : a.awaitingCard ? 'held' : '';
     const title = `${a.time} · ${a.guestName} · ${a.service} with ${a.stylist}`
       + (a.status === 'cancelled' ? ' (cancelled)' : '') + (a.awaitingCard ? ' · Awaiting card' : '');
@@ -13415,6 +13437,8 @@ async function loadMonth(ym, { quiet = false } = {}) {
 $('calendar').onclick = (e) => {
   const ev = e.target.closest('button[data-ref]');
   if (ev) { openAppt(monthData.appointments.find((a) => a.ref === ev.dataset.ref)); return; }
+  // Another stylist's booked time: nothing to open, and no booking on top of it.
+  if (e.target.closest('.cal-other')) { toast('You can only book on your own calendar.'); return; }
   const dayBtn = e.target.closest('button[data-day]');
   if (dayBtn) { setView('day', dayBtn.dataset.day); return; }
   // An open slot books straight into its time, with its stylist when it has one.
@@ -13588,6 +13612,7 @@ function renderWeek(d) {
     byDate.get(a.date).push(a);
   }
   const chip = (a) => {
+    if (a.busyOnly) return busyChip(a, { cls: 'wk-ev', time: `<i>${cardTime(salonMinutes(a.startsAt), a.durationMin)}</i>` });
     const off = a.status === 'cancelled';
     const mv = canMove(a) ? ' cal-mv' : '';
     const title = `${a.time} · ${a.guestName} · ${a.service} with ${a.stylist}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
@@ -13597,13 +13622,14 @@ function renderWeek(d) {
   // A part of a color (2026-11-09): its own times, and Start or Finish
   // beside the service. Only the Start drags, so a visit moves by its head.
   const partChip = (a, p) => {
+    if (a.busyOnly) return busyChip(a, { cls: 'wk-ev', time: `<i>${cardTime(p.s, p.e - p.s)}</i>`, s: p.s, e: p.e });
     const title = `${exactClock(p.s)} to ${exactClock(p.e)} · ${a.guestName} · ${a.service} (${PART_LABEL[p.kind]}) with ${a.stylist}`;
     const mv = p.kind === 'start' && canMove(a) ? ' cal-mv' : '';
     return `<button class="cal-ev wk-ev wk-part ${p.kind}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
               title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${cardTime(p.s, p.e - p.s)}</i><b>${p.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)} · ${PART_LABEL[p.kind]}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span></button>`;
   };
-  const procRow = (a, p) => `<div class="wk-proc" title="${esc(`${a.guestName}'s color processing, ${exactClock(p.s)} to ${exactClock(p.e)}. ${a.stylist || 'The stylist'} is free for another client.`)}">
-      <span>Processing · ${esc(exactClock(p.s))} - ${esc(exactClock(p.e))}</span><small>${esc(a.guestName.split(' ')[0])}'s color · stylist free</small></div>`;
+  const procRow = (a, p) => `<div class="wk-proc" title="${esc(procSays(a, p))}">
+      <span>Processing · ${esc(exactClock(p.s))} - ${esc(exactClock(p.e))}</span><small>${a.busyOnly ? 'Stylist free' : `${esc(a.guestName.split(' ')[0])}'s color · stylist free`}</small></div>`;
   const days = Array.from({ length: 7 }, (_, i) => addDays(d.start, i));
   if (!WK_LIST.matches) { renderWeekGrid(d, days, byDate); return; }
   $('calendar').innerHTML = `<div class="cal wk"><div class="wk-grid">${days.map((iso) => {
@@ -13681,6 +13707,10 @@ function renderWeekGrid(d, days, byDate) {
     const h = Math.max(22, (len / 60) * WK_HOUR - 5);
     const title = `${exactClock(s0)} to ${exactClock(s0 + len)} · ${a.guestName} · ${a.service}${part ? ` (${PART_LABEL[part.kind]})` : ''}${a.stylist ? ` with ${a.stylist}` : ''}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
     const pos = `top:${px(s0) + 1}px;height:${h}px;left:calc(${(lane / lanes) * 100}% + 3px);width:calc(${100 / lanes}% - 6px)`;
+    if (a.busyOnly) return busyChip(a, {
+      cls: `wk-ev wkt-ev${h < 44 ? ' short' : ''}`, style: pos, s: s0, e: s0 + len,
+      time: `<i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i>`,
+    });
     const late = (!part || part.kind === 'start') && mayBeNoShow(a, Date.now(), noShowAfterOf(d));
     return `<button class="cal-ev wk-ev wkt-ev${off ? ' off' : ''}${late ? ' late' : ''}${a.awaitingCard ? ' held' : ''}${h < 44 ? ' short' : ''}${part ? ` wk-part ${part.kind}` : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
       style="${pos}" title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i><b>${part?.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)}${part ? ` · ${PART_LABEL[part.kind]}` : ''}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span>${a.awaitingCard && h >= 44 ? '<span class="aw">Awaiting card</span>' : ''}</button>`;
@@ -13713,7 +13743,7 @@ function renderWeekGrid(d, days, byDate) {
     close();
     const past = iso < d.today ? height : iso === d.today ? Math.max(0, Math.min(height, px(nowMin))) : 0;
     const procBands = procs.map((p) => `<div class="wkt-proc" style="top:${px(p.s) + 1}px;height:${Math.max(14, px(p.e) - px(p.s) - 3)}px"
-      title="${esc(`${p.a.guestName}'s color processing, ${exactClock(p.s)} to ${exactClock(p.e)}: the stylist is free.`)}"><span>Processing</span></div>`).join('');
+      title="${esc(procSays(p.a, p))}"><span>Processing</span></div>`).join('');
     // Open time as a band that books into it; one stylist that day books
     // with them, several leave the stylist to the booking form.
     const gaps = dayGaps(d, iso, live);
@@ -15026,6 +15056,8 @@ $('pxLeft').onclick = (e) => {
   if (card) { setCardOnFile(card); return; }
   const rm = e.target.closest('button[data-card-remove]');
   if (rm) { removeSavedCard(rm); return; }
+  const rmv = e.target.closest('button[data-visit-card-remove]');
+  if (rmv) { removeVisitCard(rmv); return; }
   const sw = e.target.closest('button[data-pref]');
   if (sw) { setPref(sw); return; }
   if (!e.target.closest('#pxDelete')) return;
@@ -15111,6 +15143,7 @@ function pxVisitCardHtml(card, vc) {
         ${vc.name ? `<p class="psc-name">Name on card: <span data-no-i18n>${esc(vc.name)}</span></p>` : ''}
         <p class="psc-name">${vc.upcoming ? 'Card saved on their upcoming visit' : 'Card saved at a visit'}</p>
         <p class="psc-name">It stays with that booking. Save a card here to keep one for every visit.</p>
+        <button type="button" class="btn danger sm" data-visit-card-remove>${ic('trash')}Remove card</button>
       </div>`;
 }
 
@@ -15139,6 +15172,30 @@ It is taken out of Stripe and can no longer be charged, including for a no-show.
   try {
     const r = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id: c.id, op: 'removeCard' }) });
     c.card = r.card;
+    c.cardOnFile = r.cardOnFile;
+    paintHeaderChips();
+    toast(`Card removed for ${c.name}.`);
+    renderPerson();
+    refreshActivity();
+    if (page === 'clients') loadContacts();
+  } catch (err) {
+    btn.disabled = false;
+    fail(err);
+  }
+}
+
+/** Remove card for one saved on a visit: the same, for every visit of theirs that carries it. The bookings stay. */
+async function removeVisitCard(btn) {
+  const c = person?.contact;
+  const vc = c?.visitCard;
+  if (!vc || btn.disabled) return;
+  if (!confirm(`Remove ${cardLabel(vc)} from ${c.name}?
+
+It is taken out of Stripe and can no longer be charged, including for a no-show. Their appointments stay as they are.`)) return;
+  btn.disabled = true;
+  try {
+    const r = await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id: c.id, op: 'removeVisitCard', last4: vc.last4 }) });
+    c.visitCard = r.visitCard;
     c.cardOnFile = r.cardOnFile;
     paintHeaderChips();
     toast(`Card removed for ${c.name}.`);

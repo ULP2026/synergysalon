@@ -779,6 +779,11 @@ export async function resendFee(tenant, user, feeId) {
     if (fee.stripe_fee_cents == null || FROZEN.includes(fee.status)) {
       throw new HttpError(409, 'Nothing from this fee can be paid out now.', 'FEE_STATE');
     }
+    // Every share is owed back by then (applyRefund), so nothing would be
+    // sent below either; said outright, whatever the label still reads.
+    if (fee.refunded_cents >= fee.amount_cents) {
+      throw new HttpError(409, 'This fee was refunded in full, so there is nothing to pay out.', 'FEE_STATE');
+    }
     const salon = await salonOf(c, fee.tenant_id);
     const stylist = fee.stylist_id ? await stylistOf(c, fee.stylist_id) : null;
     const { rows } = await c.query(
@@ -998,6 +1003,9 @@ async function applyRefund(c, fee, refundCents, timeZone) {
       WHERE id = $1::uuid`,
     [fee.id, after],
   );
+  // A share refunded whole waits for nobody: its label goes with it, or the
+  // console went on offering Resend payout (the live $1 test, 2026-12-15).
+  await labelFee(c, fee);
 }
 
 /**

@@ -290,7 +290,7 @@ test('after Approve, "being charged" is said only while the fee is charging', ()
 test('a bank that wants the client says so in plain words, never Stripe\'s developer text', () => {
   assert.match(body('feeRow'), /const why = feeWhyFor\(f\)/);
   const at = html.indexOf('const FEE_BANK = ');
-  const { feeWhyFor } = new Function(`${html.slice(html.indexOf('const FEE_WHY = {'), html.indexOf('const RESENDABLE'))}\nreturn { feeWhyFor };`)();
+  const { feeWhyFor } = new Function(`${html.slice(html.indexOf('const FEE_WHY = {'), html.indexOf('async function loadFees('))}\nreturn { feeWhyFor };`)();
   assert.ok(at > 0);
   const dev = 'If the customer is off session, ask them to return to your application to complete the payment.';
   const shown = feeWhyFor({ status: 'requires_action', error: dev });
