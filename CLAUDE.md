@@ -828,7 +828,8 @@ Where it lives in the console (Task 12):
   every visit of theirs carrying it, past ones too; the visit keeps the
   brand and last 4 as a record, and the booking is untouched. Refused while
   a fee on that card still waits (409 `FEE_WAITING`) or when the card shown
-  is no longer the one there (409 `CARD_CHANGED`).
+  is no longer the one there (409 `CARD_CHANGED`). It leaves `updated_at` alone:
+  the profile dates a No Show and a done visit by it.
   `tests/visit-card-remove.integration.test.js`.
 - **A saved card pays at Checkout only with the client's signature**
   (item 3, built 2026-12-14; Chief's ruling, task comment 1800200000133534:

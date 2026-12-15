@@ -881,8 +881,10 @@ export async function removeVisitCard(tenantId, body, onlyIds = null, user = nul
   }
   await takeOutOfStripe(card.pm);
   await transaction(async (tx) => {
+    // Not updated_at: the profile dates a no-show and a done visit by it, and
+    // the booking itself has not changed (2026-12-15).
     const { rowCount } = await tx.query(
-      `UPDATE appointments SET card_pm_id = NULL, card_customer_id = NULL, updated_at = now()
+      `UPDATE appointments SET card_pm_id = NULL, card_customer_id = NULL
         WHERE contact_id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id = $3::text`, [id, tenantId, card.pm]);
     if (!rowCount) return;
     await tx.query('UPDATE contacts SET card_on_file = false, updated_at = now() WHERE id = $1::uuid AND tenant_id = $2::uuid', [id, tenantId]);

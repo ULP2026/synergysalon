@@ -103,6 +103,9 @@ test('a card saved on a visit can be removed from the profile, out of Stripe and
     const missed = await visit(db, t, st.id, c.id, 'ZZVCR1', -72, { status: 'no_show' });
     await visit(db, t, st.id, c.id, 'ZZVCR2', -96, { last4: '1111' });
     const coming = await visit(db, t, st.id, c.id, 'ZZVCR3', 72);
+    // Marked a no-show two days ago: the profile dates the mark by updated_at.
+    const markedAt = new Date(Date.now() - 48 * 3600e3).toISOString();
+    await db.query('UPDATE appointments SET updated_at = $2 WHERE id = $1', [missed, markedAt]);
     const cookie = { owner: await sessionFor(owner), other: await sessionFor(other) };
     const remove = (who, last4 = '5389') => call('/api/staff/contacts', cookie[who], 'PATCH', { id: c.id, op: 'removeVisitCard', last4 });
     const pm = async (ref) => (await db.query(
@@ -146,6 +149,9 @@ test('a card saved on a visit can be removed from the profile, out of Stripe and
     const profile = await call(`/api/staff/contacts?id=${c.id}`, cookie.owner);
     assert.equal(profile.body.contact.visitCard.last4, '1111');
     assert.equal(profile.body.activity.find((e) => e.type === 'admin' && e.title === 'Card removed')?.detail, 'Mastercard •••• 5389');
+
+    const noShow = profile.body.activity.find((e) => e.title === 'No Show' && e.ref === 'ZZVCR1');
+    assert.equal(new Date(noShow.at).toISOString(), markedAt, 'the no-show keeps the time it was marked');
 
     assert.equal((await remove('owner', '1111')).body.visitCard, null);
     assert.deepEqual((await remove('owner', '1111')).body.code, 'NO_CARD');
