@@ -174,6 +174,35 @@ export async function removeBlock(tenant, user, rawId, db = null) {
   return { ok: true, id };
 }
 
+/**
+ * Another stylist's visit, as a stylist who sees only their own chair is
+ * shown it (2026-12-15, RJ chose busy times only): when, how long and its
+ * processing breaks (the stylist is free in them), and nothing about the
+ * client, the service or the price, and no ref, so it cannot be opened,
+ * moved or booked over from the console. status 'busy' keeps it out of
+ * every check-in, no-show and move rule, which all ask for 'booked'.
+ */
+function mask(a) {
+  return {
+    ref: null,
+    busyOnly: true,
+    startsAt: a.startsAt,
+    date: a.date,
+    time: a.time,
+    endTime: a.endTime,
+    durationMin: a.durationMin,
+    bufferMin: a.bufferMin,
+    breaks: a.breaks,
+    status: 'busy',
+    service: '',
+    stylist: a.stylist,
+    stylistSlug: a.stylistSlug,
+    stylistRemoved: a.stylistRemoved,
+    shown: a.shown,
+    guestName: 'Booked',
+  };
+}
+
 export default handler({
   async GET(req, res) {
     const user = await requireStaff(req);
@@ -210,12 +239,20 @@ export default handler({
     // (asked for 2026-11-03, scope.js).
     const chair = await chairOf(user);
     const mine = chairIds(chair);
+    // Every stylist's calendar, as busy times only (RJ, 2026-12-15: a
+    // dropdown on Appt. Book, "My calendar" by default). Asked for with
+    // see=all; for somebody who sees only their own chair, the other chairs
+    // come back without anything about the client (`mask` below). The owner
+    // already sees everything, so for them it changes nothing.
+    const wide = Boolean(chair) && url.searchParams.get('see') === 'all';
+    const scope = wide ? null : mine;
+    const isMine = (stylistId) => !chair || chair.ids.some((id) => String(id) === String(stylistId));
     const day = DateTime.fromISO(date, { zone: tenant.timezone });
     const from = month ? month.startOf('month') : day.startOf('day');
     const to = month ? month.endOf('month') : day.endOf('day');
 
     const { rows } = await query(
-      `SELECT a.ref, a.starts_at, a.duration_min, a.buffer_min, a.status, to_jsonb(a) -> 'breaks' AS breaks, a.channel, a.checked_in_at,
+      `SELECT a.ref, a.stylist_id, a.starts_at, a.duration_min, a.buffer_min, a.status, to_jsonb(a) -> 'breaks' AS breaks, a.channel, a.checked_in_at,
               to_jsonb(a) ->> 'booked_via' AS via,
               COALESCE(NULLIF(btrim(ct.name), ''), a.guest_name) AS guest_name, a.guest_email, a.notes,
               -- The card shows a phone (2026-11-03): the booking's own, else the
@@ -263,8 +300,10 @@ export default handler({
           -- every booking has been given one since contactFor (booking.js).
           AND ct.id IS NOT NULL
           AND ($4::uuid[] IS NULL OR a.stylist_id = ANY($4::uuid[]))
+          -- Another chair's cancelled visits are nothing to them.
+          AND (NOT $5::boolean OR a.status <> 'cancelled' OR a.stylist_id = ANY($6::uuid[]))
         ORDER BY a.starts_at, s.sort_order`,
-      [tenant.id, from.toISO(), to.toISO(), mine],
+      [tenant.id, from.toISO(), to.toISO(), scope, wide, mine || []],
     );
 
     const appointments = rows.map((r) => {
@@ -304,7 +343,7 @@ export default handler({
         awaitingCard: r.status === 'booked' && Boolean(r.hold_until) && !r.has_card
           && new Date(r.hold_until).getTime() > Date.now(),
       };
-    });
+    }).map((a, i) => (isMine(rows[i].stylist_id) ? a : mask(a)));
 
     // Lunch and blocks. The month (and the Week view, which asks for its
     // month) gets them too since 2026-11-09: the open time it shows between
@@ -313,7 +352,7 @@ export default handler({
     {
       const { rows: off } = await query(
         `SELECT t.id, lower(t.during) AS from_ts, upper(t.during) AS to_ts, t.reason,
-                s.slug AS stylist_slug
+                s.slug AS stylist_slug, t.stylist_id
            FROM time_off t
            LEFT JOIN stylists s ON s.id = t.stylist_id
           WHERE t.tenant_id = $1::uuid
@@ -321,16 +360,23 @@ export default handler({
             -- Their own blocks and the salon-wide closures, which are theirs too.
             AND ($4::uuid[] IS NULL OR t.stylist_id IS NULL OR t.stylist_id = ANY($4::uuid[]))
           ORDER BY lower(t.during)`,
-        [tenant.id, from.toISO(), to.toISO(), mine],
+        [tenant.id, from.toISO(), to.toISO(), scope],
       );
-      blocks = off.map((b) => ({
-        id: b.id,
-        stylistSlug: b.stylist_slug,      // null: the whole salon is closed
-        startsAt: b.from_ts,
-        endsAt: b.to_ts,
-        kind: /lunch|break/i.test(b.reason) ? 'lunch' : 'block',
-        reason: b.reason,
-      }));
+      blocks = off.map((b) => {
+        const kind = /lunch|break/i.test(b.reason) ? 'lunch' : 'block';
+        // Another chair's block: when, not why, and nothing to remove.
+        if (b.stylist_id && !isMine(b.stylist_id)) {
+          return { id: b.id, stylistSlug: b.stylist_slug, startsAt: b.from_ts, endsAt: b.to_ts, kind, reason: null, busyOnly: true };
+        }
+        return {
+          id: b.id,
+          stylistSlug: b.stylist_slug,      // null: the whole salon is closed
+          startsAt: b.from_ts,
+          endsAt: b.to_ts,
+          kind,
+          reason: b.reason,
+        };
+      });
     }
 
     // Each stylist's working hours that day, for the day view only (asked
@@ -352,7 +398,7 @@ export default handler({
           WHERE s.tenant_id = $1::uuid AND s.active
             AND ($3::uuid[] IS NULL OR s.id = ANY($3::uuid[]))
           ORDER BY s.slug, h.starts_at`,
-        [tenant.id, day.weekday % 7, mine],
+        [tenant.id, day.weekday % 7, scope],
       ).catch(() => ({ rows: [] }));
       const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
       for (const r of shifts) {
@@ -423,7 +469,7 @@ export default handler({
             -- The agency's logins take no appointments, so have no column.
             AND ${notAgencySql('u')}
           ORDER BY u.name`,
-        [tenant.id, !chair, user.id],
+        [tenant.id, !chair || wide, user.id],
       ).catch(() => ({ rows: [] }));
       team = await Promise.all(linked.map(async (u) => {
         const col = {
@@ -480,7 +526,7 @@ export default handler({
             AND ${GOOGLE_CONNECTED_SQL.replaceAll('to_jsonb(u)', 'to_jsonb(su)')}
             AND ($2::uuid[] IS NULL OR s.id = ANY($2::uuid[]))
           ORDER BY s.slug, h.weekday, h.starts_at`,
-        [tenant.id, mine],
+        [tenant.id, scope],
       ).catch((err) => { console.warn('diary week hours', err.message); return { rows: [] }; });
       const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
       for (const r of wk) {
@@ -493,6 +539,35 @@ export default handler({
     // above was placed with every booking, as availability places it.
     const onBook = appointments.filter((a) => a.shown);
     for (const a of onBook) delete a.shown;
+    // The day's count is of the person's own book, another chair's busy
+    // times aside.
+    const counted = onBook.filter((a) => !a.busyOnly);
+
+    // The dropdown's choices (2026-12-15): whose calendar is theirs (a
+    // stylist's chair, or the owner's own through chairLoginSql: Dina's
+    // Owner login and her "Dina Lara" chair), and every calendar the book
+    // shows, by the same rule as `shown` above.
+    let ownSlugs = chair ? chair.slugs : [];
+    if (!chair) {
+      const { rows: os } = await query(
+        `SELECT s.slug FROM staff_users u
+           JOIN LATERAL (SELECT cs.* FROM stylists cs WHERE ${chairLoginSql('cs', 'u')}
+                          ORDER BY (cs.staff_user_id = u.id) DESC NULLS LAST LIMIT 1) s ON true
+          WHERE u.id = $1::uuid AND s.active`,
+        [user.id],
+      ).catch(() => ({ rows: [] }));
+      ownSlugs = os.map((r) => r.slug);
+    }
+    const { rows: calRows } = await query(
+      `SELECT s.slug, s.name FROM stylists s
+         ${chairLoginJoin('s', 'su')}
+        WHERE s.tenant_id = $1::uuid AND s.active
+          AND (to_jsonb(s) ->> 'removed_at') IS NULL AND su.id IS NOT NULL
+          AND ${GOOGLE_CONNECTED_SQL.replaceAll('to_jsonb(u)', 'to_jsonb(su)')}
+          AND ${notAgencySql('su')}
+        ORDER BY s.sort_order, s.name`,
+      [tenant.id],
+    ).catch((err) => { console.warn('diary calendars', err.message); return { rows: [] }; });
 
     return json(res, 200, {
       date,
@@ -522,8 +597,10 @@ export default handler({
       heading: month
         ? month.toFormat('LLLL yyyy')
         : day.toFormat('cccc d LLLL yyyy'),
-      booked: onBook.filter((a) => a.status !== 'cancelled').length,
-      arriving: onBook.filter((a) => a.status === 'booked' && !a.checkedInAt).length,
+      booked: counted.filter((a) => a.status !== 'cancelled').length,
+      arriving: counted.filter((a) => a.status === 'booked' && !a.checkedInAt).length,
+      mine: ownSlugs,
+      calendars: calRows.map((r) => ({ slug: r.slug, name: r.name })),
       appointments: onBook,
     });
   },

@@ -745,12 +745,20 @@
                     transition: border-color var(--t) var(--ease), background-color var(--t) var(--ease); }
   .dv-view select:hover { border-color: color-mix(in srgb, var(--periwinkle) 45%, var(--line-2)); background: var(--peri-pale); }
   .dv-view select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .dv-see select { width: 176px; }
+  /* Another stylist's visit (Whose calendar): a plain busy time. */
+  .dg-ev.dg-other { cursor: default; background: var(--surface-2, #f1f1f5); color: var(--muted);
+                    border: 1px dashed var(--line-2); box-shadow: none; }
+  .dg-ev.dg-other b { color: var(--muted); font-weight: 600; }
+  .dg-col[data-other] { cursor: default; }
   .dv-view .ic { position: absolute; right: 14px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%);
                  color: var(--muted); pointer-events: none; }
   @media (max-width: 560px) {
     .toolbar.dv-bar { flex-wrap: wrap; }
     .dv-left { width: 100%; }
     .dv-view, .dv-view select { width: 100%; }
+    .dv-nav { flex-wrap: wrap; }
+    .dv-nav .dv-see { flex: 1 1 100%; }
     .dv-right { width: 100%; }
     .dv-right .dv-view { flex: 1; }
   }
@@ -5013,6 +5021,14 @@
                 <!-- Holds the day for the code that reads it; the picker is #dpPop. -->
                 <input type="hidden" id="dayPicker">
               </span>
+              <!-- Whose calendar (RJ, 2026-12-15, right after the calendar
+                   button): My calendar by default, each stylist, All
+                   stylists. paintSee() fills it from the diary's answer. -->
+              <label class="dv-view dv-see hidden" id="seeWrap">
+                <span class="sr-only">Whose calendar</span>
+                <select id="seeSel"></select>
+                <svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>
+              </label>
             </div>
             <div class="dv-when" aria-live="polite">
               <b id="dvTitle"></b>
@@ -6580,7 +6596,9 @@ const I18N_ES = {
   'Recently added': 'Añadidos recientemente', 'Name A–Z': 'Nombre A–Z', 'Name Z–A': 'Nombre Z–A', 'Next visit (soonest)': 'Próxima visita (la más cercana)',
   'Last visit (most recent)': 'Última visita (la más reciente)', 'Most visits': 'Más visitas',
   'No client matches these filters. Clear filters to see everyone.': 'Ningún cliente coincide con estos filtros. Quítalos para ver a todos.',
-  'Choose your stylist': 'Elige tu estilista', 'All': 'Todos', 'No visit booked': 'Sin visita reservada',
+  'Choose your stylist': 'Elige tu estilista', 'All': 'Todos',
+  'My calendar': 'Mi calendario', 'All stylists': 'Todos los estilistas', 'Booked': 'Reservado',
+  'You can only book on your own calendar.': 'Solo puede reservar en su propio calendario.', 'No visit booked': 'Sin visita reservada',
   'visit': 'visita', 'visits': 'visitas', 'Book an appointment': 'Reservar una cita',
   'No clients yet': 'Aún no hay clientes', 'No one matches': 'Nadie coincide',
   'Try a different name, email or phone number.': 'Prueba con otro nombre, correo o teléfono.',
@@ -10891,6 +10909,64 @@ function mayBeNoShow(a, now, afterMin) {
 const noShowAfterOf = (d) => ({ def: Number.isInteger(d?.noShowAfterMin) ? d.noShowAfterMin : 20, by: d?.noShowAfterBy || {} });
 let diaryNoShowAfter = { def: 20, by: {} };
 
+/* ── Whose calendar (RJ, 2026-12-15) ─────────────────────────────────────
+   "In the Stylist View, please add a dropdown menu that allows users to
+   view all stylists' calendars. By default, it should display the
+   currently selected stylist's calendar." Then: "Filter that Dina see own
+   calendar or Dina and Sydaria see calendar". Every login gets it: My
+   calendar (the default on every load, not remembered), each stylist, and
+   All stylists. The owner already has everyone, so it only filters; a
+   stylist asks for see=all and the server sends the other chairs as busy
+   times only (diary.js, mask), which nothing here opens, drags or books. */
+let seeCal = 'mine';
+
+/** The query for the choice: the other chairs only when another is chosen. */
+function seeQs() {
+  return seeCal === 'mine' ? '' : '&see=all';
+}
+
+/** The diary's answer cut to the chosen calendar, own column first, counted again. */
+function seeFilter(d, see) {
+  if (!d || !Array.isArray(d.appointments)) return d;
+  const mine = new Set(d.mine || []);
+  const keep = see === 'all' ? () => true
+    : see === 'mine' ? (slug) => mine.has(slug)
+      : (slug) => slug === see.slice(2);
+  const bySlug = (o) => (o ? Object.fromEntries(Object.entries(o).filter(([k]) => keep(k))) : o);
+  const appointments = d.appointments.filter((a) => (a.stylistSlug ? keep(a.stylistSlug) : see === 'all'));
+  const real = appointments.filter((a) => !a.busyOnly);
+  return {
+    ...d,
+    appointments,
+    blocks: (d.blocks || []).filter((b) => !b.stylistSlug || keep(b.stylistSlug)),
+    team: (d.team || []).filter((t) => t.stylistSlug && keep(t.stylistSlug))
+      .sort((x, y) => Number(mine.has(y.stylistSlug)) - Number(mine.has(x.stylistSlug))),
+    hours: bySlug(d.hours),
+    lunch: bySlug(d.lunch),
+    weekHours: bySlug(d.weekHours),
+    booked: real.filter((a) => a.status !== 'cancelled').length,
+    arriving: real.filter((a) => a.status === 'booked' && !a.checkedInAt).length,
+  };
+}
+
+/** The dropdown's choices from the diary's answer; a choice no longer there goes back to the default. */
+function paintSee(d) {
+  const sel = $('seeSel');
+  const cals = Array.isArray(d?.calendars) ? d.calendars : [];
+  const mine = new Set(d?.mine || []);
+  const others = cals.filter((c) => !mine.has(c.slug));
+  const opts = [
+    ...(mine.size ? [['mine', 'My calendar']] : []),
+    ...others.map((c) => [`s:${c.slug}`, c.name]),
+    ['all', 'All stylists'],
+  ];
+  // Nothing to choose between: one calendar, or none (a demo day).
+  $('seeWrap').classList.toggle('hidden', cals.length < 2);
+  if (!opts.some(([v]) => v === seeCal)) seeCal = mine.size ? 'mine' : 'all';
+  sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('');
+  sel.value = seeCal;
+}
+
 function renderDiary(d) {
   diaryData = d;
   diaryNoShowAfter = noShowAfterOf(d);
@@ -10958,7 +11034,9 @@ function renderDiary(d) {
   const blockHtml = (b, s, e) => {
     const label = b.kind === 'lunch' ? 'Lunch' : 'Block';
     const sub = b.kind === 'block' && b.reason && !/^blocked$/i.test(b.reason) ? `<small>${esc(b.reason)}</small>` : '';
-    return `<button type="button" class="dg-blk ${b.kind}" data-more="blk-${esc(b.id)}" data-blk="${esc(b.id)}"
+    // Another chair's block: shown, not removable from here.
+    return b.busyOnly ? `<div class="dg-blk ${b.kind}" style="top:${px(s) + 1}px;height:${Math.max(20, px(e) - px(s) - 3)}px"
+      title="${esc(`${label} · ${clock(s)} to ${clock(e)}`)}"><span>${label}</span></div>` : `<button type="button" class="dg-blk ${b.kind}" data-more="blk-${esc(b.id)}" data-blk="${esc(b.id)}"
       style="top:${px(s) + 1}px;height:${Math.max(20, px(e) - px(s) - 3)}px"
       title="${esc(`${label}${b.stylist ? ` · ${b.stylist}` : ''} · ${clock(s)} to ${clock(e)}${b.reason ? ` · ${b.reason}` : ''}`)}"><span>${label}${sub}</span></button>`;
   };
@@ -10969,7 +11047,20 @@ function renderDiary(d) {
   // A color with a processing break is drawn as its parts: the card for the
   // Start, the Break open (dashed, and the pointer passes through it, so the
   // time can be clicked and booked: the stylist is free), then the Finish.
+  // Another chair's visit, for a stylist (diary.js, mask): when it is, and
+  // nothing else; each working part on its own, the processing left open.
+  const busyCard = (a) => {
+    const s0 = salonMinutes(a.startsAt);
+    const segs = [];
+    let t = 0;
+    for (const [at, len] of a.breaks || []) { segs.push([t, at]); t = at + len; }
+    segs.push([t, a.durationMin]);
+    return segs.filter(([x, y]) => y > x).map(([x, y]) => `<div class="dg-ev dg-other" style="top:${px(s0 + x) + 1}px;height:${cardH(y - x)}px"
+      title="${esc(`Booked · ${exactClock(s0 + x)} to ${exactClock(s0 + y)}`)}">
+      <span class="tm">${cardTime(s0 + x, y - x)}</span><b>Booked</b></div>`).join('');
+  };
   const apptCard = (a) => {
+    if (a.busyOnly) return busyCard(a);
     const s0 = salonMinutes(a.startsAt);
     const breaks = a.breaks || [];
     if (!breaks.length) return dayCard(a, px(s0) + 1, cardH(a.durationMin), a.durationMin, { top: true, bottom: true });
@@ -11112,7 +11203,9 @@ function renderDiary(d) {
       .map((b) => blockHtml(b, ...blkSpan(b))).join('');
     // Somebody who takes no appointments has no stylist row, so their
     // column books with whoever is free.
-    return `<div class="dg-col dg-c1${i ? '' : ' dg-tfirst'}" data-stylist="${esc(t.stylistSlug || '')}" style="height:${height}px">
+    // Another stylist's column, for somebody who books only their own chair.
+    const other = !me?.user?.canManageTeam && !(d.mine || []).includes(t.stylistSlug);
+    return `<div class="dg-col dg-c1${i ? '' : ' dg-tfirst'}" data-stylist="${esc(t.stylistSlug || '')}"${other ? ' data-other="1"' : ''} style="height:${height}px">
       <span class="ghost" aria-hidden="true"></span>${pastBand}${offHours(t.stylistSlug, t.name)}${lunchBand(t.stylistSlug)}${openBands(t, own)}
       ${t.error ? `<div class="dg-gerr">${esc(t.error)}</div>` : ''}${busy}${offs}${own.map(apptCard).join('')}${nowLine}</div>`;
   }).join('');
@@ -11174,7 +11267,7 @@ function slotAt(col, clientY) {
 
 $('diary').addEventListener('mousemove', (e) => {
   const col = e.target.closest('.dg-col');
-  if (!col || e.target !== col || col.classList.contains('dg-gcol')) return;
+  if (!col || e.target !== col || col.classList.contains('dg-gcol') || col.dataset.other) return;
   const g = col.querySelector('.ghost');
   const m = slotAt(col, e.clientY);
   g.style.top = `${((m - dgRange.from) / 60) * DG_HOUR}px`;
@@ -11873,6 +11966,7 @@ $('diary').onclick = (e) => {
   if (offhrs) { toast(`${offhrs.dataset.offhrs} Change them in Settings, Team.`); return; }
   const col = e.target.closest('.dg-col');
   if (!col || e.target !== col || col.classList.contains('dg-gcol')) return;
+  if (col.dataset.other) { toast('You can only book on your own calendar.'); return; }
   if (noCals && !dgDemo) { toast('Create a calendar first.'); return; }
   const mins = slotAt(col, e.clientY);
   // Straight into New appointment, with no "New appointment at…" menu first
@@ -13042,9 +13136,11 @@ async function loadDay(date, { quiet = false, force = false } = {}) {
     $('diary').innerHTML = skeleton(5);
   }
   try {
-    const d = dgDemo ? demoDay(date) : await api(`/api/staff/diary?date=${encodeURIComponent(date)}`);
-    if (noCals && !dgDemo) Object.assign(d, { appointments: [], blocks: [], booked: 0, arriving: 0 });
+    const got = dgDemo ? demoDay(date) : await api(`/api/staff/diary?date=${encodeURIComponent(date)}${seeQs()}`);
+    if (noCals && !dgDemo) Object.assign(got, { appointments: [], blocks: [], booked: 0, arriving: 0 });
     if (seq === daySeq) {
+      paintSee(got);
+      const d = dgDemo ? got : seeFilter(got, seeCal);
       renderDiary(d);
       if (diaryOpenRef && d.date === date) {
         const a = d.appointments.find((x) => x.ref === diaryOpenRef);
@@ -13298,9 +13394,9 @@ async function loadMonth(ym, { quiet = false } = {}) {
     $('calendar').innerHTML = skeleton(6);
   }
   try {
-    const d = await api(`/api/staff/diary?month=${encodeURIComponent(ym)}`);
-    if (noCals) Object.assign(d, { appointments: [], booked: 0 });
-    if (seq === monthSeq) renderMonth(d);
+    const got = await api(`/api/staff/diary?month=${encodeURIComponent(ym)}${seeQs()}`);
+    if (noCals) Object.assign(got, { appointments: [], booked: 0 });
+    if (seq === monthSeq) { paintSee(got); renderMonth(seeFilter(got, seeCal)); }
   } catch (err) {
     if (quiet) return;
     if (seq === monthSeq && err.message !== 'signed out') {
@@ -13325,6 +13421,10 @@ $('calendar').onclick = (e) => {
   const gap = e.target.closest('[data-gap-date]');
   if (gap) {
     if (noCals) { toast('Create a calendar first.'); return; }
+    // Another stylist's open time (the Whose calendar dropdown): look, not book.
+    if (gap.dataset.gapStylist && !me?.user?.canManageTeam && !(monthData?.mine || []).includes(gap.dataset.gapStylist)) {
+      toast('You can only book on your own calendar.'); return;
+    }
     openBooking(null, { date: gap.dataset.gapDate, minutes: Number(gap.dataset.gapMin), stylist: gap.dataset.gapStylist || undefined });
     return;
   }
@@ -13374,8 +13474,10 @@ async function loadWeek(start, { quiet = false } = {}) {
   const end = addDays(start, 6);
   const months = [...new Set([monthOf(start), monthOf(end)])];
   try {
-    const got = await Promise.all(months.map((m) => api(`/api/staff/diary?month=${encodeURIComponent(m)}`)));
+    const got = (await Promise.all(months.map((m) => api(`/api/staff/diary?month=${encodeURIComponent(m)}${seeQs()}`))));
     if (seq !== weekSeq) return;
+    paintSee(got[0]);
+    for (let i = 0; i < got.length; i++) got[i] = seeFilter(got[i], seeCal);
     const appointments = noCals ? [] : got.flatMap((g) => g.appointments).filter((a) => a.date >= start && a.date <= end);
     // A week across two months has both months' blocks (diary.js sends them
     // for a month since 2026-11-09, for the open time between visits).
@@ -13661,6 +13763,7 @@ function setView(next, date) {
 }
 
 $('viewSel').onchange = (e) => { if (e.target.value !== calView) setView(e.target.value); };
+$('seeSel').onchange = (e) => { seeCal = e.target.value; refreshDiary({ quiet: false }); };
 
 function stepView(n) {
   if (calView === 'month') return loadMonth(shiftMonth(calMonth, n));

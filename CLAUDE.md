@@ -2326,6 +2326,21 @@ Where it lives in the console (Task 12):
   salon). The console hides Money and Automations from them. A team member
   with no chair (front desk) sees no appointments at all: that is what the
   salon asked for, and the place to change it is `seesAll`.
+  **Whose calendar** (RJ, 2026-12-15): a dropdown on Appt. Book right after
+  the calendar button (`#seeSel`, `seeCal`, `paintSee`, `seeFilter`): My
+  calendar (the default on every load, not remembered), each stylist, All
+  stylists; hidden with fewer than two calendars. The owner's answer is
+  unchanged and only filtered (Dina: her own, or Dina and Sydaria). Anyone
+  else asks `GET /api/staff/diary?...&see=all` and gets the other chairs as
+  **busy times only** (RJ's choice): `mask` in diary.js sends when and how
+  long, the breaks, status `busy` and "Booked", no client, phone, service,
+  notes, price or ref; their cancelled visits not at all; their blocks with
+  no reason (`busyOnly`); their hours, lunch and Google column (titles
+  "Busy", no account) as a colleague's. The day's count stays their own.
+  `mine` and `calendars` come with every diary answer. Nothing on another
+  chair can be opened, dragged or booked into (`data-other`, the Week
+  view's open time too), and the server's own-chair rules are unchanged.
+  `tests/diary-see-all.integration.test.js`, `tests/diary-see-all-ui.test.js`.
   `tests/onboarding-access.integration.test.js` drives the real endpoints.
 - **A plain face in setup** (asked for 2026-12-09, RJ). Setup shows and
   saves `assets/avatars/person.png` (`OB_AVATAR`, `obPic`), a plain
