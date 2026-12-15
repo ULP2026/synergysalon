@@ -7120,9 +7120,23 @@ document.addEventListener('click', (e) => {
 
 // ─────────────────────────── dates ───────────────────────────
 
+/**
+ * YYYY-MM-DD for an instant on a clock (the salon's, or this device's with no
+ * zone), read part by part. Canada's English date format was trusted to come
+ * out as 2026-12-14, and in Safari on Sydaria's Mac it did not: Appt. Book
+ * sent the server another format and said "Date must be a date like
+ * 2026-10-01" (2026-12-14). formatToParts names each part, whatever order or
+ * separators the browser writes them in.
+ */
+function ymdIn(when, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}),
+  }).formatToParts(when);
+  const get = (t) => parts.find((p) => p.type === t)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
 function salonToday() {
-  return new Date().toLocaleDateString('en-CA',
-    me?.salon?.timezone ? { timeZone: me.salon.timezone } : {});
+  return ymdIn(new Date(), me?.salon?.timezone);
 }
 function addDays(date, n) {
   const d = new Date(`${date}T12:00:00Z`);   // midday UTC: no DST edge can roll the date
@@ -11303,10 +11317,7 @@ function openMove(a, opts = {}) {
 
 /** The salon's date (YYYY-MM-DD) of an instant. */
 function minutesDate(iso) {
-  return new Intl.DateTimeFormat('en-CA', {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    ...(me?.salon?.timezone ? { timeZone: me.salon.timezone } : {}),
-  }).format(new Date(iso));
+  return ymdIn(new Date(iso), me?.salon?.timezone);
 }
 
 async function loadMoveTimes() {
@@ -17924,7 +17935,7 @@ const tcZone = () => me?.salon?.timezone || 'America/New_York';
 const tcFmt = (o) => new Intl.DateTimeFormat('en-US', { timeZone: tcZone(), ...o });
 const tcTime = (iso) => tcFmt({ hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 const tcDayLabel = (iso) => tcFmt({ weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(iso));
-const tcDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: tcZone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+const tcDate = (iso) => ymdIn(new Date(iso), tcZone());
 const tcHHMM = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: tcZone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
 const tcLen = (min) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m`;
 const tcAddDays = (key, n) => { const d = new Date(`${key}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -19300,7 +19311,7 @@ function reasPaint() {
     : `${r.name} is no longer on the team but still has ${n} appointment${n === 1 ? '' : 's'} to come. Choose who takes ${n === 1 ? 'it' : 'them'}. Each keeps its date and time.`;
   $('reasList').innerHTML = r.upcoming.map((a) => {
     const d = new Date(a.startsAt);
-    const date = d.toLocaleDateString('en-CA', me?.salon?.timezone ? { timeZone: me.salon.timezone } : {});
+    const date = ymdIn(d, me?.salon?.timezone);
     const time = d.toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit', timeZone: me?.salon?.timezone || undefined });
     return `<li class="${a.reason ? 'bad' : ''}"><span class="when">${esc(dateLabel(date))}<br>${esc(time)}</span>
       <span class="who"><b>${esc(a.client || 'Client')}</b><small>${esc(a.service || '')}</small></span>

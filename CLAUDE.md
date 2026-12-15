@@ -3117,6 +3117,14 @@ whose `src` is a `data:` URI, which is why `shopFrom()` only passes a logo
 through when it is `http(s)`. Declare the charset in the document itself
 and not only in the MIME headers, or apostrophes arrive as `â€™`.
 
+**Never trust a locale to write YYYY-MM-DD.** The console wrote the salon's
+date with `toLocaleDateString('en-CA')`, and in Safari on Sydaria's Mac
+(2026-12-14) it came out in another format, so Appt. Book sent the server a
+date it refused ("Date must be a date like 2026-10-01"). `ymdIn` in the
+console reads year, month and day by `formatToParts`; use it.
+`tests/salon-date-format-ui.test.js`. The public pages' booking scripts
+still use `en-CA`.
+
 **Never grow a window's inside from a zero basis.** A dialog with only a
 max-height is as tall as its content, and in some Safari versions a part
 inside it with `flex: 1` (a 0 basis) makes that height zero: the ticket
