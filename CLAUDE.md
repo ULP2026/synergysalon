@@ -3072,6 +3072,27 @@ Where it lives in the console (Task 12):
   `tests/addons-that-fit.integration.test.js`,
   `tests/sydaria-quick-fixes-ui.test.js`. Still waiting on Luis: who pays
   a dispute fee, and who may see every book.
+- **Notes are edited where they are shown, and a client has a Formula**
+  (Sydaria, 2026-12-15). One window, `#memoDlg` (`openMemo`, `saveMemo`,
+  any `[data-memo]` button), edits three texts whole: the visit's note from
+  the pencil beside Notes on the ticket (`POST /api/staff/appointment
+  {action: 'note', note, was}`, `setVisitNote`, 2,000 characters), and the
+  client's notes and color formula from the profile and Book Appointment's
+  Notes tab, the formula from the ticket's Formula button too (`PATCH
+  /api/staff/contacts {op: 'notes'|'formula', text, was}`, `setClientText`;
+  `contacts.formula`, migration 078, also in ensure-schema). `was` is the
+  text the window opened with: if somebody saved since, 409 `TEXT_CHANGED`
+  with theirs as `now` (`shared-text.js`). Each change is on the client's
+  Admin activity without its words; `contact_changes` keeps old and new. A
+  visit's "Services:" and "Released:" lines are the app's: they are not in
+  the box (`noteText`), stay whatever is typed, and a typed line may not
+  start like one, because "Services:" names older visits (visit.js). The
+  team's only: the guest's page API no longer returns `notes` (nothing
+  showed it), and Karen's tools are not given the formula. The visit's note
+  is still in the stylist's own Google copy. A click outside or Esc keeps
+  the window open while something typed is unsaved.
+  `tests/notes-and-formula.integration.test.js`,
+  `tests/notes-and-formula-ui.test.js`.
 - **The time clock** (asked for 2026-12-11, RJ: "a timer like ClickUp, for
   each user", to pay someone by the hour; then "we need just to record").
   The app records clock-ins and clock-outs and works out no pay: no rates,

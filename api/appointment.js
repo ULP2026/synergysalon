@@ -95,8 +95,9 @@ function present(appt) {
     // prices (CLIENT_PRICES).
     price: !CLIENT_PRICES || appt.price_cents == null ? null : appt.price_cents / 100,
     guestName: appt.guest_name,
+    // Not the visit's note: the team writes there (the ticket's pencil,
+    // Karen), and this page is the client's own.
     guestEmail: appt.guest_email,
-    notes: appt.notes,
   };
 }
 

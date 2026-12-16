@@ -1719,6 +1719,7 @@
   .px-pen:hover { background: var(--peri-pale); color: var(--indigo); }
   .px-pen:focus-visible, .px-add:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .px-sec h3 .px-add { margin-left: auto; text-transform: none; letter-spacing: 0; }
+  .px-sec h3 .px-pen + .px-add { margin-left: 0; }
   .px-form { display: grid; gap: 10px; margin: 0 0 8px; }
   .px-form label { margin: 0; }
   .px-form .note { margin: 0; }
@@ -2334,6 +2335,20 @@
   .ad-dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; margin: 0 0 16px; font-size: var(--fs-sm); }
   .ad-dl dt { color: var(--muted); }
   .ad-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  /* A note with its pencil, and the Formula button (2026-12-15). */
+  .ad-note { display: flex; align-items: flex-start; gap: 6px; }
+  .ad-note > span { min-width: 0; white-space: pre-line; }
+  .ad-note .px-pen { flex: none; width: 28px; height: 28px; margin: -5px 0 -5px 0; }
+  .ad-dl .memo-f { height: 30px; padding: 0 12px; gap: 6px; margin: -5px 0; }
+  .ad-dl .memo-f .ic, .ba-memo .px-add .ic { width: 14px; height: 14px; }
+  .memo-text { margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+  #memoDlg { max-width: 560px; }
+  #memoDlg h2 { margin-bottom: 2px; }
+  #memoWho { margin: 0 0 14px; }
+  #memoText { width: 100%; min-height: 180px; line-height: 1.5; }
+  .ba-memo + .ba-memo { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--hair); }
+  .ba-memo h3 { display: flex; align-items: center; min-height: 30px; margin: 0 0 6px; font-size: var(--fs-sm); }
+  .ba-memo h3 .px-add { margin-left: auto; }
   .ad-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
   .ad-acts:empty { display: none; }
   /* Check in: the row's last button, pushed to its right end, filled so it
@@ -2964,7 +2979,6 @@
   .ba-side .btn { justify-content: center; width: 100%; }
   .ba-by { margin: 6px 0 0; display: grid; gap: 2px; font-size: var(--fs-sm); }
   .ba-by small { color: var(--muted); }
-  .ba-notes { margin: 0; white-space: pre-line; font-size: var(--fs-sm); }
   [data-ba-pane="appts"] .px-appts li { flex-wrap: wrap; }
   @media (max-width: 680px) {
     .ba-grid { grid-template-columns: 1fr; }
@@ -4739,6 +4753,7 @@
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6"/></symbol>
   <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5V9L5 18.2a1.6 1.6 0 0 0 1.4 2.3h11.2a1.6 1.6 0 0 0 1.4-2.3L13.5 9V3.5M7.8 14.5h8.4"/></symbol>
   <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M14 3.5V8h4"/></symbol>
   <symbol id="i-users-plus" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5 1.7 0 3.2.6 4.4 1.6M18.5 13v6M15.5 16h6"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 2.9 8 7 9.5 4.1-1.5 7-5.2 7-9.5V6l-7-3Z"/></symbol>
@@ -6089,6 +6104,23 @@
      Pay. One window, redrawn per step by paintPay(). -->
 <dialog id="payDlg" class="pay" aria-labelledby="payDlgTitle"><div class="pay-in" id="payIn"></div></dialog>
 
+<!-- One window for every note the team keeps (Sydaria, 2026-12-15): the
+     visit's note and the client's formula from the ticket, the client's
+     notes and formula from their profile and from Book Appointment.
+     openMemo() fills it, saveMemo() saves it. -->
+<dialog id="memoDlg" aria-labelledby="memoTitle">
+  <form method="dialog" id="memoForm">
+    <h2 id="memoTitle"></h2>
+    <p class="small muted" id="memoWho"></p>
+    <label><span class="sr" id="memoLabel"></span><textarea id="memoText" rows="8"></textarea></label>
+    <p class="note hidden" id="memoNote" role="alert"></p>
+    <div class="dlg-actions">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn" id="memoSave">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Move an appointment to another day, time or stylist (2026-11-02): the
      way to move one that works everywhere, beside dragging it on the day. -->
 <dialog id="moveDlg" aria-labelledby="moveTitle">
@@ -6638,6 +6670,11 @@ const I18N_ES = {
   'Visits': 'Visitas', 'Last visit': 'Última visita', 'Tags and status': 'Etiquetas y estado', 'Payments': 'Pagos',
   'Card on file': 'Tarjeta registrada', 'Remove card': 'Quitar tarjeta', 'Stylist free': 'Estilista libre', 'Name on card': 'Nombre en la tarjeta',
   'Contact preferences': 'Preferencias de contacto', 'Text messages': 'Mensajes de texto',
+  'Formula': 'Fórmula', 'Add formula': 'Agregar fórmula', 'No formula yet.': 'Aún no hay fórmula.', 'Edit the formula': 'Editar la fórmula',
+  'Edit the note': 'Editar la nota', 'Add a note': 'Agregar una nota', 'Edit notes': 'Editar notas', 'Appointment note': 'Nota de la cita',
+  'Formula saved.': 'Fórmula guardada.', 'Note saved.': 'Nota guardada.', 'Notes saved.': 'Notas guardadas.',
+  'Only the team sees this. It is never sent to the client.': 'Solo el equipo ve esto. Nunca se envía al cliente.',
+  'Save it first, or press Cancel to leave it as it was.': 'Guárdalo primero o pulsa Cancelar para dejarlo como estaba.',
   'Add note': 'Agregar nota', 'No notes yet.': 'Aún no hay notas.', 'Delete client': 'Eliminar cliente',
   'Activity': 'Actividad', 'Appointments': 'Citas', 'SMS': 'SMS', 'Automations': 'Automatizaciones', 'Forms': 'Formularios',
   'Text': 'Texto', 'Send': 'Enviar', 'Subject': 'Asunto', 'Write a message…': 'Escribe un mensaje…',
@@ -12908,14 +12945,150 @@ $('payDlg').addEventListener('close', () => {
   else if (pay) closePay();
 });
 
-function paintTicket(a) {
-  apptOpen = a;
-  $('adAvatar').textContent = initialsOf(a.guestName);
-  // The name opens the client's profile, when the visit has one.
-  $('adName').innerHTML = a.contactId && !a.loading
-    ? `<button type="button" class="ad-name" data-ad="client" title="Open ${esc(a.guestName || 'the client')}'s profile">${esc(a.guestName || 'Client')}</button>`
-    : esc(a.guestName || 'Ticket');
-  $('adChips').innerHTML = a.loading ? '' : `${statusChips(a)} ${clientTag(a, { chip: true })}`;
+// ── notes and formula (Sydaria, 2026-12-15) ───────────────────────────────
+//
+// The visit's note, the client's notes and the client's color formula, each
+// edited whole in #memoDlg from wherever it is shown. The server is sent the
+// text the window opened with, so somebody else's change is never lost.
+const MEMO = {
+  visit: { title: 'Appointment note', max: 2000, saved: 'Note saved.', hint: 'What should the team know about this visit?' },
+  notes: { title: 'Notes', max: 8000, saved: 'Notes saved.', hint: 'What should the team know?' },
+  formula: { title: 'Formula', max: 2000, saved: 'Formula saved.', hint: 'Color line, shades, developer, time, and the date.' },
+};
+let memo = null;   // { kind, ref or id, was, busy }; was is null while it loads
+
+function memoPen(kind, label) {
+  return `<button type="button" class="px-pen" data-memo="${kind}" aria-label="${esc(label)}" title="${esc(label)}">${ic('edit')}</button>`;
+}
+
+/** Notes, with its pencil, and the Formula button, among the ticket's details. */
+function ticketNoteRows(a) {
+  // The day's copy, shown while the ticket loads, has no text to edit from.
+  const ready = a.noteText != null;
+  const text = a.notes ? esc(a.notes) : '<span class="muted">–</span>';
+  const notes = `<dt>Notes</dt><dd class="ad-note"><span data-no-i18n>${text}</span>${ready ? memoPen('visit', a.noteText ? 'Edit the note' : 'Add a note') : ''}</dd>`;
+  return notes + (ready && a.contactId
+    ? `<dt>Formula</dt><dd><button type="button" class="btn quiet sm memo-f" data-memo="formula">${ic('flask')}${a.hasFormula ? 'Formula' : 'Add formula'}</button></dd>` : '');
+}
+
+/** The client's formula or notes as they read, or that there is none yet. */
+function clientTextHtml(c, kind) {
+  return c?.[kind] ? `<p class="memo-text" data-no-i18n>${esc(c[kind])}</p>`
+    : `<p class="px-none">${ic(kind === 'formula' ? 'flask' : 'edit')}${kind === 'formula' ? 'No formula yet.' : 'No notes yet.'}</p>`;
+}
+
+const memoTidy = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
+const memoDirty = () => Boolean(memo) && memo.was != null && memoTidy($('memoText').value) !== memo.was;
+
+async function openMemo({ kind, ref = null, id = null, who = '', text = null }) {
+  const k = MEMO[kind];
+  const mine = { kind, ref, id, was: null, busy: false };
+  memo = mine;
+  const box = $('memoText');
+  $('memoTitle').textContent = k.title;
+  $('memoLabel').textContent = k.title;
+  $('memoWho').innerHTML = `${who ? `<b data-no-i18n>${esc(who)}</b><br>` : ''}Only the team sees this. It is never sent to the client.`;
+  note($('memoNote'), '');
+  box.value = '';
+  box.maxLength = k.max;
+  box.placeholder = text == null ? 'Loading…' : k.hint;
+  box.disabled = text == null;
+  $('memoSave').disabled = text == null;
+  openDialog($('memoDlg'));
+  if (text == null) {
+    try { text = (await api(`/api/staff/contacts?id=${encodeURIComponent(id)}`)).contact[kind] || ''; } catch (err) {
+      if (memo !== mine) return;
+      closeDialog($('memoDlg'));
+      if (err.message !== 'signed out') fail(err);
+      return;
+    }
+    if (memo !== mine || !$('memoDlg').open) return;
+  }
+  mine.was = memoTidy(text);
+  box.value = mine.was;
+  box.placeholder = k.hint;
+  box.disabled = false;
+  $('memoSave').disabled = false;
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+
+async function saveMemo() {
+  const m = memo;
+  if (!m || m.busy || m.was == null) return;
+  const text = memoTidy($('memoText').value);
+  if (text === m.was) { closeDialog($('memoDlg')); return; }
+  m.busy = true;
+  $('memoSave').disabled = true;
+  note($('memoNote'), '');
+  try {
+    if (m.kind === 'visit') {
+      const t = await api('/api/staff/appointment', { method: 'POST', body: JSON.stringify({ ref: m.ref, action: 'note', note: text, was: m.was }) });
+      // Only these rows: prices or services being edited below stay as typed.
+      if (apptOpen?.ref === m.ref) { Object.assign(apptOpen, { notes: t.notes, noteText: t.noteText }); paintTicketDetails(apptOpen); }
+      if ($('personDlg').open && person) reloadPerson();
+      if (page === 'appointments') refreshDiary();
+    } else {
+      await api('/api/staff/contacts', { method: 'PATCH', body: JSON.stringify({ id: m.id, op: m.kind, text, was: m.was }) });
+      if (m.kind === 'formula' && apptOpen?.contactId === m.id) { apptOpen.hasFormula = Boolean(text); paintTicketDetails(apptOpen); }
+      if (bookCli.delete(m.id) && $('bookDlg').open && bookTab !== 'appt') paintBookCli();
+      if ($('personDlg').open && person?.contact.id === m.id) reloadPerson();
+    }
+    m.was = text;
+    if (memo === m) closeDialog($('memoDlg'));
+    toast(MEMO[m.kind].saved);
+  } catch (err) {
+    if (err.message === 'signed out' || memo !== m) return;
+    if (err.code === 'TEXT_CHANGED') {
+      // Theirs is shown and what was typed here stays in the box; saving
+      // again replaces theirs, now that it has been read.
+      memo.was = err.data.now;
+      note($('memoNote'), `${err.message} It now says: “${err.data.now || 'nothing'}”. Yours is still in the box; add theirs if you need it, then Save.`);
+    } else note($('memoNote'), err.message);
+  } finally {
+    m.busy = false;
+    if (memo === m) $('memoSave').disabled = false;
+  }
+}
+$('memoForm').addEventListener('submit', (e) => {
+  if (e.submitter?.value === 'cancel') return;
+  e.preventDefault();
+  saveMemo();
+});
+// A click beside the window or Esc does not throw away what was typed.
+// Before the listeners every dialog gets, which would close it.
+function memoGuard(e) {
+  if (!memoDirty()) return;
+  if (e.type === 'click') {
+    const r = $('memoDlg').getBoundingClientRect();
+    if (e.target !== $('memoDlg') || (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) return;
+  }
+  if (e.type === 'keydown' && e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  note($('memoNote'), 'Save it first, or press Cancel to leave it as it was.');
+}
+$('memoDlg').addEventListener('cancel', memoGuard, true);
+$('memoDlg').addEventListener('click', memoGuard, true);
+$('memoDlg').addEventListener('keydown', memoGuard, true);
+$('memoDlg').addEventListener('close', () => { memo = null; });
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('button[data-memo]');
+  if (!b) return;
+  const kind = b.dataset.memo;
+  if (b.closest('#apptDlg')) {
+    const a = apptOpen;
+    if (!a) return;
+    if (kind === 'visit') openMemo({ kind, ref: a.ref, who: a.guestName, text: a.noteText });
+    else openMemo({ kind, id: a.contactId, who: a.guestName });
+    return;
+  }
+  const c = b.closest('#bookDlg') ? bookCli.get(bookContact?.id)?.contact : person?.contact;
+  if (c) openMemo({ kind, id: c.id, who: c.name, text: c[kind] || '' });
+});
+
+/** Who, when and the notes, at the top of the ticket. */
+function paintTicketDetails(a) {
   const dash = '<span class="muted">–</span>';
   const row = (k, v) => `<dt>${esc(k)}</dt><dd>${v || dash}</dd>`;
   $('adBody').innerHTML = a.loading ? skeleton(4) : [
@@ -12936,8 +13109,19 @@ function paintTicket(a) {
     row('Booked by', esc(a.via === 'karen'
       ? (a.channel === 'staff' && a.bookedBy ? `Karen, for ${a.bookedBy}` : 'Karen')
       : bookedByLabel(a).replace(/^Booked by /, ''))),
-    row('Notes', a.notes ? `<span style="white-space:pre-line">${esc(a.notes)}</span>` : ''),
+    ticketNoteRows(a),
   ].join('');
+}
+
+function paintTicket(a) {
+  apptOpen = a;
+  $('adAvatar').textContent = initialsOf(a.guestName);
+  // The name opens the client's profile, when the visit has one.
+  $('adName').innerHTML = a.contactId && !a.loading
+    ? `<button type="button" class="ad-name" data-ad="client" title="Open ${esc(a.guestName || 'the client')}'s profile">${esc(a.guestName || 'Client')}</button>`
+    : esc(a.guestName || 'Ticket');
+  $('adChips').innerHTML = a.loading ? '' : `${statusChips(a)} ${clientTag(a, { chip: true })}`;
+  paintTicketDetails(a);
   if (priceEdit && priceEdit !== a.ref) priceEdit = null;
   $('adLines').innerHTML = ticketLines(a);
   if (svcEdit && svcEdit !== a.ref) svcEdit = null;
@@ -14792,8 +14976,12 @@ function renderPerson() {
     : "Appointment texts from Karen's number, once they agree to texts: they tick the box at synergysalon.com/sms-opt-in or text START to Karen. Not agreed yet, so none are sent.")}
       ${prefs ? '' : '<p class="px-hint">These switch on once the database update for them has run.</p>'}
     </section>
+    ${c.formula == null ? '' : `<section class="px-sec">
+      <h3>Formula${c.formula ? memoPen('formula', 'Edit the formula') : `<button type="button" class="btn quiet sm px-add" data-memo="formula">${ic('plus')}Add formula</button>`}</h3>
+      ${clientTextHtml(c, 'formula')}
+    </section>`}
     <section class="px-sec">
-      <h3>Notes${pxEditing === 'note' ? '' : `<button type="button" class="btn quiet sm px-add" data-px-edit="note">${ic('plus')}Add note</button>`}</h3>
+      <h3>Notes${pxEditing === 'note' ? '' : `${c.notes ? memoPen('notes', 'Edit notes') : ''}<button type="button" class="btn quiet sm px-add" data-px-edit="note">${ic('plus')}Add note</button>`}</h3>
       ${pxEditing === 'note' ? `<form class="px-form" id="pxNoteForm">
           <label><span class="sr">New note</span><textarea name="note" rows="3" maxlength="1000" placeholder="What should the team know?" required></textarea></label>
           ${formActs}</form>` : ''}
@@ -15830,8 +16018,11 @@ async function paintBookCli() {
   } else if (bookTab === 'history') {
     box.innerHTML = pxHistoryHtml(d.history || [], { plain: true });
   } else if (bookTab === 'notes') {
-    const n = d.contact?.notes;
-    box.innerHTML = n ? `<p class="ba-notes">${esc(n)}</p>` : `<p class="px-none">${ic('edit')}No notes yet.</p>`;
+    const has = d.contact || {};
+    const part = (title, kind, add, pen) => `<section class="ba-memo"><h3>${title}${has[kind] ? pen
+      : `<button type="button" class="btn quiet sm px-add" data-memo="${kind}">${ic('plus')}${add}</button>`}</h3>`;
+    box.innerHTML = `${part('Notes', 'notes', 'Add note', memoPen('notes', 'Edit notes'))}${clientTextHtml(d.contact, 'notes')}</section>`
+      + (has.formula == null ? '' : `${part('Formula', 'formula', 'Add formula', memoPen('formula', 'Edit the formula'))}${clientTextHtml(d.contact, 'formula')}</section>`);
   }
 }
 

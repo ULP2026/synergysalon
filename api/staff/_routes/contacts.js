@@ -28,6 +28,7 @@ import {
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
 import { canSaveCard, confirmClientCard, savedCardView, startClientCard } from '../../_lib/client-card.js';
 import { messageClient, textBlock } from '../../_lib/client-message.js';
+import { assertNotChanged, plainText, readText } from '../../_lib/shared-text.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { StripeError, detachPaymentMethod, getPaymentMethod, stripeReady } from '../../_lib/stripe.js';
 import { serviceHistory, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
@@ -218,6 +219,8 @@ const CHANGE_TITLE = {
   source: 'Source updated',
   visit_price: 'Appointment price changed',
   visit_services: 'Appointment services changed',
+  visit_note: 'Appointment note edited',
+  formula: 'Formula edited',
   visit_paid: 'Visit paid',
   visit_refunded: 'Visit payment refunded',
 };
@@ -239,7 +242,7 @@ function changeLine(ch) {
     return { title: CHANGE_TITLE[ch.field], detail: ch.new_value || ch.old_value || '' };
   }
   if (ch.field === 'card_removed') return { title: CHANGE_TITLE.card_removed, detail: ch.old_value || '' };
-  if (ch.field === 'notes') return { title: CHANGE_TITLE.notes, detail: '' };
+  if (['notes', 'visit_note', 'formula'].includes(ch.field)) return { title: CHANGE_TITLE[ch.field], detail: '' };
   return { title: CHANGE_TITLE[ch.field] || 'Details updated', detail: `${show(ch.old_value)} → ${show(ch.new_value)}` };
 }
 /** A stored US number as (813) 555-0170, as the console shows it. */
@@ -349,6 +352,7 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
             (to_jsonb(contacts) ->> 'card_exp_year')::int AS card_exp_year,
             to_jsonb(contacts) ->> 'card_name' AS card_name,
             to_jsonb(contacts) -> 'tags' AS tags,
+            to_jsonb(contacts) ->> 'formula' AS formula,
             created_by, (SELECT u.name FROM staff_users u WHERE u.id = contacts.created_by) AS created_by_name
        FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid`,
     [id, tenantId],
@@ -596,6 +600,8 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
       source: c.source,
       status: c.status,
       notes: c.notes,
+      // What was mixed for their color: the team's only. null before 078.
+      formula: c.formula,
       createdAt: c.created_at,
       firstBookedAt: c.first_booked_at,
       lastVisitAt: c.last_visit_at,
@@ -677,6 +683,38 @@ export async function addNote(tenantId, user, body, db = null) {
   if (!rows[0]) throw new HttpError(404, 'That client no longer exists.');
   await logChanges(db ? db.query.bind(db) : query, tenantId, id, user, [{ field: 'note', new: text }]);
   return { id, notes: rows[0].notes };
+}
+
+/**
+ * The client's notes or their color formula, edited whole (Sydaria,
+ * 2026-12-15) from the profile, the ticket or Book Appointment. What was
+ * there is kept in the Admin history, so a slip can be put back; a formula
+ * is no longer than that history keeps of it (logChanges).
+ */
+const FORMULA_MAX = 2000;
+const CLIENT_TEXT = {
+  notes: { what: 'The notes', them: 'these notes', max: NOTES_MAX },
+  formula: { what: 'The formula', them: 'this formula', max: FORMULA_MAX },
+};
+export async function setClientText(tenantId, user, body) {
+  const { what, them, max } = CLIENT_TEXT[body.op];
+  const id = requireString(body.id, 'Contact', { max: 64 });
+  if (!UUID.test(id)) throw new HttpError(400, 'Client is not valid.');
+  const text = readText(body.text, what, max);
+  if (body.op === 'formula' && !await hasColumn('contacts', 'formula')) {
+    throw new HttpError(409, 'Formulas are not switched on for this salon yet.', 'NOT_MIGRATED');
+  }
+  await transaction(async (client) => {
+    const { rows: [c] } = await client.query(
+      `SELECT ${body.op} AS text FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid FOR UPDATE`, [id, tenantId],
+    );
+    if (!c) throw new HttpError(404, 'That client no longer exists.');
+    assertNotChanged(c.text, body.was, them);
+    if (plainText(c.text) === text) return;
+    await client.query(`UPDATE contacts SET ${body.op} = $2::text, updated_at = now() WHERE id = $1::uuid`, [id, text]);
+    await logChanges(client.query.bind(client), tenantId, id, user, [{ field: body.op, old: c.text, new: text }]);
+  });
+  return { id, text };
 }
 
 /**
@@ -1287,6 +1325,7 @@ export default handler({
     }
 
     if (body.op === 'note') return json(res, 200, await addNote(tenant.id, user, body));
+    if (body.op === 'notes' || body.op === 'formula') return json(res, 200, await setClientText(tenant.id, user, body));
     if (body.op === 'prefs') return json(res, 200, await setPrefs(tenant.id, body, null, user));
     if (body.op === 'card') return json(res, 200, await setCard(tenant.id, body, null, user));
     if (body.op === 'card-setup') return json(res, 200, await startClientCard(req, tenant, user, body.id));

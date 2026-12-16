@@ -6,6 +6,7 @@
  *   move ({ start, stylist? }): dragged to a new time or chair on Appt. Book
  *   price ({ prices } or { total }): the price typed on the ticket
  *   services ({ services: [slug...] }): add, remove or change the visit's services
+ *   note ({ note, was }): the visit's note, edited whole on the ticket
  *   card-link: a visit held for a card: held again for HOLD_MIN.staff and the
  *              card link sent to the client (sendCardLink, card-codes.js)
  *   card-saved ({ cardConfirmed: true }): the client's card on file, read back
@@ -39,6 +40,7 @@ import { at, cancelFor, enqueue } from '../../_lib/scheduled.js';
 import {
   HttpError, handler, json, readJson, requireDate, requireString,
 } from '../../_lib/http.js';
+import { assertNotChanged, plainText, readText } from '../../_lib/shared-text.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { firstVisitSql, visitLines, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
 import { ticketCheckoutOn } from '../../_lib/visit-money.js';
@@ -77,6 +79,7 @@ export async function ticketFor(tenant, ref, db = null) {
             ${visitNameSql()} AS service_name, v.slug AS service_slug,
             b.name AS booked_by_name,
             c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email,
+            btrim(COALESCE(to_jsonb(c) ->> 'formula', '')) <> '' AS has_formula,
             a.id AS appt_id, to_jsonb(a) ->> 'card_pm_id' AS card_pm_id,
             to_jsonb(a) ->> 'card_brand' AS card_brand, to_jsonb(a) ->> 'card_last4' AS card_last4,
             to_jsonb(a) -> 'policy' AS policy, to_jsonb(a) ->> 'hold_until' AS hold_until,
@@ -123,6 +126,10 @@ export async function ticketFor(tenant, ref, db = null) {
     bookedBy: r.booked_by_name,
     createdAt: r.created_at,
     notes: r.notes,
+    // What the pencil beside Notes edits: the note without the app's own lines.
+    noteText: splitNote(r.notes).text,
+    // Whether the client has a formula kept; the Formula button opens it.
+    hasFormula: r.has_formula === true,
     nextStartsAt: r.next_starts_at,
     // New client or Returning (Sydaria, 2026-12-12); null with no client.
     firstVisit: r.first_visit,
@@ -376,6 +383,55 @@ export async function setVisitPrice(tenant, user, ref, body) {
         [{ field: 'visit_price', old: before, new: after }]);
     }
   });
+  return ticketFor(tenant, ref);
+}
+
+/**
+ * The visit's note, edited whole from the pencil on the ticket (Sydaria,
+ * 2026-12-15), by anyone who can open that ticket, paid or not.
+ *
+ * Two kinds of line in it are the app's: "Services: ..." names a visit
+ * booked before its services were itemized (visit.js), and "Released: ..."
+ * says why a held time was given back (card-hold.js). They are not in the
+ * box and stay whatever is typed, so tidying a note never renames a visit;
+ * for the same reason a typed line may not start like one.
+ */
+const APP_LINE = /^(Services|Released): /;
+const VISIT_NOTE_MAX = 2000;
+function splitNote(notes) {
+  const lines = plainText(notes).split('\n');
+  return {
+    app: lines.filter((l) => APP_LINE.test(l)),
+    text: plainText(lines.filter((l) => !APP_LINE.test(l)).join('\n')),
+  };
+}
+export async function setVisitNote(tenant, user, ref, body) {
+  const text = readText(body.note, 'The note', VISIT_NOTE_MAX);
+  if (text.split('\n').some((l) => APP_LINE.test(l))) {
+    throw new HttpError(400, 'A line can\'t start with "Services:" or "Released:". Use Edit services to change the services.');
+  }
+  const changed = await transaction(async (client) => {
+    const { rows } = await client.query(
+      'SELECT id, contact_id, notes FROM appointments WHERE ref = $1::text AND tenant_id = $2::uuid FOR NO KEY UPDATE',
+      [ref, tenant.id],
+    );
+    const appt = rows[0];
+    if (!appt) throw new HttpError(404, 'No appointment with that reference.');
+    const had = splitNote(appt.notes);
+    assertNotChanged(had.text, body.was, 'this note');
+    if (had.text === text) return null;
+    await client.query(
+      'UPDATE appointments SET notes = $2::text, updated_at = now() WHERE id = $1',
+      [appt.id, [...had.app, text].filter(Boolean).join('\n')],
+    );
+    if (appt.contact_id) {
+      await logChanges(client.query.bind(client), tenant.id, appt.contact_id, user,
+        [{ field: 'visit_note', old: had.text, new: text }]);
+    }
+    return appt.id;
+  });
+  // The note is in the stylist's own Google copy of the visit.
+  if (changed) await mirrorToGoogle({ appointmentId: changed }).catch((err) => console.error('google mirror deferred for', ref, err));
   return ticketFor(tenant, ref);
 }
 
@@ -923,6 +979,7 @@ export default handler({
     await assertMyAppointment(user, tenant, ref, { toStylist: action === 'move' ? body.stylist || null : null });
     if (action === 'price') return json(res, 200, await setVisitPrice(tenant, user, ref, body));
     if (action === 'services') return json(res, 200, await setVisitServices(tenant, user, ref, body));
+    if (action === 'note') return json(res, 200, await setVisitNote(tenant, user, ref, body));
     if (action === 'card-link' || action === 'card-saved') {
       return json(res, 200, await cardAction(tenant, user, ref, action, body, publicOrigin(req, tenant)));
     }
