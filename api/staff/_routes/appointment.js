@@ -42,7 +42,7 @@ import {
 } from '../../_lib/http.js';
 import { assertNotChanged, plainText, readText } from '../../_lib/shared-text.js';
 import { tenantForUser } from '../../_lib/tenant.js';
-import { firstVisitSql, visitLines, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
+import { CHANGED_AT, firstVisitSql, visitLines, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
 import { ticketCheckoutOn } from '../../_lib/visit-money.js';
 import { assertUnpaid, clearForDelete, paymentView, paymentsFor } from '../../_lib/visit-pay.js';
 import { logChanges } from './contacts.js';
@@ -363,7 +363,7 @@ export async function setVisitPrice(tenant, user, ref, body) {
       total = typed.length ? typed.reduce((a, b) => a + b, 0) : null;
       const lines = saved.map((l, i) => ({ ...l, priceCents: cents[i] }));
       await client.query(
-        'UPDATE appointments SET services = $2::jsonb, price_cents = $3::int, updated_at = now() WHERE id = $1',
+        `UPDATE appointments SET services = $2::jsonb, price_cents = $3::int, ${CHANGED_AT} WHERE id = $1`,
         [appt.id, JSON.stringify(lines), total],
       );
       const say = (ls) => ls.map((l) => `${name(l)} ${dollars(Number.isFinite(l?.priceCents) ? l.priceCents : null)}`).join(', ');
@@ -372,7 +372,7 @@ export async function setVisitPrice(tenant, user, ref, body) {
     } else {
       total = readCents(body.total, 'The total');
       await client.query(
-        'UPDATE appointments SET price_cents = $2::int, updated_at = now() WHERE id = $1',
+        `UPDATE appointments SET price_cents = $2::int, ${CHANGED_AT} WHERE id = $1`,
         [appt.id, total],
       );
       before = `${appt.service_name} ${dollars(appt.price_cents)}`;
@@ -420,13 +420,8 @@ export async function setVisitNote(tenant, user, ref, body) {
     const had = splitNote(appt.notes);
     assertNotChanged(had.text, body.was, 'this note');
     if (had.text === text) return null;
-    // updated_at stays on a done visit and a No Show: the client's Activity
-    // dates both by it, and the note is not when they were marked.
     await client.query(
-      `UPDATE appointments
-          SET notes = $2::text,
-              updated_at = CASE WHEN status IN ('completed', 'no_show') THEN updated_at ELSE now() END
-        WHERE id = $1`,
+      `UPDATE appointments SET notes = $2::text, ${CHANGED_AT} WHERE id = $1`,
       [appt.id, [...had.app, text].filter(Boolean).join('\n')],
     );
     if (appt.contact_id) {

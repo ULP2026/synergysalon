@@ -12,6 +12,15 @@
  */
 
 /**
+ * The `updated_at` part of an UPDATE of appointments for a change that is
+ * not when the visit was marked: its price, its note, the client's name.
+ * It stays on a done visit and a No Show, because the client's Activity
+ * dates both by it (2026-12-16); on any other it moves, so the Google copy
+ * follows.
+ */
+export const CHANGED_AT = `updated_at = CASE WHEN status IN ('completed', 'no_show') THEN updated_at ELSE now() END`;
+
+/**
  * SQL for the visit's name, its services joined with " + " in the order
  * they were booked. Through to_jsonb, so it runs on a database without the
  * column. `a` is the appointments alias, `v` the services alias.

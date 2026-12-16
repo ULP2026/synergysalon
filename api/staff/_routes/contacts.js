@@ -31,7 +31,7 @@ import { messageClient, textBlock } from '../../_lib/client-message.js';
 import { assertNotChanged, plainText, readText } from '../../_lib/shared-text.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { StripeError, detachPaymentMethod, getPaymentMethod, stripeReady } from '../../_lib/stripe.js';
-import { serviceHistory, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
+import { CHANGED_AT, serviceHistory, visitLinesSql, visitNameSql } from '../../_lib/visit.js';
 
 const STATUSES = ['new', 'contacted', 'booked', 'won', 'lost'];
 
@@ -1392,7 +1392,7 @@ export default handler({
       // Dorfner Dorfner"); updated_at lets the Google copy catch up.
       if (before[0] && before[0].name !== name) {
         await client.query(
-          `UPDATE appointments SET guest_name = $3, updated_at = now()
+          `UPDATE appointments SET guest_name = $3, ${CHANGED_AT}
             WHERE tenant_id = $1 AND contact_id = $2 AND guest_name = $4`,
           [tenant.id, id, name, before[0].name],
         );

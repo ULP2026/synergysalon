@@ -1144,7 +1144,10 @@ Where it lives in the console (Task 12):
   server and by hiding the pencil. Each change is a `visit_price` row in
   `contact_changes`, "Appointment price changed" on the client's Admin
   activity ("Kids' Cut $35, Gloss $30 → ..."). Nothing is sent: clients
-  are not shown prices. `tests/ticket-price.integration.test.js`.
+  are not shown prices. A done visit or a No Show keeps its `updated_at`
+  when its price or note changes, Karen's notes too, or the client's name is
+  corrected (`CHANGED_AT` in visit.js, 2026-12-16): the Activity dates both
+  by it. `tests/ticket-price.integration.test.js`.
 - **Changing a ticket's services, and several of one kind** (2026-11-16,
   ClickUp 1k58pwrcvmy items 2 and 3, from Sydaria's report). **Edit
   services** beside Services on a booked ticket (`svcEdit`, `svcDraft`,

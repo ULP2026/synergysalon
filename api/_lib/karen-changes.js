@@ -27,6 +27,7 @@ import { readHours, syncStandalone, syncStylist } from './roster.js';
 import { chairOf } from './scope.js';
 import { chairHasLoginSql } from './noshow-chairs.js';
 import { ownPrice, ownTiming } from './timing.js';
+import { CHANGED_AT } from './visit.js';
 import { assertMyAppointment, moveAppointment, moveTimes, setVisitPrice, ticketFor } from '../staff/_routes/appointment.js';
 import { addBlock, removeBlock } from '../staff/_routes/diary.js';
 import { servicesFrom } from '../staff/_routes/profile.js';
@@ -227,7 +228,7 @@ const CHANGES = {
       await assertMyAppointment(user, tenant, p.ref);
       const stamp = DateTime.now().setZone(tenant.timezone).toFormat('LLL d');
       await query(
-        `UPDATE appointments SET notes = concat_ws(E'\\n', NULLIF(notes, ''), $3::text), updated_at = now()
+        `UPDATE appointments SET notes = concat_ws(E'\\n', NULLIF(notes, ''), $3::text), ${CHANGED_AT}
           WHERE tenant_id = $1::uuid AND ref = $2::text`,
         [tenant.id, p.ref, `${stamp} (${user.name || 'staff'}): ${p.note}`],
       );

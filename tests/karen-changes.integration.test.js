@@ -132,6 +132,17 @@ test('Karen blocks days off, moves, prices, notes, and changes hours and service
     await proposeAndConfirm(asOwner, { type: 'note', ref: booked.ref, note: 'Bring photos of the colour she wants' });
     ({ rows } = await db.query('SELECT notes FROM appointments WHERE ref = $1', [booked.ref]));
     assert.match(rows[0].notes, /ZZ Owner\): Bring photos/);
+    // On a done visit or a No Show the note leaves updated_at alone: the
+    // client's Activity dates both by it (2026-12-16). A booked one is
+    // marked as changed, so its Google copy follows.
+    const marked = new Date(Date.now() - 2 * 86_400_000);
+    for (const [status, kept] of [['completed', true], ['no_show', true], ['booked', false]]) {
+      await db.query('UPDATE appointments SET status = $2, updated_at = $3 WHERE ref = $1', [booked.ref, status, marked]);
+      await proposeAndConfirm(asOwner, { type: 'note', ref: booked.ref, note: `Noted while ${status}` });
+      ({ rows } = await db.query('SELECT notes, updated_at FROM appointments WHERE ref = $1', [booked.ref]));
+      assert.match(rows[0].notes, new RegExp(`Noted while ${status}`));
+      assert.equal(rows[0].updated_at.getTime() === marked.getTime(), kept, `${status}: updated_at ${kept ? 'stays' : 'moves'}`);
+    }
 
     // ── hours: Wednesday becomes 10 to 2; Friday is left alone ──
     const hr = await proposeAndConfirm(asOwner, { type: 'hours', stylist: 'zz-dina', days: [{ weekday: 'wed', shifts: [{ from: '10am', to: '2pm' }] }] });
