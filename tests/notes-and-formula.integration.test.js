@@ -130,6 +130,35 @@ test("the visit's note is edited from its ticket, and the app's own line in it i
   } finally { await cleanup(db); }
 });
 
+test("editing the note of a done visit or a No Show leaves its day on the Activity alone", { skip }, async () => {
+  const db = pool();
+  try {
+    const { c, nina } = await setup(db);
+    const marked = DateTime.now().minus({ days: 2 }).startOf('second');
+    const shown = async (title) => {
+      const person = (await call(contacts, nina, 'GET', `/api/staff/contacts?id=${c.id}`)).body;
+      const lines = person.activity.filter((e) => e.title === title);
+      assert.equal(lines.length, 1, title);
+      return new Date(lines[0].at).getTime();
+    };
+    // The app dates both by updated_at, which is when somebody marked them
+    // (Boss's review of e2fa3fe, 2026-12-15).
+    for (const [status, title] of [['completed', 'Marked as done'], ['no_show', 'No Show']]) {
+      await db.query("UPDATE appointments SET status = $1, updated_at = $2::timestamptz, notes = '' WHERE ref = 'ZZNF1'", [status, marked.toISO()]);
+      assert.equal(await shown(title), marked.toMillis());
+      const r = await call(appointment, nina, 'POST', '/api/staff/appointment', { ref: 'ZZNF1', action: 'note', note: `Edited after ${status}`, was: '' });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.noteText, `Edited after ${status}`, 'the note itself is saved');
+      assert.equal(await shown(title), marked.toMillis(), `${title} keeps the day it was marked`);
+    }
+    // A visit still booked is marked as changed, so its Google copy follows.
+    await db.query("UPDATE appointments SET status = 'booked', updated_at = $1::timestamptz, notes = '' WHERE ref = 'ZZNF1'", [marked.toISO()]);
+    assert.equal((await call(appointment, nina, 'POST', '/api/staff/appointment', { ref: 'ZZNF1', action: 'note', note: 'Bring photos', was: '' })).status, 200);
+    const { rows: [row] } = await db.query("SELECT updated_at FROM appointments WHERE ref = 'ZZNF1'");
+    assert.ok(row.updated_at.getTime() > marked.toMillis());
+  } finally { await cleanup(db); }
+});
+
 test("the client's notes and color formula are edited whole, by who can open the client", { skip }, async () => {
   const db = pool();
   const host = process.env.DEFAULT_TENANT;

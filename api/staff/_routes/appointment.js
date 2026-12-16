@@ -420,8 +420,13 @@ export async function setVisitNote(tenant, user, ref, body) {
     const had = splitNote(appt.notes);
     assertNotChanged(had.text, body.was, 'this note');
     if (had.text === text) return null;
+    // updated_at stays on a done visit and a No Show: the client's Activity
+    // dates both by it, and the note is not when they were marked.
     await client.query(
-      'UPDATE appointments SET notes = $2::text, updated_at = now() WHERE id = $1',
+      `UPDATE appointments
+          SET notes = $2::text,
+              updated_at = CASE WHEN status IN ('completed', 'no_show') THEN updated_at ELSE now() END
+        WHERE id = $1`,
       [appt.id, [...had.app, text].filter(Boolean).join('\n')],
     );
     if (appt.contact_id) {

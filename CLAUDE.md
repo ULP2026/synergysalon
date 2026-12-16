@@ -3089,7 +3089,9 @@ Where it lives in the console (Task 12):
   start like one, because "Services:" names older visits (visit.js). The
   team's only: the guest's page API no longer returns `notes` (nothing
   showed it), and Karen's tools are not given the formula. The visit's note
-  is still in the stylist's own Google copy. A click outside or Esc keeps
+  is still in the stylist's own Google copy. A done visit or a No Show keeps
+  its `updated_at` when its note is edited (the Activity dates both by it),
+  so an edit after that does not reach the Google copy. A click outside or Esc keeps
   the window open while something typed is unsaved.
   `tests/notes-and-formula.integration.test.js`,
   `tests/notes-and-formula-ui.test.js`.
