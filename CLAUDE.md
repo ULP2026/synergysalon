@@ -2338,9 +2338,9 @@ Where it lives in the console (Task 12):
   with no chair (front desk) sees no appointments at all: that is what the
   salon asked for, and the place to change it is `seesAll`.
   **Whose calendar** (RJ, 2026-12-15): a dropdown on Appt. Book right after
-  the calendar button (`#seeSel`, `seeCal`, `paintSee`, `seeFilter`): My
-  calendar (the default on every load, not remembered), each stylist, All
-  stylists; hidden with fewer than two calendars. The owner's answer is
+  the calendar button (`#seeSel`, `seeCal`, `paintSee`, `seeFilter`): Mine
+  (the default on every load, not remembered), each stylist, Everyone's
+  (My calendar and All stylists until Sydaria's note that day); hidden with fewer than two calendars. The owner's answer is
   unchanged and only filtered (Dina: her own, or Dina and Sydaria). Anyone
   else asks `GET /api/staff/diary?...&see=all` and gets the other chairs as
   **busy times only** (RJ's choice): `mask` in diary.js sends when and how
@@ -3054,6 +3054,24 @@ Where it lives in the console (Task 12):
   `action: 'role'` follows the same rule (`hasOpenChair`).
   `tests/stylist-noshow.integration.test.js`,
   `tests/noshow-fee-policy-ui.test.js`.
+- **Sydaria's quick fixes** (her notes from Dina's training call,
+  2026-12-15). The Activity title and filters stay at the top as it scrolls
+  (`.tl-head`, sticky; `top: -22px` because a sticky part stops at its
+  scroller's padding; on a phone the whole window scrolls, so `.px-right`
+  is `min-height: auto` there or it lets go a screen down). **Scrolling
+  never changes a number**: one capture `wheel` listener takes the cursor
+  out of a number box (Dina's $63.00 read $62.78; nothing was saved), and
+  prices have no little arrows. **Book Appointment's Service box is typed
+  in** (`#bookSvcFind`, `#bookSvcList`, `findServices`: "cuts" lists every
+  cut; a click lists everything; `#bookSvcSel` is gone). **Karen offers
+  only the add-ons there is time for** once a day is known (`kFitting`):
+  `GET /api/staff/availability?...&fits=a,b&at=675` answers `fits`, worked
+  out by `availableSlots` itself (`tryExtras`, `tryAt`) from the one diary
+  it has read; with none she says so and goes on, and one asked for by name
+  that does not fit gets "Find a time for both".
+  `tests/addons-that-fit.integration.test.js`,
+  `tests/sydaria-quick-fixes-ui.test.js`. Still waiting on Luis: who pays
+  a dispute fee, and who may see every book.
 - **The time clock** (asked for 2026-12-11, RJ: "a timer like ClickUp, for
   each user", to pay someone by the hour; then "we need just to record").
   The app records clock-ins and clock-outs and works out no pay: no rates,

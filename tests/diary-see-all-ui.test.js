@@ -1,6 +1,6 @@
 /**
  * Appt. Book's "whose calendar" dropdown (RJ, 2026-12-15, placed right after
- * the calendar button): My calendar by default, each stylist, All stylists.
+ * the calendar button): Mine by default, each stylist, Everyone’s (named 2026-12-15).
  * The owner filters what she already sees; a stylist asks for see=all and
  * gets the other chairs as busy times only, which nothing on the grid can
  * open, drag or book into. Read from the console's source, and the pure
@@ -71,8 +71,8 @@ test('another chair is busy times only on the grid, and cannot be booked into', 
     assert.ok(fnSrc(load).includes('seeQs()'), `${load} asks with the choice`);
     assert.ok(fnSrc(load).includes('seeFilter('), `${load} filters by it`);
   }
-  // My calendar by default, not remembered across a reload (RJ: "by default").
+  // Mine by default, not remembered across a reload (RJ: "by default").
   assert.ok(html.includes("let seeCal = 'mine';"));
-  assert.ok(html.includes("'My calendar': "), 'its Spanish');
-  assert.ok(html.includes("'All stylists': "));
+  assert.ok(html.includes("'Mine': "), 'its Spanish');
+  assert.ok(html.includes("'Everyone’s': "));
 });

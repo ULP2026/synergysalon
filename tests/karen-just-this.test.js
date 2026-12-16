@@ -57,7 +57,7 @@ test('a reply that adds or names another service is not "just this"', () => {
 test('both questions check "just this" before reading a new service or kind', () => {
   const extras = body('kAskExtras');
   const last = extras.lastIndexOf('kJustThis(');
-  assert.ok(last > 0 && last < extras.indexOf('kFindServices(t, can)'), 'anything else?: kJustThis first');
+  assert.ok(last > 0 && last < extras.indexOf('kFindServices(t, all)'), 'anything else?: kJustThis first');
   const which = extras.slice(extras.indexOf('which ${esc(bookKindLabel(k)'), extras.indexOf("'extras');"));
   assert.match(which, /kJustThis\(/, 'which cuts service with it?: a reply keeping the visit ends the question');
 });

@@ -1620,7 +1620,15 @@
   .px-danger button { color: var(--warn); background: none; border: 0; padding: 0; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
   .px-danger button:hover { text-decoration: underline; }
 
-  .tl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  /* A price has no little arrows: they step it by one cent, which nobody
+     wants and is easily done by accident (2026-12-15). */
+  input[type="number"][step="0.01"] { appearance: textfield; -moz-appearance: textfield; }
+  input[type="number"][step="0.01"]::-webkit-inner-spin-button,
+  input[type="number"][step="0.01"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  /* Stays at the top as Activity scrolls (Sydaria, 2026-12-15): laid over
+     the panel's own padding, so nothing shows above it or beside it. */
+  .tl-head { position: sticky; top: -22px; z-index: 2; margin: -22px -28px 6px; padding: 22px 28px 12px; background: var(--card);
+             display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .tl-head h3 { margin: 0; font-size: var(--fs-lg); }
   /* An email's Sent or Failed, beside its subject. */
   .tl .what .tl-st { display: inline-flex; margin: 0 0 0 6px; padding: 1px 8px; font-size: 11px; font-weight: 600; vertical-align: 2px; }
@@ -1798,8 +1806,15 @@
     dialog.xl { width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; margin: 0; }
     .px-body { grid-template-columns: minmax(0, 1fr); overflow-y: auto; overflow-x: hidden; }
     .px-left, .px-right { overflow: visible; }
-    .px-right { padding: 18px 18px 0; }
-    .px-compose { margin: 16px -18px 0; padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px)); }
+    /* As tall as its list here, where the whole window scrolls: with the
+       desktop's min-height 0 the panel ended a screen down, and the title
+       and filters let go of the top there (2026-12-15). */
+    .px-right { padding: 18px 18px 0; min-height: auto; }
+    .tl-head { top: 0; margin: -18px -18px 4px; padding: 12px 18px 10px; gap: 8px; }
+    /* One line of filters, swiped sideways: two would cover too much list. */
+    .tl-head .tl-filters { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    .tl-head .tl-filters button { flex: none; }
+    .px-compose { position: static; margin: 16px -18px 0; padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px)); }
     .px-left { border-right: 0; border-bottom: 1px solid var(--hair); }
     .px-head { flex-wrap: wrap; padding: 18px; }
     .px-head .acts { width: 100%; flex-wrap: wrap; }
@@ -2786,6 +2801,12 @@
   .tk-sug b { display: block; font-weight: 600; }
   .tk-sug small { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
   .tk-sug mark { background: rgba(85, 96, 166, .18); color: inherit; border-radius: 3px; }
+  .tk-kind { margin: 6px 0 2px; padding: 0 10px; font-size: var(--fs-xs); font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .tk-kind:first-child { margin-top: 2px; }
+  .tk-sug.on { background: var(--raise); }
+  label > .tk-find { position: relative; margin: 0; font: inherit; color: inherit; }
+  .tk-find input { width: 100%; padding-right: 36px; }
+  .tk-find .ic { position: absolute; right: 12px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--muted); pointer-events: none; }
   .tk-none { margin: 0; padding: 8px 10px; font-size: var(--fs-sm); color: var(--muted); }
   .tk-linked { display: flex; align-items: center; gap: 6px; margin: -4px 0 12px; font-size: var(--fs-sm); font-weight: 600; color: var(--ok); }
   .tk-linked .ic { width: 16px; height: 16px; }
@@ -5025,8 +5046,8 @@
                 <input type="hidden" id="dayPicker">
               </span>
               <!-- Whose calendar (RJ, 2026-12-15, right after the calendar
-                   button): My calendar by default, each stylist, All
-                   stylists. paintSee() fills it from the diary's answer. -->
+                   button): Mine by default, each stylist, Everyone's
+                   (Sydaria's words, 2026-12-15). paintSee() fills it from the diary's answer. -->
               <label class="dv-view dv-see hidden" id="seeWrap">
                 <span class="sr-only">Whose calendar</span>
                 <select id="seeSel"></select>
@@ -5502,7 +5523,13 @@
               <label><span>Phone</span><input id="bookPhone" type="tel" autocomplete="off"></label>
               <label><span>Email</span><input type="email" id="bookEmail" autocomplete="off"></label>
             </div>
-            <label><span>Service</span><select id="bookSvcSel"></select></label>
+            <!-- Found by typing (Sydaria, 2026-12-15): "cuts" lists every cut. -->
+            <div class="tk-search" id="bookSvcBox">
+              <label><span>Service</span>
+                <span class="tk-find"><input id="bookSvcFind" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="bookSvcList"
+                  aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></span></label>
+              <div class="tk-sugg" id="bookSvcList" role="listbox" aria-label="Services" hidden></div>
+            </div>
             <div class="tk-lines" id="bookLines"></div>
             <fieldset class="ba-mins">
               <legend class="sr">Minutes</legend>
@@ -6495,7 +6522,7 @@ const I18N_ES = {
   'Booked by': 'Reservada por', 'First available': 'El primero disponible', 'Pick a service first': 'Elige primero un servicio',
   'Finding free times…': 'Buscando horas libres…', 'Choose a time': 'Elige una hora', 'That day has passed': 'Ese día ya pasó',
   'Nothing free that day': 'No hay horas libres ese día', 'Not working that day': 'No trabaja ese día', 'Could not load times': 'No se pudieron cargar las horas',
-  'Choose a service…': 'Elige un servicio…', 'Add another service…': 'Agrega otro servicio…', 'Nothing else goes with this visit': 'Nada más va con esta visita',
+  'Type or choose a service…': 'Escribe o elige un servicio…', 'Add another service…': 'Agrega otro servicio…', 'Nothing else goes with this visit': 'Nada más va con esta visita',
   'This stylist has no services on': 'Este estilista no tiene servicios activos', 'Pick a client first': 'Elige primero un cliente',
   'Could not load this client.': 'No se pudo cargar este cliente.', 'Could not load their history.': 'No se pudo cargar su historial.', 'Use the stylist’s times': 'Usar los tiempos del estilista',
   'Type 3 letters to find a client, or a new name': 'Escribe 3 letras para buscar un cliente, o un nombre nuevo',
@@ -6600,7 +6627,7 @@ const I18N_ES = {
   'Last visit (most recent)': 'Última visita (la más reciente)', 'Most visits': 'Más visitas',
   'No client matches these filters. Clear filters to see everyone.': 'Ningún cliente coincide con estos filtros. Quítalos para ver a todos.',
   'Choose your stylist': 'Elige tu estilista', 'All': 'Todos',
-  'My calendar': 'Mi calendario', 'All stylists': 'Todos los estilistas', 'Booked': 'Reservado',
+  'Mine': 'El mío', 'Everyone’s': 'Los de todos', 'Booked': 'Reservado',
   'You can only book on your own calendar.': 'Solo puede reservar en su propio calendario.', 'No visit booked': 'Sin visita reservada',
   'visit': 'visita', 'visits': 'visitas', 'Book an appointment': 'Reservar una cita',
   'No clients yet': 'Aún no hay clientes', 'No one matches': 'Nadie coincide',
@@ -10089,6 +10116,13 @@ document.addEventListener('click', (e) => {
 window.addEventListener('popstate', () => { if (me) go(pageFromUrl(), { push: false }); });
 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
+// Scrolling over a number box that has the cursor changes the number, a cent
+// at a time for a price: Dina's $63.00 cut read $62.78 (Sydaria, 2026-12-15).
+// The box lets go of the cursor instead, so the number stays and the page scrolls.
+document.addEventListener('wheel', (e) => {
+  const el = document.activeElement;
+  if (el && el.type === 'number' && e.target === el) el.blur();
+}, { capture: true, passive: true });
 
 // ── GoldenRingNav's sliding ring ──────────────────────────────────────
 // As RocketOS does it: measure the active item's left and width, and spring
@@ -10920,9 +10954,9 @@ let diaryNoShowAfter = { def: 20, by: {} };
    "In the Stylist View, please add a dropdown menu that allows users to
    view all stylists' calendars. By default, it should display the
    currently selected stylist's calendar." Then: "Filter that Dina see own
-   calendar or Dina and Sydaria see calendar". Every login gets it: My
-   calendar (the default on every load, not remembered), each stylist, and
-   All stylists. The owner already has everyone, so it only filters; a
+   calendar or Dina and Sydaria see calendar". Every login gets it: Mine
+   (the default on every load, not remembered), each stylist, and Everyone's
+   (named My calendar and All stylists until Sydaria's note that day). The owner already has everyone, so it only filters; a
    stylist asks for see=all and the server sends the other chairs as busy
    times only (diary.js, mask), which nothing here opens, drags or books. */
 let seeCal = 'mine';
@@ -10963,9 +10997,9 @@ function paintSee(d) {
   const mine = new Set(d?.mine || []);
   const others = cals.filter((c) => !mine.has(c.slug));
   const opts = [
-    ...(mine.size ? [['mine', 'My calendar']] : []),
+    ...(mine.size ? [['mine', 'Mine']] : []),
     ...others.map((c) => [`s:${c.slug}`, c.name]),
-    ['all', 'All stylists'],
+    ['all', 'Everyone’s'],
   ];
   // Nothing to choose between: one calendar, or none (a demo day).
   $('seeWrap').classList.toggle('hidden', cals.length < 2);
@@ -14832,7 +14866,10 @@ function renderTimeline() {
         <time datetime="${esc(e.at)}"><b>${esc(ago(e.at))}</b>${esc(fmtWhen(e.at, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</time>
       </li>`; }).join('')}</ol>`;
   }
+  // On a phone the filters are swiped sideways: keep them where they were.
+  const swiped = $('pxRight').querySelector('.tl-filters')?.scrollLeft || 0;
   $('pxRight').innerHTML = `<div class="tl-head"><h3>Activity</h3><div class="tl-filters" role="group" aria-label="Filter activity">${filters}</div></div>${body}${composeHtml()}`;
+  $('pxRight').querySelector('.tl-filters').scrollLeft = swiped;
   paintCompose();
   // Open on the newest, just above the message box. From 861px the panel
   // scrolls on its own; on a phone it does not, and the whole profile body
@@ -15506,16 +15543,104 @@ function paintBookStylistSel() {
   $('bookStylist').value = [...$('bookStylist').options].some((o) => o.value === cur) ? cur : 'any';
 }
 
-/** The services list: what can still join the visit, by kind. */
-function paintBookSvcSel() {
+/**
+ * The services typing finds, best first: a kind typed ("cuts") brings all of
+ * that kind to the top, then names, by the start of any word, apostrophes or
+ * not. With nothing found, the everyday words for a kind ("haircut") and a
+ * letter's slip ("balyage"). Nothing typed is the whole list as it is.
+ */
+function findServices(list, typed) {
+  const words = (x) => x.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const want = words(typed);
+  if (!want.length) return [...list];
+  const stem = (w) => (w.length > 3 ? w.replace(/s$/, '') : w);
+  const starts = (hay) => want.every((w) => hay.some((h) => h.startsWith(stem(w))));
+  const rank = (s) => {
+    const kind = words(bookKindLabel(bookKindOf(s)));
+    const name = words(s.name);
+    return starts(kind) ? 0 : name[0]?.startsWith(stem(want[0])) && starts(name) ? 1 : starts([...name, ...kind]) ? 2 : 9;
+  };
+  const hits = list.map((s) => [rank(s), s]).filter(([r]) => r < 9).sort((x, y) => x[0] - y[0]).map(([, s]) => s);
+  if (hits.length) return hits;
+  const said = typed.toLowerCase();
+  const kinds = list.filter((s) => KAREN_KINDS[s.category]?.test(said));
+  if (kinds.length) return kinds;
+  return list.filter((s) => want.every((w) => words(s.name).some((h) => kClose(w, h))));
+}
+
+/** The service box: what it says while empty, and whether anything can be added. */
+function paintBookSvcBox() {
   const can = bookAddable();
-  const kinds = [...BOOK_KINDS.map(([k]) => k), 'other'].filter((k) => can.some((s) => bookKindOf(s) === k));
-  const first = bookLines.length ? 'Add another service…' : 'Choose a service…';
-  $('bookSvcSel').innerHTML = `<option value="">${can.length ? first : (bookLines.length
-    ? 'Nothing else goes with this visit' : 'This stylist has no services on')}</option>`
-    + kinds.map((k) => `<optgroup label="${esc(bookKindLabel(k))}">${can.filter((s) => bookKindOf(s) === k)
-      .map((s) => `<option value="${esc(s.slug)}">${esc(s.name)}${s.consultFirst ? ' (consultation first)' : ''}</option>`).join('')}</optgroup>`).join('');
-  $('bookSvcSel').disabled = !can.length;
+  const box = $('bookSvcFind');
+  box.value = '';
+  box.disabled = !can.length;
+  box.placeholder = can.length ? (bookLines.length ? 'Add another service…' : 'Type or choose a service…')
+    : bookLines.length ? 'Nothing else goes with this visit' : 'This stylist has no services on';
+  hideBookSvcList();
+}
+
+function hideBookSvcList() {
+  $('bookSvcList').hidden = true;
+  $('bookSvcFind').setAttribute('aria-expanded', 'false');
+  $('bookSvcFind').removeAttribute('aria-activedescendant');
+}
+
+/** The services list, by kind: everything that can join the visit, or what typing finds. */
+function paintBookSvcList() {
+  if ($('bookSvcFind').disabled) return;
+  const typed = $('bookSvcFind').value.trim();
+  const found = findServices(bookAddable(), typed);
+  const order = typed ? [...new Set(found.map(bookKindOf))] : [...BOOK_KINDS.map(([k]) => k), 'other'];
+  let i = 0;
+  $('bookSvcList').innerHTML = found.length
+    ? order.map((k) => {
+      const of = found.filter((s) => bookKindOf(s) === k);
+      return of.length ? `<p class="tk-kind">${esc(bookKindLabel(k))}</p>${of.map((s) => `<button type="button" role="option" tabindex="-1" id="bookSvcO${i++}"`
+        + ` class="tk-sug" aria-selected="false" data-slug="${esc(s.slug)}"><b>${esc(s.name)}${s.consultFirst ? ' (consultation first)' : ''}</b></button>`).join('')}` : '';
+    }).join('')
+    : `<p class="tk-none">No service called "${esc(typed)}" here.</p>`;
+  const list = $('bookSvcList');
+  list.hidden = false;
+  list.scrollTop = 0;
+  $('bookSvcFind').setAttribute('aria-expanded', 'true');
+  $('bookSvcFind').removeAttribute('aria-activedescendant');
+  // Typed, the first one is ready for Enter.
+  if (typed && found.length) bookSvcMark(0);
+  list.scrollIntoView({ block: 'nearest' });
+}
+
+/** Marks one of the list as the one Enter picks; the cursor stays in the box. */
+function bookSvcMark(n) {
+  const opts = [...$('bookSvcList').querySelectorAll('.tk-sug')];
+  if (!opts.length) return;
+  const at = Math.max(0, Math.min(n, opts.length - 1));
+  opts.forEach((o, j) => { o.classList.toggle('on', j === at); o.setAttribute('aria-selected', String(j === at)); });
+  $('bookSvcFind').setAttribute('aria-activedescendant', opts[at].id);
+  opts[at].scrollIntoView({ block: 'nearest' });
+}
+
+function bookSvcPick(slug) {
+  const s = me.services.find((x) => x.slug === slug);
+  if (s && !bookLines.some((x) => x.slug === s.slug)) bookLines.push(s);
+  bookChanged();
+}
+
+function bookSvcKey(e) {
+  if (e.isComposing) return;
+  const open = !$('bookSvcList').hidden;
+  const opts = [...$('bookSvcList').querySelectorAll('.tk-sug')];
+  const at = opts.findIndex((o) => o.classList.contains('on'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!open) paintBookSvcList(); else bookSvcMark(at < 0 ? 0 : at + (e.key === 'ArrowDown' ? 1 : -1));
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (open && at >= 0) bookSvcPick(opts[at].dataset.slug);
+  } else if (e.key === 'Escape' && open) {
+    // Closes the list, not the window.
+    e.preventDefault();
+    hideBookSvcList();
+  } else if (e.key === 'Tab') hideBookSvcList();
 }
 
 function paintBookLines() {
@@ -15555,7 +15680,7 @@ function paintBookMins() {
 
 /** Everything on the Appointment tab, from what is chosen. */
 function paintBook() {
-  paintBookSvcSel();
+  paintBookSvcBox();
   paintBookLines();
   paintBookMins();
   loadBookTimes();
@@ -15898,7 +16023,8 @@ $('bookLinked').addEventListener('click', (e) => {
   $('bookName').focus();
 });
 $('bookDlg').addEventListener('click', (e) => {
-  if (!e.target.closest('.tk-search')) hideBookSugg();
+  if (!$('bookSugg').parentElement.contains(e.target)) hideBookSugg();
+  if (!$('bookSvcBox').contains(e.target)) hideBookSvcList();
 });
 
 // ── opening, and every control ────────────────────────────────────────────
@@ -15984,7 +16110,7 @@ function openBooking(contact, preset = null) {
   bookShowTab('appt');
   openDialog($('bookDlg'));
   paintBook();
-  requestAnimationFrame(() => (bookContact ? $('bookSvcSel') : $('bookName')).focus({ preventScroll: true }));
+  requestAnimationFrame(() => (bookContact ? $('bookSvcFind') : $('bookName')).focus({ preventScroll: true }));
 }
 
 /** A typed change of stylist, services or minutes starts the times again. */
@@ -16008,10 +16134,12 @@ $('bookStylist').onchange = () => {
     note($('bookNote'), `${who} does not do ${dropped.map((s) => s.name).join(' or ')} with this visit, so it came off.`, 'bad');
   }
 };
-$('bookSvcSel').onchange = () => {
-  const s = me.services.find((x) => x.slug === $('bookSvcSel').value);
-  if (s && !bookLines.some((x) => x.slug === s.slug)) bookLines.push(s);
-  bookChanged();
+$('bookSvcFind').oninput = paintBookSvcList;
+$('bookSvcFind').onclick = () => { if ($('bookSvcList').hidden) paintBookSvcList(); };
+$('bookSvcFind').onkeydown = bookSvcKey;
+$('bookSvcList').onclick = (e) => {
+  const o = e.target.closest('[data-slug]');
+  if (o) bookSvcPick(o.dataset.slug);
 };
 $('bookLines').onclick = (e) => {
   const b = e.target.closest('[data-remove]');
@@ -16054,7 +16182,7 @@ $('bookForm').onsubmit = (e) => { e.preventDefault(); };
 /** Book it. With `more` (Book & Continue) the window stays open for the
  *  same client, day and stylist, ready for their next appointment. */
 async function bookNow(more) {
-  if (!bookLines.length) { note($('bookNote'), 'Add at least one service.'); $('bookSvcSel').focus(); return; }
+  if (!bookLines.length) { note($('bookNote'), 'Add at least one service.'); $('bookSvcFind').focus(); return; }
   if (!bookTimeFits()) { note($('bookNote'), 'Pick a time.'); $('bookTime').focus(); return; }
   if (!$('bookName').value.trim()) { note($('bookNote'), 'Type the client’s name.'); $('bookName').focus(); return; }
   if (!bookContact && !$('bookPhone').value.trim() && !$('bookEmail').value.trim()) {
@@ -16097,7 +16225,7 @@ async function bookNow(more) {
       $('bookNotes').value = '';
       $('bookTime').innerHTML = '<option value="">Pick a service first</option>';
       paintBook();
-      $('bookSvcSel').focus();
+      $('bookSvcFind').focus();
       if (page === 'appointments') refreshDiary?.();
     } else {
       closeDialog($('bookDlg'));
@@ -16957,13 +17085,38 @@ function kJustThis(t, have, can) {
   return /^(just|only)\b/.test(t) || kFindServices(t, have).length > 0;
 }
 
+/**
+ * Which of these could still join the visit on the day (and at the time)
+ * already asked for; null when no day is known, when the time itself is not
+ * free (the next step says so), or when the diary could not be read: then
+ * nothing is left out. Sydaria, 2026-12-15: Karen had said 11:15 had room
+ * for a Women's Cut only, then offered ten things to add to it.
+ */
+async function kFitting(can) {
+  if (!karen.date || !can.length) return null;
+  const at = karen.time ? salonMinutes(karen.time) : karen.wantTime;
+  const withs = karen.extras.map((s) => s.slug).join(',');
+  try {
+    const d = await api('/api/staff/availability?' + new URLSearchParams({
+      service: karen.svc.slug, stylist: karen.stylist || 'any', date: karen.date, ...(withs ? { with: withs } : {}),
+      fits: can.map((s) => s.slug).join(','), ...(at != null ? { at } : {}),
+    }));
+    const slots = d.days[0]?.slots ?? [];
+    if (at != null ? !slots.some((s) => salonMinutes(s.start) === at) : !slots.length) return null;
+    return Array.isArray(d.fits) ? { slugs: d.fits, when: `${at != null ? `at ${clock(at)} ` : ''}on ${kDate(karen.date)}` } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Anything else in the same visit, for one stylist end to end. */
-function kAskExtras() {
-  const can = kCombinable();
+async function kAskExtras() {
+  const run = karenRun;
+  const all = kCombinable();
   // "Color and a cut": the cut is already asked for, so ask only which cut.
   while (karen.pendingKinds.length) {
     const k = karen.pendingKinds.shift();
-    const list = can.filter((s) => bookKindOf(s) === k);
+    const list = all.filter((s) => bookKindOf(s) === k);
     if (list.length === 1) {
       karen.extras.push(list[0]);
       kSay(`<p>And a <b>${esc(list[0].name)}</b> with it.</p>`);
@@ -16973,7 +17126,7 @@ function kAskExtras() {
       kSay(`<p>And which ${esc(bookKindLabel(k).toLowerCase())} service with it?</p>`);
       kAsk(list.map((s) => ({ label: `${s.name} · ${kMins(s.durationMin)}`, say: s.name, run: () => { karen.extras.push(s); kNext(); } })), (t) => {
         // "Just the men's cut": the one already on the visit, nothing added.
-        if (kJustThis(t, kAll(), can)) { karen.pendingKinds = []; karen.extrasAsked = true; kNext(); return true; }
+        if (kJustThis(t, kAll(), all)) { karen.pendingKinds = []; karen.extrasAsked = true; kNext(); return true; }
         const s = kFindService(t, list);
         if (!s) return false;
         karen.extras.push(s);
@@ -16983,23 +17136,55 @@ function kAskExtras() {
       return undefined;
     }
   }
-  if (!can.length || karen.extras.length >= 5) { karen.extrasAsked = true; return kNext(); }
+  if (!all.length || karen.extras.length >= 5) { karen.extrasAsked = true; return kNext(); }
+  const fit = await kFitting(all);
+  if (run !== karenRun) return undefined;
+  const can = fit ? all.filter((s) => fit.slugs.includes(s.slug)) : all;
+  if (!can.length) {
+    // Nothing more fits: say so and go on, no question to answer.
+    kSay(`<p>There's only time for ${esc(kVisit())} ${esc(fit.when)}, so I'll keep it to that.</p>`);
+    karen.extrasAsked = true;
+    return kNext();
+  }
   const first = !karen.extras.length;
   kSay(first
     ? (karen.multi ? `<p>Got it, ${esc(karen.svc.name)} first. What else would they like in the same visit?</p>`
       : `<p>Would they like anything else in the same visit, or just ${esc(karen.svc.name)}?</p>`)
     : `<p>Got it: ${esc(kVisit())}. Anything else?</p>`);
+  if (can.length < all.length) kSay(`<p>These are the ones there's time for ${esc(fit.when)}.</p>`);
   const done = () => { karen.extrasAsked = true; kNext(); };
   kAsk([
     { label: first ? `Just ${karen.svc.name}` : "No, that's everything", solid: true, run: done },
     ...can.slice(0, 10).map((s) => ({ label: `+ ${s.name}`, say: `Add ${s.name}`, run: () => { karen.extras.push(s); kNext(); } })),
   ], (t) => {
     // Before any service or kind is read: "just cut" is the visit as it is.
-    if (kJustThis(t, kAll(), can)) { done(); return true; }
-    const found = kFindServices(t, can);
+    if (kJustThis(t, kAll(), all)) { done(); return true; }
+    const found = kFindServices(t, all);
+    const no = found.filter((s) => !can.includes(s));
+    if (no.length) {
+      // Asked for by name, but there is no time for it then: theirs to choose.
+      const both = [kVisit(), ...found.map((s) => s.name)].join(' + ');
+      kSay(`<p>There isn't time for ${esc(both)} ${esc(fit.when)}.</p>`);
+      kAsk([
+        { label: 'Find a time for both', solid: true, run: () => { Object.assign(karen, { date: null, time: null, wantTime: null, days: null }); kTake(found); kNext(); } },
+        { label: `Keep just ${kVisit()}`, run: done },
+      ], (x) => {
+        if (/\b(keep|just|only|no|nope)\b/.test(x)) { done(); return true; }
+        if (/\b(both|another|other|different|find|yes|yeah|yep|sure|ok(ay)?)\b/.test(x)) {
+          Object.assign(karen, { date: null, time: null, wantTime: null, days: null });
+          kTake(found);
+          kNext();
+          return true;
+        }
+        return false;
+      }, 'Tap "Find a time for both", or keep the visit as it is.', 'extras');
+      return true;
+    }
     if (found.length) { kTake(found); kNext(); return true; }
     const ks = kFindKinds(t, can);
     if (ks.length) { karen.pendingKinds = ks; kNext(); return true; }
+    const kindNo = kFindKinds(t, all)[0];
+    if (kindNo) { kSay(`<p>There isn't time for any ${esc(bookKindLabel(kindNo).toLowerCase())} service with it ${esc(fit.when)}.</p>`); return 'keep'; }
     if (/^(no|nope|nah|that'?s (all|it|everything)|nothing( else)?|done|all good|i'?m good|only)\b|\bjust (that|this|the one|one)\b/.test(t)) { done(); return true; }
     if (/\b(yes|yeah|yep|sure|another|more|add|also)\b/.test(t)) { kSay('<p>Sure! Which one? Tap it below, or type its name.</p>'); return 'keep'; }
     return false;

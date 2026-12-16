@@ -13,7 +13,7 @@ const fn = (name) => {
 };
 
 test('one page: the fields, the buttons, and the client tabs', () => {
-  for (const id of ['bookDate', 'bookTime', 'bookStylist', 'bookName', 'bookPhone', 'bookEmail', 'bookSvcSel',
+  for (const id of ['bookDate', 'bookTime', 'bookStylist', 'bookName', 'bookPhone', 'bookEmail', 'bookSvcFind',
     'bookIni', 'bookProc', 'bookComp', 'bookNotes', 'bookPrice', 'bookCof', 'bookSubmit', 'bookMore', 'bookBy']) {
     assert.ok(dlg.includes(`id="${id}"`), id);
   }

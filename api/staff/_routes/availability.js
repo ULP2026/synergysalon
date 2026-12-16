@@ -9,6 +9,11 @@
  * shows), so New appointment's calendar can grey out the days with nothing
  * free. Without it, the one day, as before.
  *
+ * &fits=a,b asks which of those services could still join the visit that day,
+ * and with &at=675 (minutes into the day) at that very time: the answer's
+ * `fits`, so Karen offers no add-on there is no time for (2026-12-15). One
+ * day only.
+ *
  * The same engine the public page uses, with one difference: no minimum lead
  * time. A guest should not book online for ten minutes' time, but a member of
  * staff looking at the person in front of them should be able to.
@@ -50,6 +55,14 @@ export default handler({
       .split(',').map((x) => x.trim()).filter(Boolean).slice(0, 5)
       .map((x) => requireId(x, 'Service'));
 
+    const tryExtras = String(url.searchParams.get('fits') || '')
+      .split(',').map((x) => x.trim()).filter(Boolean).slice(0, 60)
+      .map((x) => requireId(x, 'Service'));
+    const atText = url.searchParams.get('at');
+    const tryAt = atText == null || atText === '' ? null : Number(atText);
+    if (tryExtras.length && to !== date) throw new HttpError(400, 'Ask what fits one day at a time.');
+    if (tryAt != null && !(Number.isInteger(tryAt) && tryAt >= 0 && tryAt < 1440)) throw new HttpError(400, 'That time is not valid.');
+
     // Typed minutes (Book Appointment's Initial, Process, Complete).
     const timing = typedTiming({
       initial: url.searchParams.get('initial'), process: url.searchParams.get('process'), complete: url.searchParams.get('complete'),
@@ -57,8 +70,8 @@ export default handler({
 
     const client = await pool().connect();
     try {
-      const { service, visit, stylists, days, open } = await availableSlots(client, tenant, {
-        serviceSlug, stylistSlug, fromDate: date, toDate: to, minLeadMin: 0, extraServiceSlugs, timing,
+      const { service, visit, stylists, days, open, fits } = await availableSlots(client, tenant, {
+        serviceSlug, stylistSlug, fromDate: date, toDate: to, minLeadMin: 0, extraServiceSlugs, timing, tryExtras, tryAt,
       });
       return json(res, 200, {
         timezone: tenant.timezone,
@@ -71,6 +84,7 @@ export default handler({
         // Each date's working day in minutes, [start, finish]: the time list
         // shows every time in it, the ones not free greyed out.
         open,
+        ...(fits ? { fits } : {}),
         days: days.map((d) => ({
           date: d.date,
           slots: d.slots.map(({ start, stylists: who }) => ({ start, stylists: who })),

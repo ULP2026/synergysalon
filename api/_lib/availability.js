@@ -224,11 +224,17 @@ function overlapsAny(startMs, endMs, spans) {
  *
  * `extraServiceSlugs` are the visit's other services: the slot must fit all
  * of them end to end (combineServices) with one stylist who offers each.
+ *
+ * `tryExtras` are services that might join the visit (Karen's "anything
+ * else?", 2026-12-15): `fits` names those that still fit, each on its own
+ * with one stylist who does it all, starting at `tryAt` (minutes into the
+ * day) or, without it, anywhere in the dates asked for. Read from the same
+ * diary as the times, so one answer is never at odds with the other.
  */
 export async function availableSlots(client, tenant, {
   serviceSlug, stylistSlug, fromDate, toDate, extraServiceSlugs = [],
   excludeAppointmentId = null, minLeadMin = MIN_LEAD_MIN, centro = false,
-  google = false, length = null, timing = null,
+  google = false, length = null, timing = null, tryExtras = [], tryAt = null,
 }) {
   const zone = tenant.timezone;
   // A booking held for a card whose time ran out must not keep the time from
@@ -330,155 +336,184 @@ export async function availableSlots(client, tenant, {
     ? await centroWindows(client, tenant, stylists, from.toMillis(), to.toMillis())
     : null;
 
-  const days = [];
-  // The working day per date, earliest start to latest finish of whoever
-  // could take it, as minutes: the desk's time list draws every time in it
-  // and greys out the ones that are not free (2026-10-31).
-  const open = {};
-  for (let day = from; day <= to; day = day.plus({ days: 1 })) {
-    const weekday = weekdayOf(day);
-    /** @type {Map<number, string[]>} start instant -> stylist ids free then */
-    const found = new Map();
+  /** The free times of these stylists, each doing the visit `plan` gives them. */
+  const scan = (team, plan) => {
+    const days = [];
+    // The working day per date, earliest start to latest finish of whoever
+    // could take it, as minutes: the desk's time list draws every time in it
+    // and greys out the ones that are not free (2026-10-31).
+    const open = {};
+    for (let day = from; day <= to; day = day.plus({ days: 1 })) {
+      const weekday = weekdayOf(day);
+      /** @type {Map<number, string[]>} start instant -> stylist ids free then */
+      const found = new Map();
 
-    for (const stylist of stylists) {
-      const gb = gbusy.get(stylist.id);
-      if (gb === 'unreachable') continue;
-      // With CENTRO in charge, its windows are the stylist's hours, so the
-      // whole day is a candidate and CENTRO decides. Without it, the shifts
-      // stored here do.
-      const free = windows ? windows.get(stylist.id) : undefined;
-      if (windows && !free) continue;
-      // Their own shifts decide (set by the admin in Settings, Team). The
-      // salon's day is their sum (salon-hours.js), so nothing else cuts it.
-      const dayShifts = windows
-        ? [{ starts_at: '00:00', ends_at: '23:59' }]
-        : (shifts.get(stylist.id) ?? []).filter((sh) => sh.weekday === weekday);
+      for (const stylist of team) {
+        const gb = gbusy.get(stylist.id);
+        if (gb === 'unreachable') continue;
+        // With CENTRO in charge, its windows are the stylist's hours, so the
+        // whole day is a candidate and CENTRO decides. Without it, the shifts
+        // stored here do.
+        const free = windows ? windows.get(stylist.id) : undefined;
+        if (windows && !free) continue;
+        // Their own shifts decide (set by the admin in Settings, Team). The
+        // salon's day is their sum (salon-hours.js), so nothing else cuts it.
+        const dayShifts = windows
+          ? [{ starts_at: '00:00', ends_at: '23:59' }]
+          : (shifts.get(stylist.id) ?? []).filter((sh) => sh.weekday === weekday);
 
-      if (!windows) {
-        for (const sh of dayShifts) {
+        if (!windows) {
+          for (const sh of dayShifts) {
+            const [oh, om] = String(sh.starts_at).split(':').map(Number);
+            const [ch, cm] = String(sh.ends_at).split(':').map(Number);
+            const key = day.toISODate();
+            const was = open[key];
+            open[key] = [Math.min(was ? was[0] : 1440, oh * 60 + om), Math.max(was ? was[1] : 0, ch * 60 + cm)];
+          }
+        }
+
+        const own = plan.get(stylist.id);
+        // The time the guest is in the chair, and that plus the turnaround
+        // after them.
+        const working = workSpans(own);
+        const turnaround = [...working, ...cleanDown(own)];
+        const blockMin = own.durationMin + (own.bufferMin || 0);
+        const clash = (startMs, spans, against) => spans.some(([a, b]) => overlapsAny(
+          startMs + a * 60_000, startMs + b * 60_000, against));
+
+        /**
+         * Is this stylist free for the visit, starting here?
+         *
+         * Asked of one thing in their day at a time, because the answer is not
+         * the same for all of them. Normally the visit takes its own time and
+         * the turnaround after it, so two appointments keep the salon's gap
+         * between them and the station can be reset.
+         *
+         * The exception is a visit that fits entirely inside somebody's
+         * processing break. The stylist is borrowed for it and goes straight
+         * back to a guest who is still sitting there with colour on: there is
+         * no station to turn round between the two, so the break can be filled
+         * to the minute, which is the whole point of freeing a stylist while a
+         * colour develops. The turnaround still counts against everything else
+         * in the day, that same guest's next appointment included.
+         */
+        // The flexible lunch: half an hour free somewhere between 11 and 1
+        // (timing.js). A time is offered only if the lunch still fits after
+        // it; where it has already been booked over (at the desk), it does
+        // not stop the rest of the day. Off for a stylist who switched it off,
+        // a day with a lunch put on the grid by hand, or no shift across it.
+        const lunchWindows = !windows && flexLunchOn(stylist.details) ? dayShifts.map((sh) => {
           const [oh, om] = String(sh.starts_at).split(':').map(Number);
           const [ch, cm] = String(sh.ends_at).split(':').map(Number);
-          const key = day.toISODate();
-          const was = open[key];
-          open[key] = [Math.min(was ? was[0] : 1440, oh * 60 + om), Math.max(was ? was[1] : 0, ch * 60 + cm)];
+          const a = Math.max(LUNCH.from, oh * 60 + om);
+          const b = Math.min(LUNCH.to, ch * 60 + cm);
+          return b - a >= LUNCH.minutes
+            ? [day.startOf('day').plus({ minutes: a }).toMillis(), day.startOf('day').plus({ minutes: b }).toMillis()]
+            : null;
+        }).filter(Boolean) : [];
+        const dayStart = day.startOf('day').toMillis();
+        const dayEnd = day.endOf('day').toMillis();
+        const handLunch = (busy.get(stylist.id) ?? []).some((e) => e.lunch
+          && e.spans.some(([a, b]) => a < dayEnd && b > dayStart));
+        const takenToday = [
+          ...(busy.get(stylist.id) ?? []).flatMap((e) => e.spans),
+          ...closed,
+          ...(gb && gb !== 'unreachable' ? gb : []),
+        ];
+        const lunchMs = LUNCH.minutes * 60_000;
+        const keepLunch = lunchWindows.length && !handLunch
+          && lunchGap(lunchWindows, takenToday, lunchMs) != null;
+        const lunchStillFits = (startMs) => !keepLunch || lunchGap(lunchWindows, [
+          ...takenToday, ...turnaround.map(([a, b]) => [startMs + a * 60_000, startMs + b * 60_000]),
+        ], lunchMs) != null;
+
+        const freeFor = (startMs) => {
+          const guestEnd = startMs + own.durationMin * 60_000;
+          return (busy.get(stylist.id) ?? []).every((entry) => {
+            const borrowed = entry.breaks.some(([a, b]) => startMs >= a && guestEnd <= b);
+            return !clash(startMs, borrowed ? working : turnaround, entry.spans);
+          });
+        };
+
+        for (const shift of dayShifts) {
+          const [oh, om] = String(shift.starts_at).split(':').map(Number);
+          const [ch, cm] = String(shift.ends_at).split(':').map(Number);
+          const opens = day.set({ hour: oh, minute: om, second: 0, millisecond: 0 });
+          const closes = day.set({ hour: ch, minute: cm, second: 0, millisecond: 0 });
+          if (!opens.isValid || !closes.isValid) continue;   // clocks changed over this hour
+
+          for (let start = opens; start <= closes; start = start.plus({ minutes: SLOT_STEP_MIN })) {
+            // The guest must be finished by closing. Clean-down may run over,
+            // which is how a salon actually works and gives back the last
+            // appointment of the day.
+            if (start.plus({ minutes: own.durationMin }) > closes) break;
+            if (start < earliest) continue;
+
+            const startMs = start.toMillis();
+            // CENTRO has to have the guest's own time free; the turnaround
+            // after it is ours to schedule.
+            if (free && !fitsIn(free, startMs, start.plus({ minutes: own.durationMin }).toMillis())) continue;
+            // A salon closure stops the whole visit, turnaround and all: the
+            // guest is in the chair through a processing break too.
+            if (overlapsAny(startMs, start.plus({ minutes: blockMin }).toMillis(), closed)) continue;
+            // Their own bookings and blocks. A colour's Break is free time,
+            // and so is another colour's.
+            if (!freeFor(startMs)) continue;
+            // Google: the guest's own time must be clear where the stylist is
+            // working; the turnaround is ours.
+            if (gb && clash(startMs, working, gb)) continue;
+            // And the stylist still gets their half hour of lunch.
+            if (!lunchStillFits(startMs)) continue;
+
+            const who = found.get(startMs);
+            if (who) who.push(stylist.id);
+            else found.set(startMs, [stylist.id]);
+          }
         }
       }
 
-      const own = visits.get(stylist.id);
-      // The time the guest is in the chair, and that plus the turnaround
-      // after them.
-      const working = workSpans(own);
-      const turnaround = [...working, ...cleanDown(own)];
-      const blockMin = own.durationMin + (own.bufferMin || 0);
-      const clash = (startMs, spans, against) => spans.some(([a, b]) => overlapsAny(
-        startMs + a * 60_000, startMs + b * 60_000, against));
-
-      /**
-       * Is this stylist free for the visit, starting here?
-       *
-       * Asked of one thing in their day at a time, because the answer is not
-       * the same for all of them. Normally the visit takes its own time and
-       * the turnaround after it, so two appointments keep the salon's gap
-       * between them and the station can be reset.
-       *
-       * The exception is a visit that fits entirely inside somebody's
-       * processing break. The stylist is borrowed for it and goes straight
-       * back to a guest who is still sitting there with colour on: there is
-       * no station to turn round between the two, so the break can be filled
-       * to the minute, which is the whole point of freeing a stylist while a
-       * colour develops. The turnaround still counts against everything else
-       * in the day, that same guest's next appointment included.
-       */
-      // The flexible lunch: half an hour free somewhere between 11 and 1
-      // (timing.js). A time is offered only if the lunch still fits after
-      // it; where it has already been booked over (at the desk), it does
-      // not stop the rest of the day. Off for a stylist who switched it off,
-      // a day with a lunch put on the grid by hand, or no shift across it.
-      const lunchWindows = !windows && flexLunchOn(stylist.details) ? dayShifts.map((sh) => {
-        const [oh, om] = String(sh.starts_at).split(':').map(Number);
-        const [ch, cm] = String(sh.ends_at).split(':').map(Number);
-        const a = Math.max(LUNCH.from, oh * 60 + om);
-        const b = Math.min(LUNCH.to, ch * 60 + cm);
-        return b - a >= LUNCH.minutes
-          ? [day.startOf('day').plus({ minutes: a }).toMillis(), day.startOf('day').plus({ minutes: b }).toMillis()]
-          : null;
-      }).filter(Boolean) : [];
-      const dayStart = day.startOf('day').toMillis();
-      const dayEnd = day.endOf('day').toMillis();
-      const handLunch = (busy.get(stylist.id) ?? []).some((e) => e.lunch
-        && e.spans.some(([a, b]) => a < dayEnd && b > dayStart));
-      const takenToday = [
-        ...(busy.get(stylist.id) ?? []).flatMap((e) => e.spans),
-        ...closed,
-        ...(gb && gb !== 'unreachable' ? gb : []),
-      ];
-      const lunchMs = LUNCH.minutes * 60_000;
-      const keepLunch = lunchWindows.length && !handLunch
-        && lunchGap(lunchWindows, takenToday, lunchMs) != null;
-      const lunchStillFits = (startMs) => !keepLunch || lunchGap(lunchWindows, [
-        ...takenToday, ...turnaround.map(([a, b]) => [startMs + a * 60_000, startMs + b * 60_000]),
-      ], lunchMs) != null;
-
-      const freeFor = (startMs) => {
-        const guestEnd = startMs + own.durationMin * 60_000;
-        return (busy.get(stylist.id) ?? []).every((entry) => {
-          const borrowed = entry.breaks.some(([a, b]) => startMs >= a && guestEnd <= b);
-          return !clash(startMs, borrowed ? working : turnaround, entry.spans);
+      if (found.size) {
+        days.push({
+          date: day.toISODate(),
+          slots: [...found.entries()]
+            .sort((a, b) => a[0] - b[0])
+            .map(([ms, ids]) => ({
+              start: DateTime.fromMillis(ms, { zone }).toISO(),
+              stylists: ids.map((id) => slugOf.get(id)),
+              stylistIds: ids,
+            })),
         });
-      };
-
-      for (const shift of dayShifts) {
-        const [oh, om] = String(shift.starts_at).split(':').map(Number);
-        const [ch, cm] = String(shift.ends_at).split(':').map(Number);
-        const opens = day.set({ hour: oh, minute: om, second: 0, millisecond: 0 });
-        const closes = day.set({ hour: ch, minute: cm, second: 0, millisecond: 0 });
-        if (!opens.isValid || !closes.isValid) continue;   // clocks changed over this hour
-
-        for (let start = opens; start <= closes; start = start.plus({ minutes: SLOT_STEP_MIN })) {
-          // The guest must be finished by closing. Clean-down may run over,
-          // which is how a salon actually works and gives back the last
-          // appointment of the day.
-          if (start.plus({ minutes: own.durationMin }) > closes) break;
-          if (start < earliest) continue;
-
-          const startMs = start.toMillis();
-          // CENTRO has to have the guest's own time free; the turnaround
-          // after it is ours to schedule.
-          if (free && !fitsIn(free, startMs, start.plus({ minutes: own.durationMin }).toMillis())) continue;
-          // A salon closure stops the whole visit, turnaround and all: the
-          // guest is in the chair through a processing break too.
-          if (overlapsAny(startMs, start.plus({ minutes: blockMin }).toMillis(), closed)) continue;
-          // Their own bookings and blocks. A colour's Break is free time,
-          // and so is another colour's.
-          if (!freeFor(startMs)) continue;
-          // Google: the guest's own time must be clear where the stylist is
-          // working; the turnaround is ours.
-          if (gb && clash(startMs, working, gb)) continue;
-          // And the stylist still gets their half hour of lunch.
-          if (!lunchStillFits(startMs)) continue;
-
-          const who = found.get(startMs);
-          if (who) who.push(stylist.id);
-          else found.set(startMs, [stylist.id]);
-        }
       }
     }
 
-    if (found.size) {
-      days.push({
-        date: day.toISODate(),
-        slots: [...found.entries()]
-          .sort((a, b) => a[0] - b[0])
-          .map(([ms, ids]) => ({
-            start: DateTime.fromMillis(ms, { zone }).toISO(),
-            stylists: ids.map((id) => slugOf.get(id)),
-            stylistIds: ids,
-          })),
-      });
-    }
-  }
+    return { days, open };
+  };
 
-  return { service, extras, visit, visits, stylists, days, open };
+  const { days, open } = scan(stylists, visits);
+  if (!tryExtras.length) return { service, extras, visit, visits, stylists, days, open };
+
+  const { rows: adds } = await client.query(
+    `SELECT v.id, v.slug, v.name, v.category, v.duration_min, v.buffer_min, v.price_cents,
+            array_agg(ss.stylist_id) AS chairs
+       FROM services v JOIN stylist_services ss ON ss.service_id = v.id
+      WHERE v.tenant_id = $1 AND v.active AND v.slug = ANY($2::text[]) AND ss.stylist_id = ANY($3::uuid[])
+      GROUP BY v.id`,
+    [tenant.id, tryExtras, stylists.map((s) => s.id)],
+  );
+  const minuteOf = (iso) => {
+    const d = DateTime.fromISO(iso, { zone });
+    return d.hour * 60 + d.minute;
+  };
+  const fits = tryExtras.filter((slug) => {
+    const add = adds.find((x) => x.slug === slug);
+    if (!add) return false;
+    const team = stylists.filter((s) => add.chairs.includes(s.id));
+    const plan = new Map(team.map((s) => [s.id, combineServices(
+      timedService(service, s.details), [...extras, add].map((x) => timedService(x, s.details)),
+    )]));
+    return scan(team, plan).days.some((d) => tryAt == null || d.slots.some((x) => minuteOf(x.start) === tryAt));
+  });
+  return { service, extras, visit, visits, stylists, days, open, fits };
 }
 
 /**
