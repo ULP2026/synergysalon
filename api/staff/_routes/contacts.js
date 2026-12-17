@@ -17,8 +17,8 @@
  * is the same person, and keeping leads and clients apart guarantees they end
  * up in both with somebody merging them by hand later.
  */
-import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
-import { assertClientInChair, chairIds, chairOf, clientInChairSql } from '../../_lib/scope.js';
+import { assertSameOrigin, notOnDevice, requireStaff } from '../../_lib/auth.js';
+import { assertClientInChair, chairIds, chairOf, clientInChairSql, seenElsewhereSql } from '../../_lib/scope.js';
 import { DEFAULT_TZ } from '../../_lib/config.js';
 import { hasColumn, query, transaction } from '../../_lib/db.js';
 import { mirrorToGoogle } from '../../_lib/google-mirror.js';
@@ -59,10 +59,11 @@ const NOTES_MAX = 8000;
 // booked, and the salon asked that she not be shown in the app. Those
 // clients read as having no stylist yet until their next booking; their
 // past visits still name whoever did them.
-const STYLIST_OF = `(SELECT jsonb_build_object('name', ts.name, 'slug', ts.slug)
+const stylistOf = (chair) => `(SELECT jsonb_build_object('name', ts.name, 'slug', ts.slug)
      FROM appointments ta JOIN stylists ts ON ts.id = ta.stylist_id
     WHERE ta.contact_id = c.id AND ta.status <> 'cancelled'
       AND (to_jsonb(ts) ->> 'removed_at') IS NULL
+      AND (${chair}::uuid[] IS NULL OR ta.stylist_id = ANY(${chair}::uuid[]))
     ORDER BY ta.starts_at DESC LIMIT 1)`;
 
 /**
@@ -353,9 +354,10 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
             to_jsonb(contacts) ->> 'card_name' AS card_name,
             to_jsonb(contacts) -> 'tags' AS tags,
             to_jsonb(contacts) ->> 'formula' AS formula,
+            ${seenElsewhereSql('contacts.id', '$3')} AS elsewhere,
             created_by, (SELECT u.name FROM staff_users u WHERE u.id = contacts.created_by) AS created_by_name
        FROM contacts WHERE id = $1::uuid AND tenant_id = $2::uuid`,
-    [id, tenantId],
+    [id, tenantId, onlyIds],
   );
   const c = found[0];
   if (!c) return null;
@@ -427,9 +429,12 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
                OR m.appointment_id IN (SELECT id FROM appointments WHERE contact_id = $1::uuid)
                OR (m.appointment_id IS NULL AND (to_jsonb(m) ->> 'contact_id') IS NULL
                    AND $3::text <> '' AND lower(m.to_email) = lower($3::text)))
+          -- An email about a visit in somebody else's chair is that chair's.
+          AND ($4::uuid[] IS NULL OR m.appointment_id IS NULL
+               OR m.appointment_id IN (SELECT id FROM appointments WHERE contact_id = $1::uuid AND stylist_id = ANY($4::uuid[])))
         ORDER BY m.sent_at DESC
         LIMIT 200`,
-      [id, tenantId, c.email || ''],
+      [id, tenantId, c.email || '', onlyIds],
     );
     emails = rows;
   } catch (err) {
@@ -532,8 +537,11 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
       `SELECT x.direction, x.kind, x.body, x.status, x.error, x.created_at, x.sent_by AS sent_by_id, u.name AS sent_by
          FROM client_texts x LEFT JOIN staff_users u ON u.id = x.sent_by
         WHERE x.tenant_id = $2::uuid AND x.contact_id = $1::uuid
+          -- An automatic text, or Karen's, is about a visit but does not say
+          -- which: with a client another stylist sees too, it is left out.
+          AND (x.direction = 'in' OR x.kind = 'direct' OR NOT ${seenElsewhereSql('$1::uuid', '$3')})
         ORDER BY x.created_at DESC LIMIT 200`,
-      [id, tenantId],
+      [id, tenantId, onlyIds],
     );
     for (const x of texts) {
       const auto = AUTOMATION_NAME[x.kind];
@@ -562,8 +570,14 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
       `SELECT x.field, x.old_value, x.new_value, x.created_at, x.changed_by, COALESCE(u.name, x.who_name) AS who
          FROM contact_changes x LEFT JOIN staff_users u ON u.id = x.changed_by
         WHERE x.tenant_id = $2::uuid AND x.contact_id = $1::uuid
+          -- A change to a visit (its price, services, note, payment) does not
+          -- say whose: for a client another stylist sees too, only the ones
+          -- this chair's own person made.
+          AND ($3::uuid[] IS NULL OR x.field NOT LIKE 'visit\\_%'
+               OR x.changed_by IN (SELECT staff_user_id FROM stylists WHERE id = ANY($3::uuid[]))
+               OR NOT ${seenElsewhereSql('$1::uuid', '$3')})
         ORDER BY x.created_at DESC LIMIT 200`,
-      [id, tenantId],
+      [id, tenantId, onlyIds],
     );
     for (const ch of changes) {
       const { title, detail } = changeLine(ch);
@@ -577,7 +591,7 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
   activity.sort((x, y) => new Date(y.at) - new Date(x.at));
 
   // Their stylist: the last one they were booked with, not cancelled, who is
-  // still on the team (as STYLIST_OF for the list).
+  // still on the team (as stylistOf for the list).
   const latest = appts.find((a) => a.status !== 'cancelled' && !a.stylist_removed);
 
   // The faces of the team members named above: an uploaded photo or chosen
@@ -604,7 +618,11 @@ export async function contactDetail(tenantId, id, db = null, onlyIds = null) {
       formula: c.formula,
       createdAt: c.created_at,
       firstBookedAt: c.first_booked_at,
-      lastVisitAt: c.last_visit_at,
+      // The client's last visit with anyone; for a stylist whose client also
+      // sees another, her own last one with them.
+      lastVisitAt: c.elsewhere
+        ? appts.find((a) => !['cancelled', 'no_show'].includes(a.status) && new Date(a.starts_at) < new Date())?.starts_at ?? null
+        : c.last_visit_at,
       stylist: latest ? { name: latest.stylist, slug: latest.stylist_slug } : null,
       // null until migration 031 has run: the profile then says the choice
       // is not available yet, rather than offering a switch that saves
@@ -1184,7 +1202,7 @@ export default handler({
       `SELECT c.id, c.name, c.email, c.phone, c.source, c.status, c.notes,
               c.first_booked_at, c.last_visit_at, c.created_at,
               count(a.id) FILTER (WHERE a.status <> 'cancelled') AS visits,
-              ${STYLIST_OF} AS stylist,
+              ${stylistOf('$7')} AS stylist,
               (to_jsonb(c) ->> 'card_on_file')::boolean AS card_on_file,
               COALESCE(to_jsonb(c) -> 'tags', '[]'::jsonb) AS tags,
               -- The soonest one still to come. This was max() until
@@ -1193,9 +1211,14 @@ export default handler({
               min(a.starts_at) FILTER (WHERE a.status = 'booked'
                                         AND a.starts_at >= now()) AS next_visit,
               COALESCE(max(a.starts_at) FILTER (WHERE a.status NOT IN ('cancelled', 'no_show')
-                                                 AND a.starts_at < now()), c.last_visit_at) AS last_seen
+                                                 AND a.starts_at < now()),
+                       CASE WHEN NOT ${seenElsewhereSql('c.id', '$7')} THEN c.last_visit_at END) AS last_seen
          FROM contacts c
+         -- The visits, next and last of anyone but the owner's are the ones in
+         -- their own chair (2026-12-16): a client who also sees another
+         -- stylist said when, and with whom.
          LEFT JOIN appointments a ON a.contact_id = c.id
+                                 AND ($7::uuid[] IS NULL OR a.stylist_id = ANY($7::uuid[]))
         WHERE c.tenant_id = $1
           AND ($2::text IS NULL OR c.status = $2::contact_status)
           AND ($3 = '' OR c.name ILIKE '%' || $3 || '%'
@@ -1251,7 +1274,7 @@ export default handler({
         tags: Array.isArray(c.tags) ? c.tags : [],
         nextVisit: c.next_visit,
         firstBookedAt: c.first_booked_at,
-        lastVisitAt: c.last_seen || c.last_visit_at,
+        lastVisitAt: c.last_seen,
         createdAt: c.created_at,
       })),
     });
@@ -1262,6 +1285,7 @@ export default handler({
     const user = await requireStaff(req);
     const tenant = await tenantForUser(user);
     const body = await readJson(req);
+    if (body.op === 'import') notOnDevice(user);
     if (body.op === 'import') return json(res, 200, await importContacts(tenant.id, user, body.rows));
 
     const name = requireString(body.name, 'Name', { max: 120 });

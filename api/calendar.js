@@ -15,6 +15,7 @@
  */
 import { DateTime } from 'luxon';
 
+import { canManageTeam, isSalonDevice } from './_lib/auth.js';
 import { query } from './_lib/db.js';
 import { handler, json } from './_lib/http.js';
 import { visitNameSql } from './_lib/visit.js';
@@ -70,21 +71,22 @@ export default handler({
       return json(res, 404, { error: 'No calendar here.' });
     }
 
-    // A link belongs to a person. If that person also stands behind a chair,
-    // the feed is their own appointments; if they do not -- an owner, the
-    // front desk -- it is the whole shop's day, which is what they are
-    // actually trying to see.
+    // A link belongs to a person, and shows the book they may see in the app
+    // (scope.js): the whole salon's day for the owner and admins with no
+    // chair of their own, and anyone else's own chair, switched off or not.
+    // Until 2026-12-16 anybody with no active chair got the whole salon's, so
+    // a stylist whose services were switched off held everyone's clients.
     const { rows: found } = await query(
-      `SELECT u.tenant_id, u.name, s.id AS stylist_id, s.name AS stylist_name,
+      `SELECT u.tenant_id, u.name, u.role::text AS role, u.email, true AS login, s.id AS stylist_id, s.active AS open, s.name AS stylist_name,
               t.name AS salon, t.timezone
          FROM staff_users u
          JOIN tenants t ON t.id = u.tenant_id
-         LEFT JOIN stylists s ON s.staff_user_id = u.id AND s.active
+         LEFT JOIN stylists s ON s.id = (SELECT x.id FROM stylists x WHERE x.staff_user_id = u.id ORDER BY x.active DESC, x.id LIMIT 1)
         WHERE u.calendar_token = $1 AND u.active AND t.active
         UNION ALL
        -- Links handed out before a calendar belonged to a person. Kept
        -- working so nobody's phone quietly stops updating.
-       SELECT s.tenant_id, s.name, s.id, s.name, t.name, t.timezone
+       SELECT s.tenant_id, s.name, NULL, NULL, false, s.id, true, s.name, t.name, t.timezone
          FROM stylists s
          JOIN tenants t ON t.id = s.tenant_id
         WHERE s.calendar_token = $1 AND s.active AND t.active
@@ -94,7 +96,7 @@ export default handler({
     const owner = found[0];
     // The same answer as a malformed token: a valid-looking one that is not
     // ours should not be distinguishable from one that never existed.
-    if (!owner) return json(res, 404, { error: 'No calendar here.' });
+    if (!owner || isSalonDevice(owner)) return json(res, 404, { error: 'No calendar here.' });
 
     // Nothing tells us when somebody subscribes, so the fetch itself is the
     // evidence. Recorded before the body is built: a calendar service that
@@ -109,9 +111,9 @@ export default handler({
       [token, String(req.headers['user-agent'] || '')],
     ).catch((err) => console.error('calendar check-in not recorded', err));
 
-    const wholeShop = !owner.stylist_id;
+    const wholeShop = owner.login && canManageTeam(owner) && !owner.open;
     const stylist = {
-      name: wholeShop ? owner.salon : owner.stylist_name,
+      name: wholeShop ? owner.salon : owner.stylist_name || owner.name,
       salon: owner.salon,
       timezone: owner.timezone,
     };
@@ -126,11 +128,11 @@ export default handler({
          FROM appointments a
          JOIN services v ON v.id = a.service_id
          JOIN stylists st ON st.id = a.stylist_id
-        WHERE ($1::uuid IS NULL OR a.stylist_id = $1::uuid)
+        WHERE ($5::boolean OR a.stylist_id = $1::uuid)
           AND a.tenant_id = $4
           AND a.starts_at >= $2 AND a.starts_at <= $3
         ORDER BY a.starts_at`,
-      [owner.stylist_id, from, to, owner.tenant_id],
+      [owner.stylist_id, from, to, owner.tenant_id, wholeShop],
     );
 
     const lines = [

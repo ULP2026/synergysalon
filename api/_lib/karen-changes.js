@@ -20,7 +20,7 @@
  */
 import { DateTime } from 'luxon';
 
-import { canManageTeam } from './auth.js';
+import { canManageTeam, isSalonDevice } from './auth.js';
 import { query, transaction } from './db.js';
 import { HttpError } from './http.js';
 import { readHours, syncStandalone, syncStylist } from './roster.js';
@@ -97,6 +97,8 @@ async function apptFor(tenant, user, ref) {
 
 /** The stylist by slug, if this person may change them. */
 async function stylistFor(tenant, user, slug) {
+  // The salon's device works the book, not anybody's hours, services or prices.
+  if (isSalonDevice(user)) return { error: 'A stylist\'s hours, services and prices can\'t be changed from the salon device. They change their own in My Settings, or the salon owner does in Team.' };
   const chair = await chairOf(user);
   const s = String(slug || '').trim();
   if (!s) return { error: 'Say which stylist (their slug from the stylists list).' };
@@ -176,7 +178,7 @@ const CHANGES = {
       }
       const a = await apptFor(tenant, user, input.ref);
       if (!a) return { error: 'No appointment with that ref that you can change. Look it up first.' };
-      const t = await ticketFor(tenant, a.ref);
+      const t = await ticketFor(tenant, a.ref, null, user);
       const cents = (v) => (v == null || v === '' ? null : Math.round(Number(v) * 100));
       const bad = (c) => c != null && (!Number.isFinite(c) || c < 0 || c > 1_000_000);
       if (t.itemized) {

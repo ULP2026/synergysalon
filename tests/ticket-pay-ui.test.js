@@ -132,7 +132,7 @@ test('a stylist is added with how they are paid, or a plain "decide later"', () 
     { pay: { payType: 'booth_renter', rentCents: 20000, rentStartsOn: '2026-12-07' } });
   assert.equal(invitePay({ role: 'stylist', type: 'booth_renter', rent: '', start: '2026-12-07' }).field, 'payRent');
   assert.equal(invitePay({ role: 'stylist', type: 'booth_renter', rent: '200', start: '' }).field, 'payStart');
-  assert.match(html, /action: 'create', name, phone, email, role: el\.role\.value, avatar: charAvatar\(name\), \.\.\.\(how\.pay \? \{ pay: how\.pay \} : \{\}\)/);
+  assert.match(html, /action: 'create', name, phone, email, role: el\.role\.value, avatar: device \? OB_AVATAR : charAvatar\(name\), \.\.\.\(how\.pay \? \{ pay: how\.pay \} : \{\}\)/);
 });
 
 test('with checkout off, adding a stylist asks nothing about pay', () => {

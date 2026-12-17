@@ -11,8 +11,8 @@
 import { hoursFrom, hoursLines, salonHours } from '../../_lib/hours.js';
 import { DateTime } from 'luxon';
 
-import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
-import { assertClientInChair, chairOf, clientInChairSql, seesAll } from '../../_lib/scope.js';
+import { assertSameOrigin, notOnDevice, requireStaff } from '../../_lib/auth.js';
+import { assertClientInChair, chairOf, clientInChairSql, inChair, seesAll } from '../../_lib/scope.js';
 import { query } from '../../_lib/db.js';
 import { GOOGLE_CONNECTED_SQL, googleOptional, onlineHidden } from '../../_lib/google-busy.js';
 import {
@@ -643,19 +643,25 @@ export default handler({
     if (q.has('recipients') && !seesAll(user)) {
       throw new HttpError(403, 'Only the salon owner can see that.');
     }
+    // The salon's device works the book: one sent email from a client's
+    // Activity, and the salon's own details, are all it reads here.
+    if (['automations', 'sends', 'history', 'cashouts', 'finance'].some((k) => q.has(k))) notOnDevice(user);
     const chair = await chairOf(user);
     const scope = { chair, userId: user.id };
     // One sent email opens for anyone whose client it was sent to (their
-    // client's Activity links it); nobody else's.
+    // client's Activity links it); nobody else's, and not one about the same
+    // client's visit in another chair (2026-12-16).
     if (q.has('sent') && !seesAll(user)) {
       const { rows } = await query(
-        `SELECT COALESCE(to_jsonb(m) ->> 'contact_id', a.contact_id::text) AS contact_id
+        `SELECT COALESCE(to_jsonb(m) ->> 'contact_id', a.contact_id::text) AS contact_id, a.stylist_id
            FROM message_sends m LEFT JOIN appointments a ON a.id = m.appointment_id
           WHERE m.id::text = $1::text AND m.tenant_id = $2::uuid`,
         [String(q.get('sent')), tenant.id],
       ).catch(() => ({ rows: [] }));
-      if (!rows[0]?.contact_id) throw new HttpError(404, 'That email is not on record.');
-      await assertClientInChair(user, rows[0].contact_id, await chairOf(user));
+      if (!rows[0]?.contact_id || (rows[0].stylist_id && !inChair(chair, rows[0].stylist_id))) {
+        throw new HttpError(404, 'That email is not on record.');
+      }
+      await assertClientInChair(user, rows[0].contact_id, chair);
     }
     if (q.has('sent')) return json(res, 200, await sentMessage(q.get('sent'), tenant));
     if (q.has('automations')) return json(res, 200, await automations(tenant, user));
@@ -718,6 +724,7 @@ export default handler({
   async PATCH(req, res) {
     assertSameOrigin(req);
     const anyone = await requireStaff(req);
+    notOnDevice(anyone);
     const tenantOf = await tenantForUser(anyone);
     const sent = await readJson(req);
     // A stylist's own switch for their own clients (048, 2026-11-04). The

@@ -5,13 +5,14 @@
  * the login form or the diary without a round trip that loses the URL someone
  * was trying to reach.
  */
-import { canManageTeam, isAgency, needsOnboarding, notAgencySql, requireStaff } from '../../_lib/auth.js';
+import { canManageTeam, isAgency, isSalonDevice, needsOnboarding, notAgencySql, requireStaff } from '../../_lib/auth.js';
 import { REMINDER_LEAD_HOURS } from '../../_lib/config.js';
 import { query } from '../../_lib/db.js';
 import { googleConfigured } from '../../_lib/google.js';
 import { handler, json } from '../../_lib/http.js';
 import { prettyPhone } from '../../_lib/karen-sms.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
+import { seesAllBooks } from '../../_lib/scope.js';
 import { stylistPhoto } from '../../_lib/stylist-photos.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 import { ticketCheckoutOn } from '../../_lib/visit-money.js';
@@ -29,6 +30,8 @@ export default handler({
     // Other people's accounts: the owner and the support login only. Managers
     // keep everything else canAdmin gives them (billing, deleting clients).
     const canManage = canManageTeam(user);
+    // Every stylist's book: the owner's, and the salon device's (scope.js).
+    const allBooks = seesAllBooks(user);
     const [services, stylists, pending, own, team] = await Promise.all([
       query(
         // A stylist's own services (045) come with whose they are, so each
@@ -41,7 +44,7 @@ export default handler({
             AND ($2::boolean OR (to_jsonb(v) ->> 'owner_staff_id') IS NULL
                  OR (to_jsonb(v) ->> 'owner_staff_id') = $3::text)
           ORDER BY sort_order`,
-        [tenant.id, canManage, user.id],
+        [tenant.id, allBooks, user.id],
       ),
       // The photo is the linked login's picture, so a stylist who changes it
       // in the team modal changes it on the day view's column too.
@@ -62,7 +65,7 @@ export default handler({
             -- New appointment and Appt. Book offer only them.
             AND ($2::boolean OR s.staff_user_id = $3::uuid)
           ORDER BY s.sort_order`,
-        [tenant.id, canManage, user.id],
+        [tenant.id, allBooks, user.id],
       ),
       // Drives the badge on Settings, so a request does not sit unseen.
       canManage
@@ -88,7 +91,7 @@ export default handler({
             -- The agency's logins are nobody's stylist filter (isAgency).
             AND (${notAgencySql('u')} OR u.id = $3::uuid)
           ORDER BY u.name`,
-        [tenant.id, canManage, user.id],
+        [tenant.id, allBooks, user.id],
       ),
     ]);
 
@@ -97,6 +100,9 @@ export default handler({
         name: user.name, email: user.email, role: user.role, canAdmin, canManageTeam: canManage,
         // The agency's backend login: an admin, not on the team, never booked.
         agency: isAgency(user),
+        // Whether it sees every stylist's book, and whether it is the salon's device.
+        seesAll: allBooks,
+        device: isSalonDevice(user),
         // Still to complete their account (2026-11-03): the console shows only
         // the setup screen, and every other endpoint refuses them (auth.js).
         onboarding: needsOnboarding(user),

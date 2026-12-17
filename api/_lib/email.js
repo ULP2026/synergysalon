@@ -358,6 +358,36 @@ function calUrl(appt, shop, zone) {
  * the link is a credential and is never kept, so a placeholder stands in.
  */
 export const INVITE_KIND = 'team_invite';
+
+/**
+ * The same for the salon device's login (2026-12-16): no profile, services or
+ * calendar to set up, so only the password and what the login is for. The
+ * reminder says any earlier link is dead, as a person's does.
+ */
+export function deviceInviteContent({ email, link, appUrl, expiresDays, invitedBy, stage = null }, shop) {
+  const by = String(invitedBy || '').trim().split(/\s+/)[0];
+  return {
+    subject: stage ? `Reminder: the ${shop.name} salon device login is waiting` : `Set up the ${shop.name} salon device login`,
+    content: {
+      heading: 'The salon device login',
+      intro: `${by ? `${by} has made` : 'Here is'} a login for the device at ${shop.name}. It opens every stylist\u2019s appointment `
+        + 'book and every client, so the desk can book, check in and move visits for anyone. It does not open the salon\u2019s '
+        + `settings, the team, pay, refunds or reports.${stage ? '\n\nThis is a fresh link: any earlier one no longer works.' : ''}`,
+      rows: [['Sign-in email', email], ['The app', appUrl]],
+      action: { label: 'Choose the password', href: link || appUrl },
+      steps: {
+        title: 'How to set it up',
+        items: [
+          { title: 'Open this on the salon\u2019s device', text: 'Tap the button above there, so it is the device that gets signed in.' },
+          { title: 'Choose a password', text: `The link works once and lasts ${expiresDays} days. Nobody else ever sees the password.` },
+          { title: 'Keep it for that device', text: 'Stylists sign in with their own email on their own phones, where they see only their own book.' },
+        ],
+      },
+      footnote: 'Anyone who has this link can open every client\u2019s record, so please do not forward it.\n\nKaren',
+    },
+  };
+}
+
 export function welcomeContent({ name, email, link, appUrl, expiresDays, invitedBy }, shop) {
   const first = String(name || '').trim().split(/\s+/)[0] || 'there';
   const by = String(invitedBy || '').trim().split(/\s+/)[0];
@@ -517,9 +547,10 @@ function karenImages(shop) {
 function inviteMessage(args, shop) {
   const app = appUrlFor(args.link, args.appUrl);
   const reminder = args.stage === 'invite' || args.stage === 'finish';
-  const { subject, content } = reminder
-    ? reminderContent({ ...args, appUrl: app }, shop)
-    : welcomeContent({ ...args, appUrl: app }, shop);
+  const { subject, content } = args.device
+    ? deviceInviteContent({ ...args, appUrl: app }, shop)
+    : reminder ? reminderContent({ ...args, appUrl: app }, shop)
+      : welcomeContent({ ...args, appUrl: app }, shop);
   return { kind: reminder ? INVITE_REMINDER_KIND : INVITE_KIND, app, subject, content: { ...content, ...karenImages(shop) } };
 }
 
@@ -538,10 +569,10 @@ export function welcomeEmail(args, tenant = {}) {
  * logging the failure. `{ skipped }` without a provider, or with the Team
  * Member Invitation automation switched off (`off`), which governs both.
  */
-export async function sendInvite({ name, email, link, appUrl, expiresDays, invitedBy, stage = null, step = null }, tenant = {}) {
+export async function sendInvite({ name, email, link, appUrl, expiresDays, invitedBy, stage = null, step = null, device = false }, tenant = {}) {
   const shop = shopFrom(tenant);
   if (!automationOn(INVITE_KIND, tenant)) return { skipped: true, off: true };
-  const { kind, app, subject, content } = inviteMessage({ name, email, link, appUrl, expiresDays, invitedBy, stage, step }, shop);
+  const { kind, app, subject, content } = inviteMessage({ name, email, link, appUrl, expiresDays, invitedBy, stage, step, device }, shop);
   const log = async (status, error = null, providerId = null) => {
     if (!tenant?.id) return;
     try {
@@ -550,7 +581,7 @@ export async function sendInvite({ name, email, link, appUrl, expiresDays, invit
          VALUES ($1::uuid, $2::text, NULL, $3::text, $4::text, $5::text, $6::text, $7::text, NULL, $8::text)
          RETURNING id`,
         [tenant.id, kind, name || null, email, subject, status, error ? String(error).slice(0, 500) : null,
-          JSON.stringify({ name, email, appUrl: app, expiresDays, invitedBy: invitedBy || null, stage, step })],
+          JSON.stringify({ name, email, appUrl: app, expiresDays, invitedBy: invitedBy || null, stage, step, ...(device ? { device } : {}) })],
       );
       await keepProviderId(rows[0]?.id, providerId);
     } catch (err) {

@@ -1,11 +1,9 @@
 /**
- * A stylist can look at the other stylists' calendars (RJ, 2026-12-15:
- * "add a dropdown menu that allows users to view all stylists' calendars.
- * By default, it should display the currently selected stylist's
- * calendar"). Busy times only (RJ's choice): another chair's visits come
- * back as "Booked" with their times and nothing about the client, no ref to
- * open them by, and their blocks without a reason. Her own chair is as
- * before, the count is still hers, and the owner's answer is unchanged.
+ * A stylist sees only their own calendar (Luis, 2026-12-16, after Sydaria:
+ * "Every stylist individually should NOT have access to the pay or book of
+ * anybody else"). For a day (2026-12-15) the Appt. Book dropdown gave every
+ * stylist the others' busy times through see=all; asking for it now changes
+ * nothing, so an old tab or a typed address gets no more than the screen.
  *
  * Commits ZZ rows (sessions need a real user), and removes them after.
  */
@@ -50,7 +48,7 @@ async function cleanup(db) {
   await db.query("DELETE FROM staff_users WHERE email LIKE 'zz-sa-%'");
 }
 
-test("a stylist sees the other stylists' calendars as busy times only", { skip }, async () => {
+test("a stylist gets nothing of another stylist's calendar, asked for or not", { skip }, async () => {
   const db = pool();
   await cleanup(db);
   try {
@@ -94,6 +92,8 @@ test("a stylist sees the other stylists' calendars as busy times only", { skip }
     await book('ZZSA1', ninaChair, 'ZZ SA Nina Client', 10);
     await book('ZZSA2', otherChair, 'ZZ SA Other Client', 11);
     await book('ZZSA3', otherChair, 'ZZ SA Other Cancelled', 13, 'cancelled');
+    // Their own grace period, which the day's answer carries per stylist.
+    await db.query("UPDATE stylists SET noshow = '{\"on\": false, \"graceMin\": 45}' WHERE id = $1", [otherChair]);
     await db.query(
       `INSERT INTO time_off (tenant_id, stylist_id, during, reason)
        VALUES ($1, $2, tstzrange($3::timestamptz, $3::timestamptz + interval '30 minutes'), 'ZZ SA dentist')`,
@@ -104,60 +104,43 @@ test("a stylist sees the other stylists' calendars as busy times only", { skip }
     const o = await sessionFor(owner);
     const date = day.toISODate();
 
-    // By default: her own calendar only, as before, and the list to choose from.
-    const plain = await call(diary, n, 'GET', `/api/staff/diary?date=${date}`);
-    assert.equal(plain.status, 200);
-    assert.deepEqual(plain.body.appointments.map((a) => a.ref), ['ZZSA1']);
-    assert.deepEqual(plain.body.mine, ['zz-sa-nina']);
-    const cals = Object.fromEntries(plain.body.calendars.map((c) => [c.slug, c.name]));
-    assert.equal(cals['zz-sa-nina'], 'ZZ SA Nina');
-    assert.equal(cals['zz-sa-other'], 'ZZ SA Other');
+    // Another stylist's anything: visits, busy times, blocks, hours, grace
+    // period, Google column, or a place in the dropdown.
+    const noneOfTheirs = (body, what) => {
+      const text = JSON.stringify(body);
+      for (const theirs of ['zz-sa-other', 'ZZ SA Other', 'ZZSA2', 'ZZSA3', 'ZZ SA dentist', String(otherChair), String(other.id)]) {
+        assert.ok(!text.includes(theirs), `${what}: no ${theirs}`);
+      }
+      assert.ok(!text.includes('busyOnly'), `${what}: no busy times of anybody else`);
+    };
 
-    // All stylists: the other chair's visit as a busy time, nothing about the client.
-    const all = await call(diary, n, 'GET', `/api/staff/diary?date=${date}&see=all`);
-    assert.equal(all.status, 200);
-    const own = all.body.appointments.find((a) => a.ref === 'ZZSA1');
-    assert.equal(own.guestName, 'ZZ SA Nina Client', 'her own chair is as before');
-    const theirs = all.body.appointments.filter((a) => a.stylistSlug === 'zz-sa-other');
-    assert.equal(theirs.length, 1, 'their cancelled visit is not shown');
-    const [busy] = theirs;
-    assert.equal(busy.busyOnly, true);
-    assert.equal(busy.ref, null, 'nothing to open it by');
-    assert.equal(busy.status, 'busy');
-    assert.equal(busy.guestName, 'Booked');
-    assert.equal(busy.durationMin, 60);
-    assert.equal(busy.startsAt && new Date(busy.startsAt).toISOString(), new Date(day.set({ hour: 11 }).toISO()).toISOString());
-    const text = JSON.stringify(theirs);
-    for (const secret of ['ZZ SA Other Client', '8135550199', 'zz-sa@example.com', 'ZZ SA private note', 'ZZSA2', '77']) {
-      assert.ok(!text.includes(secret), `no ${secret} in another stylist's visit`);
+    for (const see of ['', '&see=all', '&see=zz-sa-other']) {
+      const d = await call(diary, n, 'GET', `/api/staff/diary?date=${date}${see}`);
+      assert.equal(d.status, 200);
+      assert.deepEqual(d.body.appointments.map((a) => a.ref), ['ZZSA1'], `day${see}`);
+      assert.equal(d.body.appointments[0].guestName, 'ZZ SA Nina Client', 'her own visit is as before');
+      assert.deepEqual(d.body.mine, ['zz-sa-nina']);
+      assert.deepEqual(d.body.calendars, [{ slug: 'zz-sa-nina', name: 'ZZ SA Nina' }], 'one calendar: no dropdown');
+      assert.deepEqual(Object.keys(d.body.hours), ['zz-sa-nina']);
+      assert.deepEqual(d.body.team.map((x) => x.stylistSlug), ['zz-sa-nina']);
+      assert.equal(d.body.booked, 1);
+      noneOfTheirs(d.body, `day${see}`);
+
+      const m = await call(diary, n, 'GET', `/api/staff/diary?month=${day.toFormat('yyyy-MM')}${see}`);
+      assert.equal(m.status, 200);
+      assert.deepEqual(Object.keys(m.body.weekHours), ['zz-sa-nina']);
+      noneOfTheirs(m.body, `month${see}`);
     }
-    const blk = all.body.blocks.find((b) => b.stylistSlug === 'zz-sa-other');
-    assert.ok(blk, 'their block shows');
-    assert.equal(blk.reason, null, 'without its reason');
-    assert.equal(blk.busyOnly, true);
-    assert.ok(!JSON.stringify(all.body).includes('ZZ SA dentist'));
-    assert.deepEqual(all.body.hours['zz-sa-other'], [[540, 1020]], 'their hours, to grey the rest');
-    const col = all.body.team.find((x) => x.stylistSlug === 'zz-sa-other');
-    assert.ok(col, 'their column');
-    assert.equal(col.account, null, 'not their Google account');
-    assert.equal(all.body.booked, 1, 'the count is still her own');
-    assert.deepEqual(all.body.mine, ['zz-sa-nina']);
-
-    // The month, for Week and Month, the same way.
-    const month = await call(diary, n, 'GET', `/api/staff/diary?month=${day.toFormat('yyyy-MM')}&see=all`);
-    const mb = month.body.appointments.find((a) => a.stylistSlug === 'zz-sa-other');
-    assert.equal(mb.busyOnly, true);
-    assert.ok(!JSON.stringify(month.body.appointments).includes('ZZ SA Other Client'));
-    assert.ok(month.body.weekHours['zz-sa-other'], 'their week hours');
 
     // Their ticket is still closed to her.
     assert.equal((await call(appointment, n, 'GET', '/api/staff/appointment?ref=ZZSA2')).status, 404);
 
-    // The owner's answer is unchanged, the flag or not.
+    // Whoever sees the whole salon still does, with every calendar to choose.
     const ownerDay = await call(diary, o, 'GET', `/api/staff/diary?date=${date}&see=all`);
     const ob = ownerDay.body.appointments.find((a) => a.ref === 'ZZSA2');
     assert.equal(ob.guestName, 'ZZ SA Other Client');
-    assert.ok(!ob.busyOnly);
+    const cals = ownerDay.body.calendars.map((c) => c.slug);
+    assert.ok(cals.includes('zz-sa-nina') && cals.includes('zz-sa-other'));
   } finally {
     await cleanup(db);
   }

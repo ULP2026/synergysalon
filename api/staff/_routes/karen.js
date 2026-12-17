@@ -28,7 +28,7 @@
  * listed here; this records which number it is, so the team can see it and
  * so an incoming text finds its salon.
  */
-import { assertSameOrigin, canManageTeam, requireStaff, requireTeamAdmin } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, notOnDevice, requireStaff, requireTeamAdmin } from '../../_lib/auth.js';
 import { chairOf } from '../../_lib/scope.js';
 import { hasColumn, query } from '../../_lib/db.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
@@ -121,6 +121,7 @@ export default handler({
     const user = await requireStaff(req);
     const owner = canManageTeam(user);
     if (url.searchParams.has('calls')) {
+      notOnDevice(user);
       return json(res, 200, {
         calls: await karenCalls(user.tenant_id, { chair: await chairOf(user), userId: user.id }),
       });

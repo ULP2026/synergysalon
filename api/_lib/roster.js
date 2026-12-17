@@ -18,7 +18,7 @@
  * Retiring somebody deactivates that row rather than deleting it. Appointments
  * point at it, and a past booking has to keep saying who did the work.
  */
-import { isAgency, TEAM_ADMIN_ROLES } from './auth.js';
+import { isAgency, isSalonDevice, TEAM_ADMIN_ROLES } from './auth.js';
 import { HttpError } from './http.js';
 import { chairHasLoginSql, stylistLoginSql } from './noshow-chairs.js';
 import { moveToChair } from './pay-arrangement.js';
@@ -166,7 +166,9 @@ export async function syncStylist(client, tenantId, user, { services, hours, tit
   // An owner or admin takes bookings only with "Also works as a stylist" on
   // (074, Luis via Chief, 2026-12-11: "an Admin can also work as a stylist,
   // as an option"). Read as on before 074, as everyone was then.
-  const switchedOff = TEAM_ADMIN_ROLES.includes(who?.role) && who?.also_stylist === false;
+  // The salon's device is nobody, so it never has a chair (2026-12-16).
+  const device = isSalonDevice(who);
+  const switchedOff = device || (TEAM_ADMIN_ROLES.includes(who?.role) && who?.also_stylist === false);
   // A kind switched on, or a service of their own that is on: either puts
   // them on the booking page.
   const takesAppointments = !isAgency(who) && !switchedOff && (kinds.length > 0 || ids.length > 0);
@@ -184,7 +186,7 @@ export async function syncStylist(client, tenantId, user, { services, hours, tit
       "SELECT count(*)::int AS n FROM appointments WHERE stylist_id = $1 AND status = 'booked' AND starts_at > now()",
       [stylist.id]);
     if (n.n > 0) {
-      throw new HttpError(409, `${user.name || 'They'} still ${n.n === 1 ? 'has 1 appointment' : `has ${n.n} appointments`} to come. Move ${n.n === 1 ? 'it' : 'them'} to another stylist first, then switch off "Also works as a stylist".`, 'HAS_APPOINTMENTS');
+      throw new HttpError(409, `${user.name || 'They'} still ${n.n === 1 ? 'has 1 appointment' : `has ${n.n} appointments`} to come. Move ${n.n === 1 ? 'it' : 'them'} to another stylist first${device ? ', then make this the salon device' : ', then switch off "Also works as a stylist"'}.`, 'HAS_APPOINTMENTS');
     }
   }
 

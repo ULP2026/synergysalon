@@ -746,11 +746,6 @@
   .dv-view select:hover { border-color: color-mix(in srgb, var(--periwinkle) 45%, var(--line-2)); background: var(--peri-pale); }
   .dv-view select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .dv-see select { width: 176px; }
-  /* Another stylist's visit (Whose calendar): a plain busy time. */
-  .dg-ev.dg-other { cursor: default; background: var(--surface-2, #f1f1f5); color: var(--muted);
-                    border: 1px dashed var(--line-2); box-shadow: none; }
-  .dg-ev.dg-other b { color: var(--muted); font-weight: 600; }
-  .dg-col[data-other] { cursor: default; }
   .dv-view .ic { position: absolute; right: 14px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%);
                  color: var(--muted); pointer-events: none; }
   @media (max-width: 560px) {
@@ -1076,9 +1071,6 @@
   .cal-ev:hover { background:var(--indigo-deep); }
   .cal-ev b { font-weight:650; }
   .cal-ev.off { background:var(--raise); color:var(--muted); text-decoration:line-through; }
-  /* Another stylist's booked time (Whose calendar), as on the Day view. */
-  .cal-ev.cal-other, .cal-ev.cal-other:hover { cursor:default; background:var(--surface-2, #f1f1f5); color:var(--muted);
-                    box-shadow:inset 0 0 0 1px var(--line-2); transform:none; }
   /* Room between a day's entries in Month, so none touch (2026-11-06). */
   .cal-cell > .cal-ev + .cal-ev { margin-top: 3px; }
   /* Month drag (2026-11-02): the chip follows the pointer; the day under it
@@ -3736,6 +3728,9 @@
   #myWorkSlot[data-mw="svc"] .mw-hrs, #myWorkSlot[data-mw="hrs"] .mw-svc { display: none; }
   #myWorkSlot .md-sec, #myWorkSlot .mw-long { display: none; }
   body.agency #myWorkCard { display: none; }
+  /* The salon device's login (2026-12-16) works the book and the clients:
+     Settings is one page, and clients are not taken in or out in bulk. */
+  body.device :is(#setSeg, #view-clients .cl-bulk) { display: none; }
   #myWorkSlot .wh-note { margin: 0 0 8px; }
   #myWorkSlot .svcs { gap: 4px; margin-bottom: 10px; }
   #myWorkSlot .svc { padding-top: 7px; padding-bottom: 7px; --svc-gap: 8px; gap: 8px 12px; }
@@ -5673,6 +5668,7 @@
             <option value="manager">Manager</option>
             <option value="admin">Admin</option>
             <option value="owner">Owner</option>
+            <option value="device">Salon device</option>
           </select></label>
       </div>
       <p class="small muted hidden" id="memberRoleNote" style="margin:-8px 0 12px"></p>
@@ -5685,7 +5681,7 @@
       </div>
 
       <!-- One button; the account is chosen in its own window (gDlg). -->
-      <div class="md-sec">Connect your tools</div>
+      <div class="md-sec" id="memberToolsHead">Connect your tools</div>
       <div id="memberToolsList"></div>
 
       <!-- How this person is paid (Luis's final review, 2026-12-10: "each one
@@ -5976,13 +5972,13 @@
       <span class="invnew-ic" aria-hidden="true"><svg class="ic"><use href="#i-users-plus"/></svg></span>
       <div style="flex:1;min-width:0">
         <h2 id="invNewTitle">Invite a team member</h2>
-        <p class="small muted" style="margin:2px 0 0">Karen emails and texts them a link to set up their own account.</p>
+        <p class="small muted" id="invSub" style="margin:2px 0 0">Karen emails and texts them a link to set up their own account.</p>
       </div>
       <button type="button" class="iconbtn lg" id="invNewClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
     <div id="invNewNote" class="note bad hidden" role="alert"></div>
     <label><span>Name</span><input name="name" required maxlength="120" autocomplete="off" placeholder="Full name"></label>
-    <label><span>Phone number</span><input name="phone" type="tel" inputmode="tel" required maxlength="40" autocomplete="off" placeholder="(813) 555-0170"></label>
+    <label id="invPhoneRow"><span>Phone number</span><input name="phone" type="tel" inputmode="tel" required maxlength="40" autocomplete="off" placeholder="(813) 555-0170"></label>
     <label><span>Email</span><input name="email" type="email" required maxlength="200" autocomplete="off" placeholder="name@example.com"></label>
     <label><span>Role</span>
       <select name="role">
@@ -5991,7 +5987,9 @@
         <option value="manager">Manager</option>
         <option value="admin">Admin</option>
         <option value="owner">Owner</option>
+        <option value="device">Salon device</option>
       </select></label>
+    <p class="cof-hint" id="invDeviceNote" hidden>For the device at the desk only. It opens every stylist's appointment book and every client, but not settings, the team, pay, refunds or reports. Use an email address only the salon owner can open.</p>
     <!-- Booth rent or commission, chosen as they are added (Luis, 2026-12-03). -->
     <div class="inv-pay" id="invPay">
       <label><span>How are they paid?</span>
@@ -6659,8 +6657,7 @@ const I18N_ES = {
   'Last visit (most recent)': 'Última visita (la más reciente)', 'Most visits': 'Más visitas',
   'No client matches these filters. Clear filters to see everyone.': 'Ningún cliente coincide con estos filtros. Quítalos para ver a todos.',
   'Choose your stylist': 'Elige tu estilista', 'All': 'Todos',
-  'Mine': 'El mío', 'Everyone’s': 'Los de todos', 'Booked': 'Reservado',
-  'You can only book on your own calendar.': 'Solo puede reservar en su propio calendario.', 'No visit booked': 'Sin visita reservada',
+  'Mine': 'El mío', 'Everyone’s': 'Los de todos', 'No visit booked': 'Sin visita reservada',
   'visit': 'visita', 'visits': 'visitas', 'Book an appointment': 'Reservar una cita',
   'No clients yet': 'Aún no hay clientes', 'No one matches': 'Nadie coincide',
   'Try a different name, email or phone number.': 'Prueba con otro nombre, correo o teléfono.',
@@ -7119,7 +7116,7 @@ if (LANG === 'es') {
 }
 
 
-const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', manager: 'Manager', front_desk: 'Front desk', stylist: 'Stylist' };
+const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', manager: 'Manager', front_desk: 'Front desk', stylist: 'Stylist', device: 'Salon device' };
 const STATUS_LABEL = { new: 'New', contacted: 'Contacted', booked: 'Booked', won: 'Client', lost: 'Lost' };
 
 let me = null;
@@ -7400,7 +7397,7 @@ function paintMe() {
   // "Logged in as Dina" under Ask Karen: the first name, or the agency's
   // whole name, which is a company and has none.
   const nm = String(me.user.name || '').trim();
-  $('navWho').textContent = nm ? `Logged in as ${me.user.agency ? nm : nm.split(/\s+/)[0]}` : '';
+  $('navWho').textContent = nm ? `Logged in as ${me.user.agency || me.user.device ? nm : nm.split(/\s+/)[0]}` : '';
   $('navWho').hidden = !nm;
   // The card under the logo: their headshot and whole name over the day and time.
   $('navMeName').textContent = nm;
@@ -9267,7 +9264,7 @@ async function paintMemberPay(m, self) {
   wrap.hidden = true;
   host.innerHTML = '';
   if (!m || self || !me?.user?.canManageTeam || m.status === 'pending') return;
-  if (!m.stylistSlug && m.role !== 'stylist') return;
+  if ((!m.stylistSlug && m.role !== 'stylist') || m.role === 'device') return;
   wrap.hidden = false;
   host.innerHTML = skeleton(1);
   if (!moneyCfg || Date.now() - moneyAt > 60000 || !moneyCfg.canEdit) {
@@ -10100,6 +10097,8 @@ function go(name, { push = true } = {}) {
   // Team Settings is a tab of Settings now; its old address, the approvals
   // tile on Home and the calendar dialog's Connect all land there.
   if (name === 'account') { setTab = 'team'; name = 'settings'; }
+  // The salon's device has one settings page, the salon's own details.
+  if (me?.user?.device && (PAGES[name].group === 'settings' || name === 'settings')) { setTab = 'me'; name = 'settings'; }
   // Salon settings are the owner's (2026-11-03): Automations, Email History,
   // the Team and the salon's calendars open My Settings for anyone else,
   // however the address was reached.
@@ -10124,7 +10123,8 @@ function go(name, { push = true } = {}) {
   else {
     $('pageTitle').textContent = p.title;
     // Anyone but the owner has only their own settings (2026-11-03).
-    $('pageSub').textContent = name === 'settings' && !me?.user?.canManageTeam ? 'Your account, your services and hours, and how the app looks.' : p.sub;
+    $('pageSub').textContent = name !== 'settings' || me?.user?.canManageTeam ? p.sub
+      : me?.user?.device ? 'The salon\u2019s details, and how the app looks on this device.' : 'Your account, your services and hours, and how the app looks.';
     for (const id of ['pageTitle', 'pageSub']) $(id).classList.remove('hello-in');
   }
   paintPageFace(name === 'home');
@@ -10295,6 +10295,8 @@ function paintHello(reveal) {
 }
 
 function homeHello() {
+  // The salon's device greets nobody by its name.
+  if (me?.user?.device) return `Good ${partOfDay(salonClock().hour)}`;
   const first = String(me?.user?.name || '').trim().split(/\s+/)[0];
   const hi = `Good ${partOfDay(salonClock().hour)}`;
   return first ? `${hi}, ${first}` : hi;
@@ -10394,7 +10396,7 @@ function widgetHtml(item, i) {
       const m = h.appts30 ?? 0;
       // "My" for anyone but the owner, whose figures are their own chair's
       // (2026-11-03, scope.js on the server).
-      const who = me?.user?.canManageTeam ? 'Salon' : 'My';
+      const who = me?.user?.seesAll ? 'Salon' : 'My';
       num = `${n} <span class="unit">${who} ${n === 1 ? 'Appt.' : 'Appts.'} Today</span>`;
       lbl = `${m} ${who} ${m === 1 ? 'Appt.' : 'Appts.'} in the last 30 days`;
       href = 'appointments'; icon = 'calendar';
@@ -10991,17 +10993,12 @@ let diaryNoShowAfter = { def: 20, by: {} };
    "In the Stylist View, please add a dropdown menu that allows users to
    view all stylists' calendars. By default, it should display the
    currently selected stylist's calendar." Then: "Filter that Dina see own
-   calendar or Dina and Sydaria see calendar". Every login gets it: Mine
-   (the default on every load, not remembered), each stylist, and Everyone's
-   (named My calendar and All stylists until Sydaria's note that day). The owner already has everyone, so it only filters; a
-   stylist asks for see=all and the server sends the other chairs as busy
-   times only (diary.js, mask), which nothing here opens, drags or books. */
+   calendar or Dina and Sydaria see calendar". Mine (the default on every
+   load, not remembered), each stylist, and Everyone's (named My calendar and
+   All stylists until Sydaria's note that day). It only filters what the
+   server sent. A stylist is sent their own calendar alone (Luis, 2026-12-16:
+   "each stylist login sees only their own"), so for them it stays hidden. */
 let seeCal = 'mine';
-
-/** The query for the choice: the other chairs only when another is chosen. */
-function seeQs() {
-  return seeCal === 'mine' ? '' : '&see=all';
-}
 
 /** The diary's answer cut to the chosen calendar, own column first, counted again. */
 function seeFilter(d, see) {
@@ -11012,7 +11009,6 @@ function seeFilter(d, see) {
       : (slug) => slug === see.slice(2);
   const bySlug = (o) => (o ? Object.fromEntries(Object.entries(o).filter(([k]) => keep(k))) : o);
   const appointments = d.appointments.filter((a) => (a.stylistSlug ? keep(a.stylistSlug) : see === 'all'));
-  const real = appointments.filter((a) => !a.busyOnly);
   return {
     ...d,
     appointments,
@@ -11022,8 +11018,8 @@ function seeFilter(d, see) {
     hours: bySlug(d.hours),
     lunch: bySlug(d.lunch),
     weekHours: bySlug(d.weekHours),
-    booked: real.filter((a) => a.status !== 'cancelled').length,
-    arriving: real.filter((a) => a.status === 'booked' && !a.checkedInAt).length,
+    booked: appointments.filter((a) => a.status !== 'cancelled').length,
+    arriving: appointments.filter((a) => a.status === 'booked' && !a.checkedInAt).length,
   };
 }
 
@@ -11112,9 +11108,7 @@ function renderDiary(d) {
   const blockHtml = (b, s, e) => {
     const label = b.kind === 'lunch' ? 'Lunch' : 'Block';
     const sub = b.kind === 'block' && b.reason && !/^blocked$/i.test(b.reason) ? `<small>${esc(b.reason)}</small>` : '';
-    // Another chair's block: shown, not removable from here.
-    return b.busyOnly ? `<div class="dg-blk ${b.kind}" style="top:${px(s) + 1}px;height:${Math.max(20, px(e) - px(s) - 3)}px"
-      title="${esc(`${label} · ${clock(s)} to ${clock(e)}`)}"><span>${label}</span></div>` : `<button type="button" class="dg-blk ${b.kind}" data-more="blk-${esc(b.id)}" data-blk="${esc(b.id)}"
+    return `<button type="button" class="dg-blk ${b.kind}" data-more="blk-${esc(b.id)}" data-blk="${esc(b.id)}"
       style="top:${px(s) + 1}px;height:${Math.max(20, px(e) - px(s) - 3)}px"
       title="${esc(`${label}${b.stylist ? ` · ${b.stylist}` : ''} · ${clock(s)} to ${clock(e)}${b.reason ? ` · ${b.reason}` : ''}`)}"><span>${label}${sub}</span></button>`;
   };
@@ -11125,20 +11119,7 @@ function renderDiary(d) {
   // A color with a processing break is drawn as its parts: the card for the
   // Start, the Break open (dashed, and the pointer passes through it, so the
   // time can be clicked and booked: the stylist is free), then the Finish.
-  // Another chair's visit, for a stylist (diary.js, mask): when it is, and
-  // nothing else; each working part on its own, the processing left open.
-  const busyCard = (a) => {
-    const s0 = salonMinutes(a.startsAt);
-    const segs = [];
-    let t = 0;
-    for (const [at, len] of a.breaks || []) { segs.push([t, at]); t = at + len; }
-    segs.push([t, a.durationMin]);
-    return segs.filter(([x, y]) => y > x).map(([x, y]) => `<div class="dg-ev dg-other" style="top:${px(s0 + x) + 1}px;height:${cardH(y - x)}px"
-      title="${esc(`Booked · ${exactClock(s0 + x)} to ${exactClock(s0 + y)}`)}">
-      <span class="tm">${cardTime(s0 + x, y - x)}</span><b>Booked</b></div>`).join('');
-  };
   const apptCard = (a) => {
-    if (a.busyOnly) return busyCard(a);
     const s0 = salonMinutes(a.startsAt);
     const breaks = a.breaks || [];
     if (!breaks.length) return dayCard(a, px(s0) + 1, cardH(a.durationMin), a.durationMin, { top: true, bottom: true });
@@ -11281,9 +11262,7 @@ function renderDiary(d) {
       .map((b) => blockHtml(b, ...blkSpan(b))).join('');
     // Somebody who takes no appointments has no stylist row, so their
     // column books with whoever is free.
-    // Another stylist's column, for somebody who books only their own chair.
-    const other = !me?.user?.canManageTeam && !(d.mine || []).includes(t.stylistSlug);
-    return `<div class="dg-col dg-c1${i ? '' : ' dg-tfirst'}" data-stylist="${esc(t.stylistSlug || '')}"${other ? ' data-other="1"' : ''} style="height:${height}px">
+    return `<div class="dg-col dg-c1${i ? '' : ' dg-tfirst'}" data-stylist="${esc(t.stylistSlug || '')}" style="height:${height}px">
       <span class="ghost" aria-hidden="true"></span>${pastBand}${offHours(t.stylistSlug, t.name)}${lunchBand(t.stylistSlug)}${openBands(t, own)}
       ${t.error ? `<div class="dg-gerr">${esc(t.error)}</div>` : ''}${busy}${offs}${own.map(apptCard).join('')}${nowLine}</div>`;
   }).join('');
@@ -11345,7 +11324,7 @@ function slotAt(col, clientY) {
 
 $('diary').addEventListener('mousemove', (e) => {
   const col = e.target.closest('.dg-col');
-  if (!col || e.target !== col || col.classList.contains('dg-gcol') || col.dataset.other) return;
+  if (!col || e.target !== col || col.classList.contains('dg-gcol')) return;
   const g = col.querySelector('.ghost');
   const m = slotAt(col, e.clientY);
   g.style.top = `${((m - dgRange.from) / 60) * DG_HOUR}px`;
@@ -12044,7 +12023,6 @@ $('diary').onclick = (e) => {
   if (offhrs) { toast(`${offhrs.dataset.offhrs} Change them in Settings, Team.`); return; }
   const col = e.target.closest('.dg-col');
   if (!col || e.target !== col || col.classList.contains('dg-gcol')) return;
-  if (col.dataset.other) { toast('You can only book on your own calendar.'); return; }
   if (noCals && !dgDemo) { toast('Create a calendar first.'); return; }
   const mins = slotAt(col, e.clientY);
   // Straight into New appointment, with no "New appointment at…" menu first
@@ -13361,7 +13339,7 @@ async function loadDay(date, { quiet = false, force = false } = {}) {
     $('diary').innerHTML = skeleton(5);
   }
   try {
-    const got = dgDemo ? demoDay(date) : await api(`/api/staff/diary?date=${encodeURIComponent(date)}${seeQs()}`);
+    const got = dgDemo ? demoDay(date) : await api(`/api/staff/diary?date=${encodeURIComponent(date)}`);
     if (noCals && !dgDemo) Object.assign(got, { appointments: [], blocks: [], booked: 0, arriving: 0 });
     if (seq === daySeq) {
       paintSee(got);
@@ -13437,18 +13415,9 @@ function shiftMonth(ym, n) {
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const PER_CELL = 3;        // then "+N more", so one busy day cannot push the grid open
 
-/**
- * Another stylist's time (Whose calendar) in Month and Week: "Booked" and
- * when, as a plain block, since there is nothing to open (Boss, 2026-12-15).
- */
-function busyChip(a, { cls = '', style = '', time = '', s = salonMinutes(a.startsAt), e = s + a.durationMin } = {}) {
-  return `<div class="cal-ev cal-other${cls ? ` ${cls}` : ''}"${style ? ` style="${style}"` : ''}
-              title="${esc(`Booked · ${exactClock(s)} to ${exactClock(e)}${a.stylist ? ` with ${a.stylist}` : ''}`)}">${time}<b>Booked</b>${a.stylist && cls ? `<span>${esc(a.stylist)}</span>` : ''}</div>`;
-}
-
-/** A processing break's hover text. Another stylist's says neither whose it is nor what. */
+/** A processing break's hover text. */
 function procSays(a, p) {
-  return `${a.busyOnly ? 'Processing' : `${a.guestName}'s color processing`}, ${exactClock(p.s)} to ${exactClock(p.e)}: ${a.stylist || 'the stylist'} is free.`;
+  return `${a.guestName}'s color processing, ${exactClock(p.s)} to ${exactClock(p.e)}: ${a.stylist || 'the stylist'} is free.`;
 }
 
 function renderMonth(d) {
@@ -13477,7 +13446,6 @@ function renderMonth(d) {
   while (cells.length > 35 && cells.slice(35).every((c) => c.out)) cells.length = 35;
 
   const chip = (a) => {
-    if (a.busyOnly) return busyChip(a, { time: `<b>${esc(exactClock(salonMinutes(a.startsAt)))}</b> ` });
     const cls = a.status === 'cancelled' ? 'off' : a.awaitingCard ? 'held' : '';
     const title = `${a.time} · ${a.guestName} · ${a.service} with ${a.stylist}`
       + (a.status === 'cancelled' ? ' (cancelled)' : '') + (a.awaitingCard ? ' · Awaiting card' : '');
@@ -13634,7 +13602,7 @@ async function loadMonth(ym, { quiet = false } = {}) {
     $('calendar').innerHTML = skeleton(6);
   }
   try {
-    const got = await api(`/api/staff/diary?month=${encodeURIComponent(ym)}${seeQs()}`);
+    const got = await api(`/api/staff/diary?month=${encodeURIComponent(ym)}`);
     if (noCals) Object.assign(got, { appointments: [], booked: 0 });
     if (seq === monthSeq) { paintSee(got); renderMonth(seeFilter(got, seeCal)); }
   } catch (err) {
@@ -13656,17 +13624,12 @@ $('calendar').onclick = (e) => {
   const ev = e.target.closest('button[data-ref]');
   if (ev) { openAppt(monthData.appointments.find((a) => a.ref === ev.dataset.ref)); return; }
   // Another stylist's booked time: nothing to open, and no booking on top of it.
-  if (e.target.closest('.cal-other')) { toast('You can only book on your own calendar.'); return; }
   const dayBtn = e.target.closest('button[data-day]');
   if (dayBtn) { setView('day', dayBtn.dataset.day); return; }
   // An open slot books straight into its time, with its stylist when it has one.
   const gap = e.target.closest('[data-gap-date]');
   if (gap) {
     if (noCals) { toast('Create a calendar first.'); return; }
-    // Another stylist's open time (the Whose calendar dropdown): look, not book.
-    if (gap.dataset.gapStylist && !me?.user?.canManageTeam && !(monthData?.mine || []).includes(gap.dataset.gapStylist)) {
-      toast('You can only book on your own calendar.'); return;
-    }
     openBooking(null, { date: gap.dataset.gapDate, minutes: Number(gap.dataset.gapMin), stylist: gap.dataset.gapStylist || undefined });
     return;
   }
@@ -13716,7 +13679,7 @@ async function loadWeek(start, { quiet = false } = {}) {
   const end = addDays(start, 6);
   const months = [...new Set([monthOf(start), monthOf(end)])];
   try {
-    const got = (await Promise.all(months.map((m) => api(`/api/staff/diary?month=${encodeURIComponent(m)}${seeQs()}`))));
+    const got = (await Promise.all(months.map((m) => api(`/api/staff/diary?month=${encodeURIComponent(m)}`))));
     if (seq !== weekSeq) return;
     paintSee(got[0]);
     for (let i = 0; i < got.length; i++) got[i] = seeFilter(got[i], seeCal);
@@ -13830,7 +13793,6 @@ function renderWeek(d) {
     byDate.get(a.date).push(a);
   }
   const chip = (a) => {
-    if (a.busyOnly) return busyChip(a, { cls: 'wk-ev', time: `<i>${cardTime(salonMinutes(a.startsAt), a.durationMin)}</i>` });
     const off = a.status === 'cancelled';
     const mv = canMove(a) ? ' cal-mv' : '';
     const title = `${a.time} · ${a.guestName} · ${a.service} with ${a.stylist}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
@@ -13840,14 +13802,13 @@ function renderWeek(d) {
   // A part of a color (2026-11-09): its own times, and Start or Finish
   // beside the service. Only the Start drags, so a visit moves by its head.
   const partChip = (a, p) => {
-    if (a.busyOnly) return busyChip(a, { cls: 'wk-ev', time: `<i>${cardTime(p.s, p.e - p.s)}</i>`, s: p.s, e: p.e });
     const title = `${exactClock(p.s)} to ${exactClock(p.e)} · ${a.guestName} · ${a.service} (${PART_LABEL[p.kind]}) with ${a.stylist}`;
     const mv = p.kind === 'start' && canMove(a) ? ' cal-mv' : '';
     return `<button class="cal-ev wk-ev wk-part ${p.kind}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
               title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${cardTime(p.s, p.e - p.s)}</i><b>${p.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)} · ${PART_LABEL[p.kind]}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span></button>`;
   };
   const procRow = (a, p) => `<div class="wk-proc" title="${esc(procSays(a, p))}">
-      <span>Processing · ${esc(exactClock(p.s))} - ${esc(exactClock(p.e))}</span><small>${a.busyOnly ? 'Stylist free' : `${esc(a.guestName.split(' ')[0])}'s color · stylist free`}</small></div>`;
+      <span>Processing · ${esc(exactClock(p.s))} - ${esc(exactClock(p.e))}</span><small>${esc(a.guestName.split(' ')[0])}'s color · stylist free</small></div>`;
   const days = Array.from({ length: 7 }, (_, i) => addDays(d.start, i));
   if (!WK_LIST.matches) { renderWeekGrid(d, days, byDate); return; }
   $('calendar').innerHTML = `<div class="cal wk"><div class="wk-grid">${days.map((iso) => {
@@ -13925,10 +13886,6 @@ function renderWeekGrid(d, days, byDate) {
     const h = Math.max(22, (len / 60) * WK_HOUR - 5);
     const title = `${exactClock(s0)} to ${exactClock(s0 + len)} · ${a.guestName} · ${a.service}${part ? ` (${PART_LABEL[part.kind]})` : ''}${a.stylist ? ` with ${a.stylist}` : ''}${off ? ' (cancelled)' : ''}${a.awaitingCard ? ' · Awaiting card' : ''}`;
     const pos = `top:${px(s0) + 1}px;height:${h}px;left:calc(${(lane / lanes) * 100}% + 3px);width:calc(${100 / lanes}% - 6px)`;
-    if (a.busyOnly) return busyChip(a, {
-      cls: `wk-ev wkt-ev${h < 44 ? ' short' : ''}`, style: pos, s: s0, e: s0 + len,
-      time: `<i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i>`,
-    });
     const late = (!part || part.kind === 'start') && mayBeNoShow(a, Date.now(), noShowAfterOf(d));
     return `<button class="cal-ev wk-ev wkt-ev${off ? ' off' : ''}${late ? ' late' : ''}${a.awaitingCard ? ' held' : ''}${h < 44 ? ' short' : ''}${part ? ` wk-part ${part.kind}` : ''}${mv}" data-ref="${esc(a.ref)}" data-date="${esc(a.date)}"
       style="${pos}" title="${esc(title + (mv ? ' · Drag to another day to move' : ''))}"><i>${esc(shortClock(s0))}${h < 44 ? '' : ` - ${esc(shortClock(s0 + len))}`}</i><b>${part?.kind === 'finish' ? '<em>Finish</em> ' : ''}${esc(a.guestName)}</b><span>${esc(a.service)}${part ? ` · ${PART_LABEL[part.kind]}` : ''}${a.stylist ? ` · ${esc(a.stylist)}` : ''}</span>${a.awaitingCard && h >= 44 ? '<span class="aw">Awaiting card</span>' : ''}</button>`;
@@ -14185,8 +14142,9 @@ function fillStylistFilter() {
   const box = $('contactStylist');
   const list = contactStylists.filter((t) => !t.left);
   if (contactStylist && !list.some((t) => t.slug === contactStylist)) contactStylist = '';
-  // The owner's only (2026-11-03): anyone else sees only their own clients.
-  box.classList.toggle('hidden', !list.length || !me?.user?.canManageTeam);
+  // Whoever sees every book (the owner, the salon's device): anyone else
+  // sees only their own clients.
+  box.classList.toggle('hidden', !list.length || !me?.user?.seesAll);
   box.innerHTML = '<span class="clabel" id="contactStylistLbl">Choose your stylist</span><div class="cst-row">'
     + `<button type="button" data-member="" aria-pressed="${contactStylist === ''}">All</button>`
     + list.map((t) => `<button type="button" data-member="${esc(t.slug)}" title="${esc(t.name)}"
@@ -17056,7 +17014,7 @@ function openKaren() {
  */
 let kLastHello = '';
 function kHello() {
-  const first = String(me?.user?.name || '').trim().split(/\s+/)[0];
+  const first = String(me?.user?.device ? '' : me?.user?.name || '').trim().split(/\s+/)[0];
   const you = first ? `, ${first}` : '';
   const { hour, weekday } = salonClock();
   const part = partOfDay(hour);
@@ -18711,7 +18669,7 @@ function paintMemberClock(m, self) {
   const wrap = $('memberClockWrap');
   // Never the agency's own login, which is not on the team.
   const show = Boolean(me?.user?.canManageTeam && m && m.id && m.id !== 'me' && !m.noLogin && m.status !== 'pending'
-    && !(self && me?.user?.agency));
+    && m.role !== 'device' && !(self && me?.user?.agency));
   memberClockFor = show ? { id: m.id, self, on: m.timeClock === true } : null;
   wrap.hidden = !show;
   if (!show) return;
@@ -19462,6 +19420,10 @@ async function openMember(who) {
   setMemberNs(m && !m.noLogin ? (m.stylistSlug || null) : null, self);
   paintAlsoStylist(m, self);
   paintMemberClock(m, self);
+  // The salon's device is nobody: no phone, tools, services or hours to show.
+  const device = m?.role === 'device';
+  for (const id of ['memberToolsHead', 'memberToolsList', 'memberWork']) $(id).classList.toggle('hidden', device);
+  if (device) $('memberPhoneRow').classList.add('hidden');
 
   // Who may change what. Nobody changes their own role, which is how a salon
   // ends up with no owner; an owner's details are an owner's to change.
@@ -19471,7 +19433,8 @@ async function openMember(who) {
   // told an owner sets it.
   const roleNote = self
     ? (m?.role === 'owner' ? 'Nobody can change their own role, so a salon always keeps an owner.' : 'Your role is set by an owner.')
-    : viewOnly ? 'Only the salon’s admin can change a colleague’s details.' : '';
+    : viewOnly ? 'Only the salon’s admin can change a colleague’s details.'
+      : device ? 'Opens every stylist’s book and every client, but not settings, the team, pay, refunds or reports.' : '';
   $('memberRoleNote').textContent = roleNote;
   $('memberRoleNote').classList.toggle('hidden', !roleNote);
   for (const k of ['name', 'username', 'email', 'phone']) f.elements[k].disabled = Boolean(viewOnly);
@@ -19532,7 +19495,7 @@ async function openMember(who) {
   const resendable = Boolean(m && !self && admin && !m.noLogin && (m.invited || m.onboarding));
   $('memberResend').classList.toggle('hidden', !resendable);
   $('memberResend').title = !resendable ? ''
-    : m.invited ? 'Karen emails and texts them a friendly reminder with a fresh link. The old link stops working.'
+    : m.invited ? `Karen ${m.role === 'device' ? 'emails' : 'emails and texts them'} a friendly reminder with a fresh link. The old link stops working.`
       : 'Karen emails and texts them a friendly reminder to sign in and finish setting up.';
   openDialog($('memberDlg'));
 }
@@ -19990,7 +19953,9 @@ function showInviteLink(name, invite, role = '') {
   const reached = Boolean(invite.emailed || invite.texted);
   $('inviteTitle').innerHTML = stage === 'finish' ? `Reminder sent to <span id="inviteWho">${esc(name)}</span>`
     : stage === 'invite' ? `Invitation resent to <span id="inviteWho">${esc(name)}</span>`
-      : `<span id="inviteWho">${esc(name)}</span> has been invited`;
+      : role === 'device' ? `<span id="inviteWho">${esc(name)}</span> is ready to set up`
+        : `<span id="inviteWho">${esc(name)}</span> has been invited`;
+  const device = role === 'device';
   const item = (state, icon, title, text) => `<li class="${state}"><span class="invdone-ic">${ic(icon)}</span>
       <span><b>${esc(title)}</b><small>${esc(text)}</small></span>
       <span class="invdone-st">${state === 'ok' ? ic('check') : state === 'bad' ? ic('x') : ''}</span></li>`;
@@ -20007,14 +19972,17 @@ function showInviteLink(name, invite, role = '') {
         : invite.textFailed ? item('bad', 'message', `${textName} not delivered`, 'The text provider refused it.')
           : item('off', 'message', textName, 'Not sent: texting is not connected yet.');
   const step = setupStepName(invite.step);
-  const setup = stage === 'finish'
+  const setup = device ? item(reached ? 'ok' : 'off', 'user-check', 'Open the link on the salon’s device',
+    `Choose a password there and it opens every stylist’s book.${stage === 'invite' ? ' Any earlier link no longer works.' : ''}`)
+    : stage === 'finish'
     ? item(reached ? 'ok' : 'off', 'user-check', 'Picks up where they left off',
       `They have chosen a password. Once they sign in, Karen takes them back to ${step || 'their next step'}.`)
     : item(reached ? 'ok' : 'off', 'user-check', 'Account setup with Karen',
       `Karen helps ${first} choose a password, then their photo, ${role === 'stylist' ? 'services, prices, hours ' : 'mobile '}and calendar.`
       + (stage === 'invite' ? ' Any earlier link no longer works.' : ''));
-  $('inviteSteps').innerHTML = mail + sms + setup;
-  $('inviteSent').textContent = !reached
+  $('inviteSteps').innerHTML = mail + (device ? '' : sms) + setup;
+  $('inviteSent').textContent = device ? (reached ? 'The link went to the device’s own email address.' : 'The email did not go out, so open this link on the salon’s device.')
+    : !reached
     ? (stage === 'finish' ? `Karen could not reach ${first}, so tell them to sign in at this address.`
       : `Karen could not reach ${first}, so send them this link yourself.`)
     : stage === 'finish' ? `Karen has sent ${first} a friendly reminder to finish setting up their account.`
@@ -20039,8 +20007,8 @@ function showInviteLink(name, invite, role = '') {
   $('inviteKaren').classList.toggle('still', still);
   $('inviteSay').textContent = '';
   openDialog($('inviteDlg'));
-  inviteKarenSay(!reached ? 'I couldn’t reach them, so here’s what to send.'
-    : reminder ? 'I’ll give them a friendly nudge!' : 'I’ll take it from here!');
+  inviteKarenSay(!reached && !device ? 'I couldn’t reach them, so here’s what to send.'
+    : device ? 'Just choose a password on it!' : reminder ? 'I’ll give them a friendly nudge!' : 'I’ll take it from here!');
 }
 $('inviteDlg').addEventListener('close', () => {
   inviteTyping++;
@@ -20069,6 +20037,12 @@ function invitePay({ role, type, pct, rent, start }) {
 function paintInvitePay() {
   const el = $('invNewForm').elements;
   $('invPay').hidden = el.role.value !== 'stylist' || !me?.salon?.checkout;
+  // The salon's device has no mobile and no pay; only its name and email.
+  const device = el.role.value === 'device';
+  $('invPhoneRow').classList.toggle('hidden', device);
+  $('invDeviceNote').hidden = !device;
+  $('invSub').textContent = device ? 'Karen emails the link that sets it up.' : 'Karen emails and texts them a link to set up their own account.';
+  el.name.placeholder = device ? 'For example: Salon Front Desk' : 'Full name';
   for (const x of $('invPay').querySelectorAll('[data-inv]')) x.hidden = x.dataset.inv !== el.payType.value;
 }
 $('invNewForm').elements.role.addEventListener('change', paintInvitePay);
@@ -20094,14 +20068,15 @@ $('invNewForm').onsubmit = async (e) => {
   const el = f.elements;
   for (const x of f.querySelectorAll('[aria-invalid]')) x.removeAttribute('aria-invalid');
   const name = el.name.value.trim();
-  const phone = usPhone(el.phone.value);
+  const device = el.role.value === 'device';
+  const phone = device ? '' : usPhone(el.phone.value);
   const email = el.email.value.trim();
   const bad = (input, msg) => { input.setAttribute('aria-invalid', 'true'); note($('invNewNote'), msg); input.focus(); };
-  if (!name) return bad(el.name, 'Add their name.');
+  if (!name) return bad(el.name, device ? 'Give the device a name.' : 'Add their name.');
   // The welcome text goes to this number, and Karen knows a stylist's texts
   // by it, so it is asked of everybody invited.
-  if (phone.replace(/\D/g, '').length < 10) return bad(el.phone, 'Add their mobile number, with the area code. Karen texts them the welcome there.');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return bad(el.email, 'Add their email address. Karen emails them the welcome there.');
+  if (!device && phone.replace(/\D/g, '').length < 10) return bad(el.phone, 'Add their mobile number, with the area code. Karen texts them the welcome there.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return bad(el.email, device ? 'Add the device’s own email address. The link to choose its password goes there.' : 'Add their email address. Karen emails them the welcome there.');
   const how = invitePay({ role: el.role.value, type: $('invPay').hidden ? 'later' : el.payType.value, pct: el.payPct.value, rent: el.payRent.value, start: el.payStart.value });
   if (how.error) return bad(el[how.field], how.error);
   const btn = $('invNewSend');
@@ -20110,7 +20085,7 @@ $('invNewForm').onsubmit = async (e) => {
   try {
     const made = await api('/api/staff/team', {
       method: 'POST',
-      body: JSON.stringify({ action: 'create', name, phone, email, role: el.role.value, avatar: charAvatar(name), ...(how.pay ? { pay: how.pay } : {}) }),
+      body: JSON.stringify({ action: 'create', name, phone, email, role: el.role.value, avatar: device ? OB_AVATAR : charAvatar(name), ...(how.pay ? { pay: how.pay } : {}) }),
     });
     closeDialog($('invNewDlg'));
     const role = el.role.value;
@@ -20292,9 +20267,9 @@ function memberRow(m, self) {
         ? '<span class="chip warn" title="Their invite link ran out before they used it. Open them and press Resend Invitation for a fresh one.">Invite expired</span>'
         : '<span class="chip invited" title="Their invite has not been used yet.">Invited</span>')
         : m.onboarding ? `<span class="chip setting-up" title="${esc(`They chose a password and are still setting up their account${setupStepName(m.onboardingStep) ? `, on ${setupStepName(m.onboardingStep)}` : ''}. The app opens for them once they finish.`)}">Setting up</span>` : ''}</span>
-      <span class="tm-phone">${m.phone ? esc(usPhone(m.phone)) : m.role === 'stylist' && !m.noLogin
+      <span class="tm-phone">${m.role === 'device' ? '<span class="muted">Every stylist’s book, for the desk</span>' : m.phone ? esc(usPhone(m.phone)) : m.role === 'stylist' && !m.noLogin
         ? '<span class="warn-text">Mobile number needed</span>' : '<span class="muted">No phone number</span>'}</span></span>
-    <span class="tm-badges">${cal}</span>
+    <span class="tm-badges">${m.role === 'device' ? '' : cal}</span>
   </button>`;
 }
 
@@ -20538,6 +20513,7 @@ function showSetting(name) {
   // The Salon tab is part of Salon Settings now (Luis's final review,
   // 2026-12-10): an old link to it, or anything unknown, opens there.
   if (!SET_TABS.includes(name)) name = 'me';
+  if (me?.user?.device) name = 'me';
   // The salon's profile is the owner's: typed or bookmarked, it opens My
   // Settings for anyone else (2026-11-04; every tab but My Settings did,
   // from 2026-11-03).
@@ -21817,7 +21793,7 @@ async function showInvite(token) {
     return;
   }
 
-  $('inviteLede').textContent = `You have been invited to the team at ${who.salon}. `
+  $('inviteLede').textContent = (who.device ? `This sets up the salon device login at ${who.salon}. ` : `You have been invited to the team at ${who.salon}. `)
     + `Choose a password for ${who.email}. Only you will know it.`;
   $('pwRule').textContent = `At least ${who.minPasswordLength} characters.`;
   const pwInput = $('inviteForm').querySelector('input[name=password]');
@@ -21832,13 +21808,14 @@ async function showInvite(token) {
   const kv = $('pwKarenVid');
   if (!still) { kv.poster = KAREN_PIC; kv.src = KAREN_WAVE; kv.play().catch(() => {}); }
   const say = (t) => { $('pwKarenSay').textContent = t; };
-  say(`Hi${first ? ` ${first}` : ''}! I'm Karen, the assistant at ${who.salon}. Welcome! First, choose a password. Then I'll help you set up your profile.`);
+  say(who.device ? `Hi! I'm Karen, the assistant at ${who.salon}. Choose a password and this device opens every stylist's book.`
+    : `Hi${first ? ` ${first}` : ''}! I'm Karen, the assistant at ${who.salon}. Welcome! First, choose a password. Then I'll help you set up your profile.`);
   pwInput.addEventListener('input', () => {
     const n = pwInput.value.length;
     if (!n) return;
     say(n < who.minPasswordLength
       ? `Keep going: ${who.minPasswordLength - n} more character${who.minPasswordLength - n === 1 ? '' : 's'}.`
-      : 'That works! Tap Set password and continue, and I\'ll show you the next step.');
+      : who.device ? 'That works! Tap Set password and continue.' : 'That works! Tap Set password and continue, and I\'ll show you the next step.');
   });
 
   $('inviteForm').onsubmit = async (e) => {
@@ -22782,6 +22759,7 @@ async function start(landing) {
   // anyone else's save).
   $('setSeg').classList.remove('hidden');
   document.body.classList.toggle('not-owner', !me.user.canManageTeam);
+  document.body.classList.toggle('device', Boolean(me.user.device));
   $('pendingBadge').textContent = me.pendingApprovals ?? 0;
   $('pendingBadge').classList.toggle('hidden', !me.pendingApprovals);
 

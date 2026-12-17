@@ -39,7 +39,7 @@
  */
 import { DateTime } from 'luxon';
 
-import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, isSalonDevice, requireStaff } from '../../_lib/auth.js';
 import { query } from '../../_lib/db.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import {
@@ -54,6 +54,12 @@ import { tenantForUser } from '../../_lib/tenant.js';
 import { firstVisitSql, visitNameSql } from '../../_lib/visit.js';
 
 const UPCOMING = 6;
+
+/**
+ * What Home leaves out on the salon's device (2026-12-16): what the salon
+ * earned and how the stylists compare. Reports are the owner's.
+ */
+const NOT_ON_DEVICE = ['value', 'stylists'];
 
 // Text, not the enum: an appointment_status without the 002 values would
 // otherwise fail the whole page over one comparison.
@@ -357,12 +363,15 @@ export default handler({
     ]);
 
     const t = today.rows[0];
+    const device = isSalonDevice(user);
+    const shown = device ? dash.layout.filter((w) => !NOT_ON_DEVICE.includes(w.id)) : dash.layout;
+    const series = device ? Object.fromEntries(Object.entries(dash.charts).filter(([k]) => !NOT_ON_DEVICE.includes(k))) : dash.charts;
     return json(res, 200, {
       timezone: zone,
       clients30: clients.rows[0].n,
       newClients30: clients.rows[0].fresh,
       appts30: appts30.rows[0].n,
-      today: { count: t.n, value: Number(t.cents) / 100, unpriced: t.unpriced },
+      today: { count: t.n, ...(device ? {} : { value: Number(t.cents) / 100, unpriced: t.unpriced }) },
       noShowAfterMin: afterMin,
       noShows: noShows.rows.map((r) => ({
         ref: r.ref,
@@ -392,8 +401,8 @@ export default handler({
       }),
       past: past.rows[0].n,
       newBookings: booked,
-      layout: dash.layout,
-      charts: dash.charts,
+      layout: shown,
+      charts: series,
       widgets: WIDGETS,
       // For Reset in the editor, which puts this back without saving.
       defaultLayout: DEFAULT_LAYOUT,

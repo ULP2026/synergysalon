@@ -30,7 +30,7 @@
  */
 import { DateTime } from 'luxon';
 
-import { assertSameOrigin, canManageTeam, isAgency, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, isAgency, isSalonDevice, requireStaff } from '../../_lib/auth.js';
 import { UNIQUE_VIOLATION, query, transaction } from '../../_lib/db.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { HttpError, handler, json, readJson, requireString } from '../../_lib/http.js';
@@ -57,9 +57,9 @@ function shape(r, zone) {
   };
 }
 
-/** Whether this login uses the clock: marked by the owner, never the agency's. */
+/** Whether this login uses the clock: marked by the owner, never the agency's or the salon device's. */
 async function clockOn(user) {
-  if (isAgency(user)) return false;
+  if (isAgency(user) || isSalonDevice(user)) return false;
   const { rows } = await query(
     "SELECT coalesce((to_jsonb(u) ->> 'time_clock')::boolean, false) AS on FROM staff_users u WHERE id = $1::uuid",
     [user.id]);
@@ -153,13 +153,13 @@ async function teamWeek(tenant, url) {
     });
   }
   // The current team: who can be given a missed entry, and who uses the
-  // clock with nothing yet this week. Never the agency's login.
+  // clock with nothing yet this week. Never the agency's login, or the salon device's.
   const { rows: members } = await query(
-    `SELECT id, name, coalesce((to_jsonb(u) ->> 'time_clock')::boolean, false) AS time_clock, email
+    `SELECT id, name, coalesce((to_jsonb(u) ->> 'time_clock')::boolean, false) AS time_clock, email, role
        FROM staff_users u
       WHERE tenant_id = $1::uuid AND active AND status = 'active'
       ORDER BY name`, [tenant.id]);
-  const team = members.filter((m) => !isAgency(m)).map((m) => ({ id: m.id, name: m.name, timeClock: m.time_clock }));
+  const team = members.filter((m) => !isAgency(m) && !isSalonDevice(m)).map((m) => ({ id: m.id, name: m.name, timeClock: m.time_clock }));
 
   const people = new Map();
   const person = (id, name, onTeam, timeClock) => {
@@ -312,9 +312,9 @@ export default handler({
 
       if (!UUID.test(String(body.staffUserId || ''))) throw new HttpError(400, 'Whose hours are these?');
       const { rows: [who] } = await client.query(
-        "SELECT id, name, email FROM staff_users WHERE id = $1::uuid AND tenant_id = $2::uuid AND active AND status = 'active'",
+        "SELECT id, name, email, role FROM staff_users WHERE id = $1::uuid AND tenant_id = $2::uuid AND active AND status = 'active'",
         [body.staffUserId, tenant.id]);
-      if (!who || isAgency(who)) throw new HttpError(400, 'Missed entries can be added only for people on the team.');
+      if (!who || isAgency(who) || isSalonDevice(who)) throw new HttpError(400, 'Missed entries can be added only for people on the team.');
       const { reason, start, end } = readTimes(body, zone, { mayStayOpen: false });
       await assertNoOverlap(client, who.id, start, end, null);
       const { rows: [row] } = await client.query(

@@ -2347,20 +2347,46 @@ Where it lives in the console (Task 12):
   **Whose calendar** (RJ, 2026-12-15): a dropdown on Appt. Book right after
   the calendar button (`#seeSel`, `seeCal`, `paintSee`, `seeFilter`): Mine
   (the default on every load, not remembered), each stylist, Everyone's
-  (My calendar and All stylists until Sydaria's note that day); hidden with fewer than two calendars. The owner's answer is
-  unchanged and only filtered (Dina: her own, or Dina and Sydaria). Anyone
-  else asks `GET /api/staff/diary?...&see=all` and gets the other chairs as
-  **busy times only** (RJ's choice): `mask` in diary.js sends when and how
-  long, the breaks, status `busy` and "Booked", no client, phone, service,
-  notes, price or ref; their cancelled visits not at all; their blocks with
-  no reason (`busyOnly`); their hours, lunch and Google column (titles
-  "Busy", no account) as a colleague's. The day's count stays their own.
-  In Month and Week another chair's time is a plain block too (`busyChip`;
-  its processing names nobody, `procSays`).
-  `mine` and `calendars` come with every diary answer. Nothing on another
-  chair can be opened, dragged or booked into (`data-other`, the Week
-  view's open time too), and the server's own-chair rules are unchanged.
-  `tests/diary-see-all.integration.test.js`, `tests/diary-see-all-ui.test.js`.
+  (My calendar and All stylists until Sydaria's note that day); hidden with
+  fewer than two calendars. It only filters what the server sent.
+  **A stylist sees only their own book** (Luis, 2026-12-16, ClickUp
+  1k58pwrkan6). For a day the dropdown gave every stylist the others' busy
+  times (`see=all`, `mask`); that is gone, the server ignores the request
+  (`mine` and `calendars` name only their own chair, and so do the grace
+  periods), and the dropdown stays hidden for them. The same for a client
+  who visits two stylists: Next appt (ticket and card; `ticketFor` takes the
+  viewer), the Clients list's visits, next, last and stylist, the profile's
+  emails, one email by its address, and Karen's look-ups count only the
+  viewer's chair. What is about a visit without saying which (automatic
+  texts, `visit_%` changes, the last visit kept on the client) is left out
+  only when another chair sees that client too (`seenElsewhereSql`,
+  scope.js). New client or Returning still counts every visit.
+  **The salon device's login** (Luis, 2026-12-16, same card) is the role
+  `device`, "Salon device" (migration 079, also in ensure-schema), given by
+  the owner or an admin in Add Team Member with a name and the device's own
+  email address, no phone. `seesAllBooks` (scope.js) is the owner's logins
+  plus it, and `chairOf` answers null for it, so it works every stylist's
+  book and every client. `seesAll` and `canManageTeam` stay false: those
+  gate settings, the team, pay, refunds and reports, so **a new endpoint that
+  shows money or settings must ask `seesAll`, never a null chair**, and what
+  only a person has (payroll, their calendar, their profile, import, Karen's
+  calls) calls `notOnDevice` (403 `SALON_DEVICE`). It is nobody: no setup,
+  never a chair (`syncStylist`; a stylist with visits to come cannot become
+  one), never matched to a chair by first name (`chairLoginSql`), no clock,
+  no pay, no phone (Karen answers the team's texts by number). In the console
+  it has one Settings page, no Import or Select, "Choose your stylist", and
+  Home without value or stylists. Dina's Owner login and the agency's keep
+  seeing everyone's. Stylists see only their own with every device, the
+  salon's own included, when they sign in as themselves.
+  **The private calendar link** (`api/calendar.js`) follows the same rule
+  since that day: it gave the whole salon's day to any login with no active
+  chair, a stylist whose services were switched off included. Only an owner
+  or admin with no chair of their own gets the salon's now; anybody else
+  their own chair, and nothing with none.
+  `tests/diary-see-all.integration.test.js`, `tests/diary-see-all-ui.test.js`,
+  `tests/stylist-own-book.integration.test.js`,
+  `tests/salon-device.integration.test.js`, `tests/salon-device-ui.test.js`,
+  `tests/calendar-feed-own.integration.test.js`.
   `tests/onboarding-access.integration.test.js` drives the real endpoints.
 - **A plain face in setup** (asked for 2026-12-09, RJ). Setup shows and
   saves `assets/avatars/person.png` (`OB_AVATAR`, `obPic`), a plain

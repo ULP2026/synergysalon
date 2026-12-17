@@ -104,10 +104,11 @@ export async function currentUser(req) {
 /**
  * Whether this person still has their account to complete before the app
  * opens (asked for 2026-11-03). Somebody added to the team starts here; the
- * owner and admins never do, since they set everybody else up.
+ * owner and admins never do, since they set everybody else up, and neither
+ * does the salon's device, which is nobody's account.
  */
 export function needsOnboarding(user) {
-  return Boolean(user?.onboarding) && !canManageTeam(user);
+  return Boolean(user?.onboarding) && !canManageTeam(user) && !isSalonDevice(user);
 }
 
 /**
@@ -167,6 +168,26 @@ export function isAgency(user) {
 export function notAgencySql(alias) {
   const list = TEAM_ADMIN_EMAILS.map((e) => `'${String(e).replace(/'/g, "''")}'`).join(', ');
   return list ? `lower(trim(${alias}.email)) NOT IN (${list})` : 'true';
+}
+
+/**
+ * The salon device's own login (Luis, 2026-12-16): the one at the desk, role
+ * "Salon device". It works every stylist's book and every client's record
+ * (seesAllBooks in scope.js), which no stylist's own login does, and nothing
+ * else of the salon's: canManageTeam is false for it, so settings, the team,
+ * pay, refunds and reports stay the owner's. Nobody's account, so it has no
+ * setup, no chair, no calendar, no pay and no hours, and its own email and
+ * password are changed by the owner: whoever is holding the device must not
+ * be able to lock the salon out of it.
+ */
+export const DEVICE_ROLE = 'device';
+export function isSalonDevice(user) {
+  return user?.role === DEVICE_ROLE && !isAgency(user);
+}
+
+/** Refuse what is not for the salon's device. */
+export function notOnDevice(user) {
+  if (isSalonDevice(user)) throw new HttpError(403, 'That is not available on the salon device. Sign in with your own login.', 'SALON_DEVICE');
 }
 
 /** requireStaff, and then canManageTeam. */

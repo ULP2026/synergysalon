@@ -62,10 +62,13 @@ export function onlineHidden(tenant) {
  * to. Without this her Google busy time never reached her chair, her
  * bookings were never copied to her Google Calendar, her column on Appt.
  * Book could not book with her, and her chair's visits were left off it.
+ * Never the salon device's login by its name (2026-12-16): "Dina's iPad" is
+ * not Dina.
  */
 export const chairLoginSql = (s = 's', u = 'u') => `(${u}.id = ${s}.staff_user_id OR (
       ${s}.staff_user_id IS NULL AND ${s}.active AND (to_jsonb(${s}) ->> 'removed_at') IS NULL
       AND ${u}.tenant_id = ${s}.tenant_id AND ${u}.status = 'active'
+      AND ${u}.role::text <> 'device'
       AND lower(split_part(btrim(${u}.name), ' ', 1)) = lower(split_part(btrim(${s}.name), ' ', 1))
       AND NOT EXISTS (SELECT 1 FROM stylists x WHERE x.staff_user_id = ${u}.id AND x.active)
       AND NOT EXISTS (SELECT 1 FROM stylists y WHERE y.tenant_id = ${s}.tenant_id AND y.id <> ${s}.id

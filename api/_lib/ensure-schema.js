@@ -39,6 +39,8 @@ const STATEMENTS = [
   "ALTER TYPE staff_role ADD VALUE IF NOT EXISTS 'stylist'",
   // 021: Admin as a role, the owner's rights over the team without the title.
   "ALTER TYPE staff_role ADD VALUE IF NOT EXISTS 'admin'",
+  // 079: the salon device's own login (auth.js, isSalonDevice).
+  "ALTER TYPE staff_role ADD VALUE IF NOT EXISTS 'device'",
   // 017: the inbox guests' replies go to, set in Team Settings.
   'ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reply_to text',
   // 018: a Google Calendar by its private iCal address (google-ics.js).

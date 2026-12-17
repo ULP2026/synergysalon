@@ -14,7 +14,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-import { canManageTeam, currentUser } from '../_lib/auth.js';
+import { canManageTeam, currentUser, isSalonDevice } from '../_lib/auth.js';
 import { query } from '../_lib/db.js';
 import { checkCalendarAccount, consentUrl, exchangeCode, googleConfigured, SALON_CALENDAR_SCOPE, salonCalendarFor } from '../_lib/google.js';
 import { canStoreSecrets, encryptSecret } from '../_lib/secrets.js';
@@ -88,6 +88,7 @@ export default async function handler(req, res) {
   if (url.searchParams.get('start')) {
     const user = await currentUser(req);
     if (!user) return closePage(res, false, 'Please sign in again and retry.');
+    if (isSalonDevice(user)) return closePage(res, false, 'The salon device has no calendar of its own. Connect from your own login.');
     // Connecting for somebody else: the owner (or the support login) adding a stylist who
     // is standing beside them, signing in to their own Google account on the
     // salon's computer. Only within the same salon, and only for an admin,

@@ -45,7 +45,7 @@
  *   POST {action: 'staff-pay', staffId, amountCents, note, requestId}
  *   POST {action: 'staff-pay-undo', entryId}   (the owner and admins)
  */
-import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, notOnDevice, requireStaff } from '../../_lib/auth.js';
 import { query, transaction } from '../../_lib/db.js';
 import { approveRefusal, decidingChairIds } from '../../_lib/fees.js';
 import { HttpError, handler, json, readJson } from '../../_lib/http.js';
@@ -268,6 +268,7 @@ async function settleStuck(user) {
 export default handler({
   async GET(req, res) {
     const user = await requireStaff(req);
+    notOnDevice(user);
     await settleStuck(user);
     if (ticketCheckoutOn()) await catchUpChairs(user);
     const { acct } = await storedAccount(user);
@@ -294,6 +295,7 @@ export default handler({
   async POST(req, res) {
     assertSameOrigin(req);
     const user = await requireStaff(req);
+    notOnDevice(user);
     const tenant = await tenantForUser(user);
     const body = await readJson(req);
     const action = String(body.action || '');

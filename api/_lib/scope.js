@@ -12,22 +12,31 @@
  * here, on the server: the console hides what it cannot show, but hiding a
  * screen never kept anybody out of the API.
  */
-import { canManageTeam } from './auth.js';
+import { canManageTeam, isSalonDevice } from './auth.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 
-/** Whether this person sees the whole salon. */
+/** Whether this person sees the whole salon, its money and settings included. */
 export function seesAll(user) {
   return canManageTeam(user);
 }
 
 /**
+ * Whether this login sees every stylist's appointments and clients: the
+ * owner's, and the salon device's (Luis, 2026-12-16). For the book and the
+ * clients only. Money, settings, refunds and reports ask seesAll.
+ */
+export function seesAllBooks(user) {
+  return seesAll(user) || isSalonDevice(user);
+}
+
+/**
  * The person's own chair: the stylist rows linked to their login, as ids and
- * slugs. null means everyone (the owner). An empty list means nobody: a team
+ * slugs. null means everyone (the owner, the salon's device). An empty list means nobody: a team
  * member with no chair sees no appointments at all.
  */
 export async function chairOf(user, db = null) {
-  if (seesAll(user)) return null;
+  if (seesAllBooks(user)) return null;
   const q = db ? db.query.bind(db) : query;
   const { rows } = await q(
     'SELECT id, slug FROM stylists WHERE staff_user_id = $1::uuid AND tenant_id = $2::uuid',
@@ -55,6 +64,20 @@ export function clientInChairSql(alias, idsParam, userParam) {
            OR ${alias}.created_by = ${userParam}::uuid
            OR EXISTS (SELECT 1 FROM appointments sca
                        WHERE sca.contact_id = ${alias}.id AND sca.stylist_id = ANY(${idsParam}::uuid[])))`;
+}
+
+/**
+ * SQL for "this client has a visit in somebody else's chair" (2026-12-16).
+ * Some of a client's record is about a visit without saying which: an
+ * automatic text, a price change on their Admin activity, the last visit
+ * kept on the client. For a client only this chair sees, all of it is
+ * theirs; for a shared one it cannot be told apart, so it is left out.
+ * False for everyone's (a NULL chair).
+ */
+export function seenElsewhereSql(contactId, idsParam) {
+  return `(${idsParam}::uuid[] IS NOT NULL
+           AND EXISTS (SELECT 1 FROM appointments sce
+                        WHERE sce.contact_id = ${contactId} AND sce.stylist_id <> ALL(${idsParam}::uuid[])))`;
 }
 
 /** Throws a 404 (not a 403: it does not say the client exists) unless the client is in their book. */

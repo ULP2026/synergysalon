@@ -12,7 +12,7 @@
  * Nothing here talks to Stripe, and nothing here is asked unless
  * TICKET_CHECKOUT is on or a payment made under it changes later.
  */
-import { isAgency } from './auth.js';
+import { isAgency, isSalonDevice } from './auth.js';
 import { query, transaction } from './db.js';
 import { UUID, decidingChairIds } from './fees.js';
 import { HttpError } from './http.js';
@@ -287,7 +287,7 @@ export async function addStaffPay(tenant, user, { staffId, amountCents, note, re
     const { rows: [who] } = await c.query(
       "SELECT id, tenant_id, name, email, role FROM staff_users WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = 'active' FOR UPDATE",
       [staffId, tenant.id]);
-    if (!who || isAgency(who)) throw new HttpError(404, 'No such team member.');
+    if (!who || isAgency(who) || isSalonDevice(who)) throw new HttpError(404, 'No such team member.');
     const { rows: chairs } = await c.query(
       'SELECT 1 FROM stylists WHERE active AND id = ANY($1::uuid[])', [await decidingChairIds(c, who)]);
     if (chairs.length) {
@@ -336,7 +336,7 @@ export async function staffPay(tenant) {
     [tenant.id]);
   const out = [];
   for (const p of people) {
-    if (isAgency(p)) continue;
+    if (isAgency(p) || isSalonDevice(p)) continue;
     const b = await ledgerBalance(p);
     out.push({ id: p.id, name: p.name, role: p.role, balanceCents: b.availableCents });
   }

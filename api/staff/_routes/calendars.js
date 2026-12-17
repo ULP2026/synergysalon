@@ -14,7 +14,7 @@
  */
 import { DateTime } from 'luxon';
 
-import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, notOnDevice, requireStaff } from '../../_lib/auth.js';
 import { query } from '../../_lib/db.js';
 import { HttpError, handler, json, readJson, requireString } from '../../_lib/http.js';
 import { busyBetween, disconnectGoogle, googleConfigured } from '../../_lib/google.js';
@@ -64,7 +64,12 @@ function providerFrom(agent) {
   return a ? 'other' : null;
 }
 
-async function mine(userId) {
+/**
+ * What the private link holds, as api/calendar.js answers it: the whole
+ * salon's only for the owner and admins with no chair of their own.
+ */
+async function mine(user) {
+  const all = canManageTeam(user);
   const { rows } = await query(
     `SELECT u.calendar_token, u.name,
             u.calendar_last_fetch, u.calendar_fetches, u.calendar_last_agent,
@@ -76,17 +81,18 @@ async function mine(userId) {
               WHERE a.status = 'booked' AND a.starts_at >= now()
             )::int AS upcoming
        FROM staff_users u
-       LEFT JOIN stylists s ON s.staff_user_id = u.id AND s.active
+       LEFT JOIN stylists s ON s.id = (SELECT x.id FROM stylists x WHERE x.staff_user_id = u.id ORDER BY x.active DESC, x.id LIMIT 1)
+                         AND (s.active OR NOT $2::boolean)
        LEFT JOIN appointments a
               ON a.tenant_id = u.tenant_id
-             AND (s.id IS NULL OR a.stylist_id = s.id)
+             AND (a.stylist_id = s.id OR (s.id IS NULL AND $2::boolean))
       WHERE u.id = $1
       -- Grouped by the primary keys, so every other column of either table
       -- comes along without being listed. Naming them individually is how
       -- this broke: three columns were added to the SELECT and the GROUP BY
       -- was left behind.
       GROUP BY u.id, s.id`,
-    [userId],
+    [user.id, all],
   );
   return rows[0] ?? null;
 }
@@ -187,6 +193,7 @@ export default handler({
   async GET(req, res) {
     // Open during onboarding, which offers connecting their calendar.
     const user = await requireStaff(req, null, { onboarding: true });
+    notOnDevice(user);
     const tenant = await tenantForUser(user);
     // ?busy=week[&member=<id>]: the coming week from Google, for Working
     // hours. Somebody else's only for owners and managers, as with connecting.
@@ -195,7 +202,7 @@ export default handler({
       const target = await targetOf(user, url.searchParams.get('member'));
       return json(res, 200, await weekBusy(target, tenant));
     }
-    let row = await mine(user.id);
+    let row = await mine(user);
     // Migration 008 gave a link to everyone who existed then; anyone added
     // since (request access, Add Team Member) has none, and this page was an
     // error for them. Their link is made the first time they look for it.
@@ -207,16 +214,16 @@ export default handler({
           WHERE id = $1 AND calendar_token IS NULL`,
         [user.id],
       );
-      row = await mine(user.id);
+      row = await mine(user);
     }
     if (!row?.calendar_token) throw new HttpError(404, 'No calendar link for this account.');
 
     return json(res, 200, {
       // What the feed will actually contain, said plainly, because "your
       // calendar" means two different things depending on who is asking.
-      scope: row.stylist_id ? 'mine' : 'shop',
-      label: row.stylist_id ? row.stylist_name : tenant.name,
-      describes: row.stylist_id
+      scope: row.stylist_id || !canManageTeam(user) ? 'mine' : 'shop',
+      label: row.stylist_name || (canManageTeam(user) ? tenant.name : row.name),
+      describes: row.stylist_id || !canManageTeam(user)
         ? 'Your own appointments'
         : `Every appointment at ${tenant.name}`,
       upcoming: row.upcoming,
@@ -240,6 +247,7 @@ export default handler({
     assertSameOrigin(req);
     // Open during onboarding, which offers connecting their calendar.
     const user = await requireStaff(req, null, { onboarding: true });
+    notOnDevice(user);
     const body = await readJson(req);
     const action = requireString(body.action, 'Action', { max: 24 });
 

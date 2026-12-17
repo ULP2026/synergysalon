@@ -15,7 +15,8 @@
  * non-admin's copy.
  */
 import {
-  assertSameOrigin, canManageTeam, isAgency, notAgencySql, requireStaff, requireTeamAdmin, TEAM_ADMIN_ROLES,
+  assertSameOrigin, canManageTeam, DEVICE_ROLE, isAgency, isSalonDevice, needsOnboarding, notAgencySql, requireStaff, requireTeamAdmin,
+  TEAM_ADMIN_ROLES,
 } from '../../_lib/auth.js';
 import { randomBytes, createHash } from 'node:crypto';
 
@@ -40,7 +41,7 @@ import {
   assertStylistPhone, assertUsernameFree, avatarFrom, avatarStyleFrom, phoneFrom, servicesFrom, usernameFrom,
 } from './profile.js';
 
-const ROLES = ['owner', 'admin', 'manager', 'front_desk', 'stylist'];
+const ROLES = ['owner', 'admin', 'manager', 'front_desk', 'stylist', DEVICE_ROLE];
 
 /** How long an invite is good for. Long enough for a day off, short enough
  * that a forwarded link does not sit live for a month. */
@@ -81,14 +82,14 @@ function appBase(req) {
  * the Team Member Invitation automation off. Never throws: the account and
  * its link exist either way, and the window then shows the link to hand on.
  */
-export async function deliverInvite(tenant, { id, name, email, phone, link, invitedBy, stage = null, step = null, appUrl }, deps = {}) {
+export async function deliverInvite(tenant, { id, name, email, phone, role = null, link, invitedBy, stage = null, step = null, appUrl }, deps = {}) {
   const sendMail = deps.sendInvite || sendInvite;
   const sendSms = deps.textInvite || textInvite;
   let emailed = false;
   let emailFailed = false;
   let off = false;
   try {
-    const r = await sendMail({ name, email, link, appUrl, expiresDays: INVITE_DAYS, invitedBy, stage, step }, tenant);
+    const r = await sendMail({ name, email, link, appUrl, expiresDays: INVITE_DAYS, invitedBy, stage, step, device: role === DEVICE_ROLE }, tenant);
     emailed = !r?.skipped;
     off = Boolean(r?.off);
   } catch (err) {
@@ -341,7 +342,7 @@ export default handler({
         inviteExpiresAt: r.invite_expires_at || null,
         onboardingStep: r.onboarding_step || null,
         // Signed in but still setting up their account (onboarding).
-        onboarding: Boolean(r.onboarding) && !canManageTeam(r),
+        onboarding: needsOnboarding(r),
         // Whether a guest can book them, and when.
         bookable: r.bookable,
         hours: r.hours ?? [],
@@ -450,7 +451,9 @@ export default handler({
       // need it.
       if (avatar) await query('UPDATE staff_users SET avatar = $2 WHERE id = $1', [rows[0].id, avatar]);
       const phone = phoneFrom(body.phone);
-      if (phone) await query('UPDATE staff_users SET phone = $2 WHERE id = $1', [rows[0].id, phone]);
+      // The salon's device has no phone kept: Karen answers the team's texts
+      // by number, and a device's would open every book to whoever has it.
+      if (phone && role !== DEVICE_ROLE) await query('UPDATE staff_users SET phone = $2 WHERE id = $1', [rows[0].id, phone]);
       const style = avatarStyleFrom(body.avatarStyle);
       if (style) await query('UPDATE staff_users SET avatar_style = $2::jsonb WHERE id = $1', [rows[0].id, style]);
       if (username || pricing) {
@@ -478,7 +481,7 @@ export default handler({
       // the automation's Sent History, both leading them to the setup she
       // walks them through. Switched off in Automations, neither goes and the
       // owner is handed the link instead.
-      const invite = await deliverInvite(tenant, { id: rows[0].id, name, email, phone: phoneFrom(body.phone), link, invitedBy: user.name });
+      const invite = await deliverInvite(tenant, { id: rows[0].id, name, email, phone: role === DEVICE_ROLE ? null : phoneFrom(body.phone), role, link, invitedBy: user.name });
       return json(res, 201, { ok: true, member: rows[0], invite });
     }
 
@@ -566,7 +569,7 @@ export default handler({
           const invite = await deliverInvite(tenant, { ...m, link, invitedBy: user.name, stage: 'invite' });
           return json(res, 200, { ok: true, invite });
         }
-        if (m.setting_up && !canManageTeam(m)) {
+        if (m.setting_up && !canManageTeam(m) && !isSalonDevice(m)) {
           const app = appBase(req);
           const invite = await deliverInvite(tenant, {
             ...m, link: app, appUrl: app, invitedBy: user.name, stage: 'finish', step: m.step,
@@ -578,6 +581,7 @@ export default handler({
 
       case 'approve': {
         const role = ROLES.includes(body.role) ? body.role : 'front_desk';
+        if (role === DEVICE_ROLE) throw new HttpError(400, 'The salon device gets a login of its own, from Add Team Member. Choose this person’s role.');
         await query(
           `UPDATE staff_users
               SET status = 'active', active = true, role = $2,
@@ -690,7 +694,9 @@ export default handler({
         const keeps = promoted ? await hasOpenChair(tenant.id, target.id) : null;
         await transaction(async (client) => {
           await client.query(
-            `UPDATE staff_users SET role = $2, also_stylist = COALESCE($3::boolean, also_stylist) WHERE id = $1`,
+            `UPDATE staff_users SET role = $2::text::staff_role, also_stylist = COALESCE($3::boolean, also_stylist),
+                    phone = CASE WHEN $2::text = 'device' THEN '' ELSE phone END   -- as in update, below
+              WHERE id = $1`,
             [target.id, role, keeps]);
           const { rows: after } = await client.query(
             `SELECT id, name, to_jsonb(u) ->> 'username' AS username, to_jsonb(u) -> 'services' AS services
@@ -721,7 +727,10 @@ export default handler({
           if (clash[0]) throw new HttpError(409, 'Somebody here already signs in with that email.');
           add('email', email);
         }
-        if (body.phone !== undefined) add('phone', phoneFrom(body.phone));
+        // No phone on the salon's device: Karen answers the team's texts by
+        // number, and this one's would open every book.
+        const asDevice = (body.role ?? target.role) === DEVICE_ROLE;
+        if (asDevice) { if (target.phone) add('phone', ''); } else if (body.phone !== undefined) add('phone', phoneFrom(body.phone));
         // Whatever role they end up with, a stylist leaves with a mobile number.
         assertStylistPhone(body.role ?? target.role, body.phone !== undefined ? phoneFrom(body.phone) : target.phone);
         if (body.username !== undefined) {
@@ -762,6 +771,7 @@ export default handler({
           if (typeof body.timeClock !== 'boolean') throw new HttpError(400, 'Uses the time clock must be on or off.');
           if (!canManageTeam(user)) throw new HttpError(403, 'Only the salon owner or an admin can change that.');
           if (isAgency(target)) throw new HttpError(400, 'The agency’s login does not use the time clock.');
+          if (body.timeClock && (body.role ?? target.role) === DEVICE_ROLE) throw new HttpError(400, 'The salon device does not use the time clock.');
           add('time_clock', body.timeClock);
         }
         const hours = readHours(body.hours);

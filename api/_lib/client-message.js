@@ -15,6 +15,7 @@
  * Every text with a client, either way, is kept in client_texts (039):
  * these, the appointment texts, and their conversation with Karen.
  */
+import { isSalonDevice } from './auth.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 import { sendStaffEmail } from './email.js';
@@ -44,6 +45,9 @@ export async function messageClient({ tenant, user, contactId, channel, subject,
   const q = db?.query ? db.query.bind(db) : query;
   if (!UUID.test(String(contactId || ''))) throw new HttpError(400, 'That client is not valid.');
   const words = String(text || '').trim();
+  // The salon's device is at the desk, whoever is using it, so its name ("Front
+  // Desk iPad") signs nothing.
+  const who = isSalonDevice(user) ? '' : user.name;
   if (!words) throw new HttpError(400, 'Write a message first.');
   const { rows } = await q(
     `SELECT c.id, c.name, c.email, c.phone,
@@ -62,7 +66,7 @@ export async function messageClient({ tenant, user, contactId, channel, subject,
     const why = textBlock(c, { karen_phone: c.karen_phone });
     if (why) throw new HttpError(409, why, 'CANNOT_TEXT');
     // Signed by whoever wrote it, so the client knows it is a person and who.
-    const body = toGsm(`${first(user.name) || 'The team'} at ${tenant.name}: ${words}`).slice(0, 612);
+    const body = toGsm(`${first(who) || 'The team'} at ${tenant.name}: ${words}`).slice(0, 612);
     if (segments(body) > 4) throw new HttpError(400, 'That text is too long: keep it to a few sentences.');
     const to = `+1${c.sms_consent_phone}`;
     try {
@@ -83,7 +87,7 @@ export async function messageClient({ tenant, user, contactId, channel, subject,
     try {
       const out = await sendStaffEmail({
         to: c.email, toName: c.name, subject: subj, text: words.slice(0, 5000),
-        fromName: `${user.name || 'The team'}, ${tenant.name}`, contactId: c.id,
+        fromName: `${who || 'The team'}, ${tenant.name}`, contactId: c.id,
       }, tenant);
       if (out.skipped) throw new HttpError(503, 'Email is not connected yet.');
     } catch (err) {

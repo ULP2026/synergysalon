@@ -15,7 +15,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { createSession } from '../../_lib/auth.js';
+import { createSession, isSalonDevice } from '../../_lib/auth.js';
 import { query } from '../../_lib/db.js';
 import {
   HttpError, handler, json, readJson, requireString,
@@ -86,6 +86,7 @@ export default handler({
       email: row.email,
       salon: row.salon,
       minPasswordLength: MIN_PASSWORD_LENGTH,
+      ...(isSalonDevice(row) ? { device: true } : {}),
     });
   },
 
@@ -114,8 +115,11 @@ export default handler({
       [row.id, await hashPassword(password)],
     );
     if (!rows[0]) throw DEAD();
-    await query('UPDATE staff_users SET setup_hash = $2 WHERE id = $1', [row.id, hash(body.t)])
-      .catch((err) => { if (err.code !== '42703') throw err; });
+    // Not for the salon's device, which has no setup to come back to.
+    if (!isSalonDevice(rows[0])) {
+      await query('UPDATE staff_users SET setup_hash = $2 WHERE id = $1', [row.id, hash(body.t)])
+        .catch((err) => { if (err.code !== '42703') throw err; });
+    }
 
     // Straight in, rather than back to a sign-in page to type the password
     // they chose ten seconds ago.

@@ -28,7 +28,7 @@ import { DateTime } from 'luxon';
 import { contactDetail } from '../staff/_routes/contacts.js';
 import { availableSlots } from './availability.js';
 import { hoursLines } from './hours.js';
-import { notAgencySql } from './auth.js';
+import { isSalonDevice, notAgencySql } from './auth.js';
 import { CLIENT_PRICES, ONLINE_BOOKING } from './config.js';
 import { pool, query } from './db.js';
 import { GOOGLE_CONNECTED_SQL } from './google-busy.js';
@@ -428,6 +428,9 @@ export async function deskReply(ctx, client, db = null) {
   // appointments and its clients for anyone else.
   const chair = await chairOf(user, db);
   const mine = chairIds(chair);
+  // The salon's device sees every book, but not the team's logins or the
+  // whole email log (2026-12-16).
+  const device = isSalonDevice(user);
   const { rows: stylists } = await q(
     `SELECT id, slug, name, active FROM stylists WHERE tenant_id = $1::uuid
         AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
@@ -470,7 +473,7 @@ export async function deskReply(ctx, client, db = null) {
           ORDER BY s.active DESC, s.sort_order, s.name`,
         [tenant.id, mine],
       );
-      const { rows: others } = mine ? { rows: [] } : await q(
+      const { rows: others } = mine || device ? { rows: [] } : await q(
         `SELECT u.name, u.role, u.status FROM staff_users u
           WHERE u.tenant_id = $1::uuid AND NOT EXISTS (SELECT 1 FROM stylists s WHERE s.staff_user_id = u.id)
             AND ${notAgencySql('u')}
@@ -479,12 +482,12 @@ export async function deskReply(ctx, client, db = null) {
       );
       return {
         stylists: rows.map((r) => ({
-          slug: r.slug, name: r.login_name || r.name, role: r.role || 'stylist (no sign-in)',
+          slug: r.slug, name: r.login_name || r.name, ...(device ? {} : { role: r.role || 'stylist (no sign-in)' }),
           takes_bookings: r.active, services: r.kinds,
           hours: r.hours.length ? r.hours.map(([d, a, b]) => `${DAYS[d]} ${clock(a)} to ${clock(b)}`) : 'none set',
           lunch_break: flexLunchOn(r.details) ? 'on (30 min between 11 AM and 1 PM)' : 'off',
           google_calendar: r.google ? 'connected' : 'not connected',
-          sign_in: r.role ? (r.status === 'active' ? 'yes' : r.status) : 'no',
+          ...(device ? {} : { sign_in: r.role ? (r.status === 'active' ? 'yes' : r.status) : 'no' }),
         })),
         others: others.map((r) => ({ name: r.name, role: r.role, status: r.status })),
       };
@@ -625,15 +628,18 @@ export async function deskReply(ctx, client, db = null) {
           AND ($5::timestamptz IS NULL OR c.created_at <= $5::timestamptz)
           AND ${clientInChairSql('c', '$6', '$7')}`;
       const args = [tenant.id, search, digits, from, to, mine, user.id];
+      // A client's visits, next and stylist as this person may see them: the
+      // ones in their own chair, or everyone's for the owner.
+      const own = 'AND ($6::uuid[] IS NULL OR a.stylist_id = ANY($6::uuid[]))';
       const { rows: [{ n }] } = await q(`SELECT count(*)::int AS n FROM contacts c WHERE ${where}`, args);
       const { rows } = await q(
         `SELECT c.id, c.name, c.email, c.phone, c.source, c.status, c.created_at,
-                (SELECT count(*) FROM appointments a WHERE a.contact_id = c.id
+                (SELECT count(*) FROM appointments a WHERE a.contact_id = c.id ${own}
                     AND a.status NOT IN ('cancelled', 'no_show') AND a.starts_at <= now())::int AS visits,
-                (SELECT min(a.starts_at) FROM appointments a WHERE a.contact_id = c.id
+                (SELECT min(a.starts_at) FROM appointments a WHERE a.contact_id = c.id ${own}
                     AND a.status <> 'cancelled' AND a.starts_at > now()) AS next_visit,
                 (SELECT s.name FROM appointments a JOIN stylists s ON s.id = a.stylist_id
-                  WHERE a.contact_id = c.id AND a.status <> 'cancelled' ORDER BY a.starts_at DESC LIMIT 1) AS stylist
+                  WHERE a.contact_id = c.id ${own} AND a.status <> 'cancelled' ORDER BY a.starts_at DESC LIMIT 1) AS stylist
            FROM contacts c WHERE ${where}
           ORDER BY c.created_at DESC LIMIT 25`,
         args,
@@ -727,7 +733,7 @@ export async function deskReply(ctx, client, db = null) {
       if (cid && !UUID.test(cid)) return { error: 'Use a client id from find_clients.' };
       // The whole email log is the owner's; anyone else asks about one of
       // their own clients.
-      if (chair && !cid) return { error: 'Only the salon owner sees the whole email log. Ask about one of your clients.' };
+      if ((chair || device) && !cid) return { error: 'Only the salon owner sees the whole email log. Ask about one of your clients.' };
       if (chair) { try { await assertClientInChair(user, cid, chair, db); } catch { return { error: 'No client with that id.' }; } }
       try {
         const { rows } = await q(
@@ -740,8 +746,9 @@ export async function deskReply(ctx, client, db = null) {
               AND ($4::text IS NULL OR m.kind = $4::text)
               AND ($5::uuid IS NULL OR (m.kind NOT IN ('team_invite', 'team_invite_reminder') AND (a.contact_id = $5::uuid
                    OR lower(m.to_email) = (SELECT lower(email) FROM contacts WHERE id = $5::uuid))))
+              AND ($6::uuid[] IS NULL OR m.appointment_id IS NULL OR a.stylist_id = ANY($6::uuid[]))
             ORDER BY m.sent_at DESC LIMIT 50`,
-          [tenant.id, from, to, kind, cid],
+          [tenant.id, from, to, kind, cid, mine],
         );
         return {
           count: rows.length,
@@ -766,6 +773,7 @@ export async function deskReply(ctx, client, db = null) {
     ...(ctx.lang === 'es' ? ['Language: they use the app in Spanish. Write every reply in natural, friendly Spanish (Latin American), keeping names, services as named in the records, and times as they are.'] : []),
     '',
     ...(chair ? ['They are not the owner: they see only their own chair, its appointments and its clients. Never offer, look up or act on anyone else\'s.', ''] : []),
+    ...(device ? ['This is the salon\'s own device at the desk, not a person: greet nobody by its name. It works every stylist\'s appointments and every client. It cannot change the team, hours, services, prices, pay, refunds or settings: say a stylist changes their own in My Settings and the salon owner changes the rest.', ''] : []),
     'Stylists (slug: name):',
     ...(stylists.length ? stylists.map((s) => `- ${s.slug}: ${s.name}${s.active ? '' : ' (no longer taking bookings)'}`) : ['- none']),
     '',

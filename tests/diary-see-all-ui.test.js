@@ -1,10 +1,11 @@
 /**
  * Appt. Book's "whose calendar" dropdown (RJ, 2026-12-15, placed right after
- * the calendar button): Mine by default, each stylist, Everyone’s (named 2026-12-15).
- * The owner filters what she already sees; a stylist asks for see=all and
- * gets the other chairs as busy times only, which nothing on the grid can
- * open, drag or book into. Read from the console's source, and the pure
- * filter run on sample data.
+ * the calendar button): Mine by default, each stylist, Everyone’s. It is for
+ * whoever sees the whole salon and only filters what they were sent. A
+ * stylist sees only their own book (Luis, 2026-12-16): the server sends them
+ * one calendar, so it stays hidden, and nothing on the page asks for or
+ * draws anybody else's. Read from the console's source, and the pure
+ * functions run on sample data.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,7 +36,6 @@ test('seeFilter keeps the chosen calendar, and counts only real visits', () => {
     appointments: [
       { stylistSlug: 'dina', status: 'booked' },
       { stylistSlug: 'syd', status: 'booked' },
-      { stylistSlug: 'syd', status: 'busy', busyOnly: true },
       { stylistSlug: 'dina', status: 'cancelled' },
     ],
     blocks: [{ stylistSlug: null }, { stylistSlug: 'syd' }, { stylistSlug: 'dina' }],
@@ -53,23 +53,37 @@ test('seeFilter keeps the chosen calendar, and counts only real visits', () => {
   assert.equal(mine.booked, 1);
   const one = seeFilter(d, 's:syd');
   assert.deepEqual(one.team.map((t) => t.stylistSlug), ['syd']);
-  assert.equal(one.booked, 1, 'a busy time is not one of hers to count');
+  assert.equal(one.booked, 1);
   const all = seeFilter(d, 'all');
   assert.deepEqual(all.team.map((t) => t.stylistSlug), ['dina', 'syd'], 'her own column first');
-  assert.equal(all.appointments.length, 4);
+  assert.equal(all.appointments.length, 3);
 });
 
-test('another chair is busy times only on the grid, and cannot be booked into', () => {
-  const render = fnSrc('renderDiary');
-  assert.ok(render.includes('if (a.busyOnly) return busyCard(a)'), 'a busy time is drawn as one');
-  assert.ok(render.includes('data-other'), 'their column is marked');
-  assert.ok(/b\.busyOnly\s*\?/.test(render), 'their block is not a button');
-  assert.ok(html.includes("if (col.dataset.other) { toast('You can only book on your own calendar.'); return; }"));
-  // Asked of the server only when another calendar is chosen.
-  assert.ok(fnSrc('seeQs').includes("'&see=all'"));
+test('the dropdown shows only to somebody with more than one calendar', () => {
+  const run = (d) => {
+    const els = { seeSel: {}, seeWrap: { hidden: null, classList: { toggle: (c, on) => { if (c === 'hidden') els.seeWrap.hidden = on; } } } };
+    // eslint-disable-next-line no-new-func
+    const see = new Function('$', 'esc', `let seeCal = 'all'; ${fnSrc('paintSee')}; return (d) => { paintSee(d); return seeCal; };`)(
+      (id) => els[id], (x) => String(x));
+    return { chosen: see(d), hidden: els.seeWrap.hidden, options: els.seeSel.innerHTML };
+  };
+  const syd = { slug: 'syd', name: 'Sydaria' };
+  const dina = { slug: 'dina', name: 'Dina' };
+  assert.equal(run({ mine: ['syd'], calendars: [syd] }).hidden, true, 'a stylist: her own, nothing to choose');
+  const all = run({ mine: ['dina'], calendars: [dina, syd] });
+  assert.equal(all.hidden, false);
+  assert.ok(all.options.includes('Mine') && all.options.includes('Sydaria'));
+  // A login with no chair of its own opens on everyone's, not on an empty day.
+  assert.equal(run({ mine: [], calendars: [dina, syd] }).chosen, 'all');
+});
+
+test("the page never asks for or draws another stylist's calendar for a stylist", () => {
+  for (const gone of ['see=all', 'seeQs', 'busyOnly', 'busyChip', 'busyCard', 'data-other', 'cal-other', 'dg-other',
+    'You can only book on your own calendar.']) {
+    assert.ok(!html.includes(gone), `${gone} is gone`);
+  }
   for (const load of ['loadDay', 'loadMonth', 'loadWeek']) {
-    assert.ok(fnSrc(load).includes('seeQs()'), `${load} asks with the choice`);
-    assert.ok(fnSrc(load).includes('seeFilter('), `${load} filters by it`);
+    assert.ok(fnSrc(load).includes('seeFilter('), `${load} filters by the choice`);
   }
   // Mine by default, not remembered across a reload (RJ: "by default").
   assert.ok(html.includes("let seeCal = 'mine';"));

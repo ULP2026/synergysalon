@@ -8,7 +8,7 @@
  * somebody *else* is team management, and lives in team.js behind a role
  * check.
  */
-import { assertSameOrigin, canManageTeam, needsOnboarding, requireStaff, TEAM_ADMIN_ROLES } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, needsOnboarding, notOnDevice, requireStaff, TEAM_ADMIN_ROLES } from '../../_lib/auth.js';
 import { hasColumn, query, transaction } from '../../_lib/db.js';
 import { hoursFor, readHours, syncStylist } from '../../_lib/roster.js';
 import {
@@ -430,6 +430,7 @@ export default handler({
   async PATCH(req, res) {
     assertSameOrigin(req);
     const user = await requireStaff(req, null, { onboarding: true });
+    notOnDevice(user);
     const body = await readJson(req);
 
     const sets = [];

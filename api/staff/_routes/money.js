@@ -45,7 +45,7 @@
  * The tenant's columns are read through to_jsonb because tenantForUser does
  * not select them (and this still reads before migration 065 has run).
  */
-import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
+import { assertSameOrigin, canManageTeam, notOnDevice, requireStaff } from '../../_lib/auth.js';
 import { ensureSchema } from '../../_lib/ensure-schema.js';
 import { query, transaction } from '../../_lib/db.js';
 import { cardDestination } from '../../_lib/card-codes.js';
@@ -60,7 +60,7 @@ import {
 import { STYLISTS_SET_OWN_NOSHOW } from '../../_lib/config.js';
 import { STYLIST_ROW, keepForChair, readArrangement, saveArrangement } from '../../_lib/pay-arrangement.js';
 import { accrueRent, ledgerDue } from '../../_lib/rent.js';
-import { assertClientInChair, chairOf, seesAll } from '../../_lib/scope.js';
+import { assertClientInChair, chairOf, seesAll, seesAllBooks } from '../../_lib/scope.js';
 import { refundFee, resendFee } from '../../_lib/settlement.js';
 import { cardFeesOn } from '../../_lib/stripe.js';
 import { tenantForUser } from '../../_lib/tenant.js';
@@ -181,6 +181,8 @@ export default handler({
     // canReview: whether this person decides any fee (a chair of their own);
     // each fee says whether it is theirs (canDecide).
     const canReview = async () => (await decidingChairIds({ query }, user)).length > 0;
+    // The salon's device books with each stylist's no-show terms and decides no fee.
+    if (q.has('fee') || q.has('fees')) notOnDevice(user);
     if (q.has('fee')) return json(res, 200, { fee: await getFee(tenant, user, q.get('fee')), canReview: await canReview() });
     if (q.has('fees')) {
       const which = q.get('fees');
@@ -196,7 +198,8 @@ export default handler({
         WHERE s.tenant_id = $1::uuid AND s.active AND s.removed_at IS NULL
           AND ($2::uuid[] IS NULL OR s.id = ANY($2::uuid[]))
         ORDER BY s.name`,
-      [tenant.id, seesAll(user) ? null : chair.ids],
+      // Nobody's pay on the salon's device, though it sees every book.
+      [tenant.id, seesAll(user) ? null : (chair ? chair.ids : [])],
     );
     // Accruing here is idempotent and keeps the figure current without a cron
     // (Hobby crons run once a day); a GET writing accrual rows is accepted.
@@ -213,7 +216,7 @@ export default handler({
     // and policyVersion. Anyone but the owner gets their own chair's only
     // (Boss's note, 2026-12-10: it carried every chair's).
     const mine = new Set(rows.map((r) => r.slug));
-    const shownChairs = seesAll(user) ? chairs : Object.fromEntries(Object.entries(chairs).filter(([slug]) => mine.has(slug)));
+    const shownChairs = seesAllBooks(user) ? chairs : Object.fromEntries(Object.entries(chairs).filter(([slug]) => mine.has(slug)));
     return json(res, 200, {
       policy: policy || EMPTY_POLICY,
       policyActive: policyFrom(policy) !== null,
@@ -235,6 +238,7 @@ export default handler({
   async PATCH(req, res) {
     assertSameOrigin(req);
     const user = await requireStaff(req);
+    notOnDevice(user);
     const body = await readJson(req);
     // A fee decision has its own rule (the stylist whose client it is,
     // fees.js lockFee; refunds the owner's and admins', settlement.js), so it

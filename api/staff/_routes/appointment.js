@@ -26,7 +26,7 @@ import { DateTime } from 'luxon';
 
 import { availableSlots } from '../../_lib/availability.js';
 import { assertSameOrigin, canManageTeam, requireStaff } from '../../_lib/auth.js';
-import { chairOf, inChair } from '../../_lib/scope.js';
+import { chairIds, chairOf, inChair } from '../../_lib/scope.js';
 import { sendCardLink, useSavedCard } from '../../_lib/card-codes.js';
 import { HOLD_MIN, publicOrigin } from '../../_lib/card-hold.js';
 import { cardFeesOn } from '../../_lib/stripe.js';
@@ -67,8 +67,12 @@ const hasPayments = (db) => hasColumn('visit_payments', 'appointment_id', db);
  * whole price against one line. `transactions` is every payment taken or
  * tried at checkout (visit-pay.js), newest first; `payment` is whether the
  * visit has a card on file and any no-show or late-cancel fee on it (fees.js).
+ *
+ * `user` is who is looking: the client's next visit is only told from their
+ * own chair (2026-12-16), so a stylist never reads another's book from it.
  */
-export async function ticketFor(tenant, ref, db = null) {
+export async function ticketFor(tenant, ref, db = null, user = null) {
+  const mine = user ? chairIds(await chairOf(user, db)) : null;
   const { rows } = await (db ? db.query.bind(db) : query)(
     `SELECT a.ref, a.starts_at, a.duration_min, a.status, a.channel, a.checked_in_at,
             to_jsonb(a) ->> 'booked_via' AS via,
@@ -85,6 +89,7 @@ export async function ticketFor(tenant, ref, db = null) {
             to_jsonb(a) -> 'policy' AS policy, to_jsonb(a) ->> 'hold_until' AS hold_until,
             (SELECT min(n.starts_at) FROM appointments n
               WHERE n.contact_id = a.contact_id AND n.status = 'booked'
+                AND ($3::uuid[] IS NULL OR n.stylist_id = ANY($3::uuid[]))
                 AND n.starts_at > a.starts_at) AS next_starts_at,
             ${firstVisitSql()} AS first_visit
        FROM appointments a
@@ -93,7 +98,7 @@ export async function ticketFor(tenant, ref, db = null) {
        LEFT JOIN staff_users b ON b.id = a.booked_by
        LEFT JOIN contacts c ON c.id = a.contact_id
       WHERE a.ref = $1::text AND a.tenant_id = $2::uuid`,
-    [ref, tenant.id],
+    [ref, tenant.id, mine],
   );
   const r = rows[0];
   if (!r) return null;
@@ -394,7 +399,7 @@ export async function setVisitPrice(tenant, user, ref, body) {
         [{ field: 'visit_price', old: before, new: after }]);
     }
   });
-  return ticketFor(tenant, ref);
+  return ticketFor(tenant, ref, null, user);
 }
 
 /**
@@ -443,7 +448,7 @@ export async function setVisitNote(tenant, user, ref, body) {
   });
   // The note is in the stylist's own Google copy of the visit.
   if (changed) await mirrorToGoogle({ appointmentId: changed }).catch((err) => console.error('google mirror deferred for', ref, err));
-  return ticketFor(tenant, ref);
+  return ticketFor(tenant, ref, null, user);
 }
 
 /**
@@ -658,7 +663,7 @@ export async function setVisitServices(tenant, user, ref, body) {
   if (result.changed) {
     await mirrorToGoogle({ appointmentId: result.id }).catch((err) => console.error('google mirror deferred for', ref, err));
   }
-  return ticketFor(tenant, ref);
+  return ticketFor(tenant, ref, null, user);
 }
 
 /** GET ?ref=&times=YYYY-MM-DD[&stylist=]: where the Move window can put it. */
@@ -974,7 +979,7 @@ export default handler({
       const slug = url.searchParams.get('stylist') || null;
       return json(res, 200, { ref, date, times: await moveTimes(tenant, ref, date, slug) });
     }
-    const ticket = await ticketFor(tenant, ref);
+    const ticket = await ticketFor(tenant, ref, null, user);
     if (!ticket) throw new HttpError(404, 'No appointment with that reference.');
     return json(res, 200, ticket);
   },
