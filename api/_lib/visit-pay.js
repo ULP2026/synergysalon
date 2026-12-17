@@ -28,7 +28,6 @@ import { REFUSED_WORDS, UUID, approveRefusal, cancelOpenIntent, decidingChairIds
 import { HttpError } from './http.js';
 import { chairHasLoginSql } from './noshow-chairs.js';
 import { arrangementFrom } from './noshow-policy.js';
-import { salonToday } from './rent.js';
 import { seesAll } from './scope.js';
 import { chargeWithItsFee } from './settlement.js';
 import {
@@ -199,10 +198,8 @@ export function whyNot(tenant, a, live) {
   if (a.hold_until && !a.card_pm_id) {
     return refuse('AWAITING_CARD', 'This visit is still waiting for the client to save a card, so it is not confirmed yet.');
   }
-  const tz = tenant.timezone || 'UTC';
-  if (salonToday(new Date(a.starts_at), tz) > salonToday(new Date(), tz)) {
-    return refuse('TOO_EARLY', 'Payment can be taken from the day of the visit.');
-  }
+  // Any day, before the visit too (RJ, 2026-12-16; it used to wait for the
+  // day). What it leaves the stylist waits for the visit: payableSql.
   if (!a.has_login) return refuse('NO_LOGIN', `${a.stylist_name} has no login in the app yet, so payment cannot be taken for them here.`);
   if (!a.arrangement) return refuse('NO_PAY', `Set how ${a.stylist_name} is paid first: Settings, Money, Stylist pay.`);
   if (a.serviceCents == null) return refuse('NOT_PRICED', 'Give every service on the ticket a price first.');

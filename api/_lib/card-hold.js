@@ -313,6 +313,9 @@ export function cardStepUrl(db, tenant, appointment, { origin } = {}) {
   return `${manageUrl({ site: origin }, appointment.ref, appointment.manage_token)}&card=choose`;
 }
 
+/** Beside the button where a card is saved only to pay at the salon: no fee rides on it. */
+export const cardKeptText = (salon) => `${salon} keeps this card for paying for your visits at the salon. It is not charged now, and you approve each payment first.`;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Runs `fn` in a transaction of its own on a pool; a client the caller holds is used as it is. */
@@ -343,6 +346,35 @@ export async function appointmentForEmail(db, appointmentId) {
     [appointmentId],
   );
   return rows[0] || null;
+}
+
+/**
+ * Onto the contact only when this booking owns it (ownsContact): a
+ * booking linked by a typed email or phone keeps its card on the
+ * appointment alone, enough for its own fee, and the client's record,
+ * their saved card and their Stripe customer are left as they were.
+ *
+ * Where a code to reuse this card may later go (card-codes.js,
+ * cardDestination): the email and phone entered for the booking that
+ * saved it, by its guest or by the desk or Karen, never the contact's
+ * current email or phone. A booking is matched to a contact by its email
+ * or phone alone, so anybody typing the client's number rewrites those,
+ * possibly while this guest is still at Stripe. Only a different card
+ * writes anything: a second event, a retry or the manage page asking
+ * again for the same card leaves the record exactly as it was.
+ */
+async function cardOntoContact(q, md, saver, card) {
+  if (!saver.contact_id || !await ownsContact(q, md.appointment_id)) return;
+  await q.query(
+    `UPDATE contacts
+        SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
+            card_exp_month = $6::int, card_exp_year = $7::int, card_saved_at = now(), card_on_file = true,
+            card_email = NULLIF(btrim($8::text), ''), card_phone = NULLIF(btrim($9::text), ''),
+            stripe_customer_id = COALESCE(stripe_customer_id, $10::text)
+      WHERE id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id IS DISTINCT FROM $3::text`,
+    [saver.contact_id, md.tenant_id, card.pmId, card.brand, card.last4, card.expMonth, card.expYear,
+      saver.guest_email ?? null, saver.guest_phone ?? null, card.customer],
+  );
 }
 
 /**
@@ -385,6 +417,26 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
   // and its log row carries the subject written on the salon's clock.
   const salon = tenant || await tenantById(md.tenant_id).catch(() => null);
 
+  // Offered after the visit was booked outright (card-offer.js): the card
+  // goes onto it and nothing else changes. The confirmation went when they
+  // booked, and a visit cancelled since, or one that has a card, is left be.
+  if (md.optional === '1') {
+    return inTransaction(db, async (q) => {
+      const { rows: [a] } = await q.query(
+        `UPDATE appointments
+            SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
+                card_saved_at = now(), card_source = 'new', card_customer_id = $6::text
+          WHERE id = $1::uuid AND tenant_id = $2::uuid
+            AND status = 'booked' AND hold_until IS NULL AND card_pm_id IS NULL
+          RETURNING contact_id, guest_email, guest_phone`,
+        [md.appointment_id, md.tenant_id, pm.id, brand, last4, customer],
+      );
+      if (!a) return 'ignored';
+      await cardOntoContact(q, md, a, { pmId: pm.id, brand, last4, expMonth, expYear, customer });
+      return 'saved';
+    });
+  }
+
   const outcome = await inTransaction(db, async (q) => {
     const { rows: done } = await q.query(
       `UPDATE appointments
@@ -419,30 +471,7 @@ export async function confirmCard(db, session, { tenant = null } = {}) {
       released = a;
       saver = a;
     }
-    // Onto the contact only when this booking owns it (ownsContact): a
-    // booking linked by a typed email or phone keeps its card on the
-    // appointment alone, enough for its own fee, and the client's record,
-    // their saved card and their Stripe customer are left as they were.
-    if (contactId && await ownsContact(q, md.appointment_id)) {
-      // Where a code to reuse this card may later go (card-codes.js,
-      // cardDestination): the email and phone entered for the booking that
-      // saved it, by its guest or by the desk or Karen, never the contact's
-      // current email or phone. A booking is matched to a contact by its email
-      // or phone alone, so anybody typing the client's number rewrites those,
-      // possibly while this guest is still at Stripe. Only a different card
-      // writes anything: a second event, a retry or the manage page asking
-      // again for the same card leaves the record exactly as it was.
-      await q.query(
-        `UPDATE contacts
-            SET card_pm_id = $3::text, card_brand = $4::text, card_last4 = $5::text,
-                card_exp_month = $6::int, card_exp_year = $7::int, card_saved_at = now(), card_on_file = true,
-                card_email = NULLIF(btrim($8::text), ''), card_phone = NULLIF(btrim($9::text), ''),
-                stripe_customer_id = COALESCE(stripe_customer_id, $10::text)
-          WHERE id = $1::uuid AND tenant_id = $2::uuid AND card_pm_id IS DISTINCT FROM $3::text`,
-        [contactId, md.tenant_id, pm.id, brand, last4, expMonth, expYear,
-          saver?.guest_email ?? null, saver?.guest_phone ?? null, customer],
-      );
-    }
+    await cardOntoContact(q, md, { ...saver, contact_id: contactId }, { pmId: pm.id, brand, last4, expMonth, expYear, customer });
     // Only the first to get here sends it; later events and the guest's
     // return to the manage page find the claim and stay quiet.
     const claimId = released && salon ? await claimHoldReleased(q, released, salon) : null;

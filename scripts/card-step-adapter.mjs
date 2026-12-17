@@ -37,6 +37,10 @@ const BLOCK = `${START}
       cardInline(d);
       return true;
     }
+    if (ok && d && d.ref && typeof d.cardOfferUrl === 'string') {
+      cardOffer(d);
+      return true;
+    }
     if (d && (d.bookingError === 'card_unavailable' || d.code === 'card_unavailable')) {
       answer({ ok: false, error: CARD_DOWN });
       return true;
@@ -70,7 +74,7 @@ const BLOCK = `${START}
   function cardKey(e) {
     if (e.key === 'Escape' && cardLayer) {
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      cardBack();
+      cardLayer.out();
     }
   }
   function closeCard() {
@@ -94,45 +98,61 @@ const BLOCK = `${START}
     var time = at.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
     return day + ' at ' + time;
   }
-  function cardShell(d) {
+  // The card asked for, or only offered (cardOffer below): the
+  // same layer, whose way out is then Skip for now, at the top where a phone
+  // shows it without scrolling past the form, and again under it.
+  function cardShell(d, optional) {
     closeCard();
+    var out = optional ? optional.skip : cardBack;
     var layer = document.createElement('div');
     layer.id = 'ss-card-layer';
     layer.setAttribute('role', 'dialog');
     layer.setAttribute('aria-modal', 'true');
-    layer.setAttribute('aria-label', 'Save a card to finish booking');
+    layer.setAttribute('aria-label', optional ? 'Save a card for your visit (optional)' : 'Save a card to finish booking');
     layer.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(22,20,48,.6);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:24px 12px;box-sizing:border-box';
     var card = document.createElement('div');
-    card.style.cssText = 'background:#fff;border-radius:20px;width:100%;max-width:46rem;margin:auto 0;padding:20px 20px 16px;box-sizing:border-box;box-shadow:0 24px 60px rgba(20,18,60,.35);color:#1c1b3a;font-family:inherit';
+    card.style.cssText = 'background:#fff;border-radius:20px;width:100%;max-width:46rem;margin:auto 0;padding:20px 20px 16px;box-sizing:border-box;box-shadow:0 24px 60px rgba(20,18,60,.35);color:#1c1b3a;font-family:"Geist Variable",Geist,system-ui,sans-serif';
     var head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px';
     var title = document.createElement('h2');
-    title.textContent = 'Save a card to finish booking';
+    title.textContent = optional ? 'Save a card for your visit (optional)' : 'Save a card to finish booking';
     title.style.cssText = 'margin:0;font-size:1.375rem;line-height:1.25;font-weight:700;color:#23236b';
     var back = document.createElement('button');
     back.type = 'button';
     back.className = 'ss-card-close';
-    back.setAttribute('aria-label', 'Back to your booking');
-    back.textContent = '\\u00d7';
+    if (!optional) back.setAttribute('aria-label', 'Back to your booking');
+    back.textContent = optional ? 'Skip for now' : '\\u00d7';
     back.style.cssText = 'flex:none;width:40px;height:40px;border-radius:50%;border:0;background:#eef0fb;color:#23236b;font-size:22px;line-height:1;cursor:pointer';
-    back.onclick = cardBack;
+    if (optional) back.style.cssText = 'flex:none;min-height:40px;padding:0 16px;border-radius:999px;border:0;background:#eef0fb;color:#23236b;font-family:inherit;font-size:.9375rem;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer';
+    back.onclick = out;
     head.appendChild(title);
     head.appendChild(back);
     var line = document.createElement('p');
     var when = cardWhen(d);
     line.textContent = (d.stylist ? 'With ' + d.stylist : 'Your visit') + (when ? ', ' + when : '') + '. Your card is not charged now.';
+    if (optional) line.textContent = 'You are booked' + (d.stylist ? ' with ' + d.stylist : '') + (when ? ', ' + when : '') + '. Save a card now and it is ready when you pay at the salon. It is not charged now.';
     line.style.cssText = 'margin:6px 0 14px;font-size:.9375rem;line-height:1.45;color:#4a4a63';
     var slot = document.createElement('div');
     slot.className = 'ss-card-form';
     slot.style.cssText = 'min-height:320px';
     var foot = document.createElement('p');
     foot.style.cssText = 'margin:12px 0 0;font-size:.8125rem;color:#6b6b80;text-align:center';
-    var alt = document.createElement('a');
-    alt.href = d.cardUrl;
-    alt.textContent = 'Finish on a secure page instead';
-    alt.style.cssText = 'color:#3b3f9e';
-    foot.appendChild(document.createTextNode('Trouble with the card form? '));
-    foot.appendChild(alt);
+    if (optional) {
+      var skip = document.createElement('button');
+      skip.type = 'button';
+      skip.className = 'ss-card-skip';
+      skip.textContent = 'Skip for now';
+      skip.style.cssText = 'border:0;background:none;padding:10px 16px;font:inherit;font-size:.9375rem;font-weight:600;color:#3b3f9e;text-decoration:underline;cursor:pointer';
+      skip.onclick = out;
+      foot.appendChild(skip);
+    } else {
+      var alt = document.createElement('a');
+      alt.href = d.cardUrl;
+      alt.textContent = 'Finish on a secure page instead';
+      alt.style.cssText = 'color:#3b3f9e';
+      foot.appendChild(document.createTextNode('Trouble with the card form? '));
+      foot.appendChild(alt);
+    }
     card.appendChild(head);
     card.appendChild(line);
     card.appendChild(slot);
@@ -140,6 +160,7 @@ const BLOCK = `${START}
     layer.appendChild(card);
     document.body.appendChild(layer);
     window.addEventListener('keydown', cardKey, true);
+    layer.out = out;
     cardLayer = layer;
     back.focus();
     return layer;
@@ -201,6 +222,63 @@ const BLOCK = `${START}
     })();
   }
 
+  // Offered, not asked for (RJ, 2026-12-17): the stylist's no-show policy is
+  // off, so the visit is booked already, and its confirmation sent, before
+  // the form opens. Skipped, saved, or the form not there at all, the popup
+  // is answered as booked, once; nothing here may say otherwise.
+  function cardOffer(d) {
+    var told = false, api;
+    if (typeof window.gtag === 'function') {
+      window.gtag('event', 'booking_complete', { service: current().services.join(' + '), booking_ref: d.ref });
+    }
+    function booked() {
+      if (told) return;
+      told = true;
+      closeCard();
+      answer({ ok: true, ref: d.ref, saved: true, stylist: d.stylist || null, calendar: d.calendar || null });
+    }
+    try {
+      var link = new URL(d.cardOfferUrl, window.location.href);
+      api = '/api/appointment?ref=' + encodeURIComponent(link.searchParams.get('ref')) + '&t=' + encodeURIComponent(link.searchParams.get('t'));
+    } catch (e) { booked(); return; }
+    // A slow form must not leave them wondering whether they are booked.
+    var slow = setTimeout(booked, 9000);
+    fetch(api, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'card-offer' }),
+    }).then(function (r) {
+      if (!r.ok) throw new Error('no card form');
+      return r.json();
+    }).then(function (b) {
+      return loadStripe().then(function (S) {
+        return S(b.publishableKey).initEmbeddedCheckout({
+          fetchClientSecret: function () { return Promise.resolve(b.clientSecret); },
+          onComplete: function () { cardKept(api, b.sessionId, booked); },
+        });
+      });
+    }).then(function (form) {
+      if (told) { form.destroy(); return; }
+      clearTimeout(slow);
+      var layer = cardShell(d, { skip: booked });
+      layer.form = form;
+      form.mount(layer.querySelector('.ss-card-form'));
+    }).catch(function () { clearTimeout(slow); booked(); });
+  }
+  // Finished in the form: the manage API reads the card from Stripe and keeps
+  // it. Stripe's webhook does the same, so after a few tries they go on.
+  function cardKept(api, sessionId, then) {
+    var slot = cardLayer && cardLayer.querySelector('.ss-card-form');
+    if (slot) slot.style.opacity = '.5';
+    var tries = 0;
+    (function ask() {
+      tries += 1;
+      fetch(api + '&card=saved&cs=' + encodeURIComponent(sessionId)).then(function (r) { return r.json(); }).then(function (b) {
+        if (b && b.cardSaved) { then(); return; }
+        throw new Error('not saved yet');
+      }).catch(function () { if (tries < 4) setTimeout(ask, 1500); else then(); });
+    })();
+  }
+
   // What the guest agrees to, said under Book Me Now! while the stylist they
   // chose is one the policy covers, in the words /api/services gives (the
   // same as Stripe's page shows). Asked for once, when the last step first
@@ -208,6 +286,8 @@ const BLOCK = `${START}
   // shows then too. The template redraws the popup and drops anything added
   // to it, so, as with ss-bk-polish, the line is put back whenever it goes.
   var cardPolicy;   // undefined: not asked yet; null: no policy
+  // Who the server booked (enquiry.js stylistSlug): first available's stylist.
+  var bookedSlug = null;
   function askCardPolicy() {
     cardPolicy = null;
     fetch('/api/services').then(function (r) { return r.json(); }).then(function (d) {
@@ -230,10 +310,13 @@ const BLOCK = `${START}
     if (!line) {
       line = document.createElement('p');
       line.id = 'ss-bk-consent';
-      line.style.cssText = 'margin:.625rem 0 0;font-size:.8125rem;line-height:1.45;color:#5b5b6b;text-align:center';
+      line.style.cssText = 'margin:0;padding:0 1.5rem 1.25rem;font-size:.8125rem;line-height:1.45;color:#5b5b6b;text-align:center';
     }
     if (line.previousElementSibling !== foot) foot.insertAdjacentElement('afterend', line);
-    if (line.textContent !== cardPolicy.consentText) line.textContent = cardPolicy.consentText;
+    // The chosen stylist's own fee when they have one (Luis, 2026-12-01);
+    // the salon's words for first available, whose stylist is not known yet.
+    var words = (cardPolicy.consentBy && cardPolicy.consentBy[stylistSlug() || bookedSlug]) || cardPolicy.consentText;
+    if (line.textContent !== words) line.textContent = words;
   }, 400);
 ${END}
 `;

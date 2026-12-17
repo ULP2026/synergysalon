@@ -79,7 +79,6 @@ test('why a visit cannot be paid for, said the same by the screen and by the pre
     await why(await visit(f, 'nina', [6000, null]), 'NOT_PRICED');
     await why(await visit(f, 'nina', 10000, { status: 'cancelled' }), 'VISIT_STATUS');
     await why(await visit(f, 'nina', 10000, { status: 'no_show' }), 'VISIT_STATUS');
-    await why(await visit(f, 'nina', 10000, { at: `${day(2)}T10:00:00-05:00` }), 'TOO_EARLY');
     await why(await visit(f, 'rosa'), 'NO_PAY');
     const held = await visit(f, 'nina');
     await f.db.query("UPDATE appointments SET hold_until = now() + interval '1 hour' WHERE id = $1::uuid", [held.id]);

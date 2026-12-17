@@ -2,9 +2,10 @@
  * /api/appointment?ref=…&t=… — what a guest can do with their own booking.
  *
  *   GET     look it up
- *   POST    finish a booking held for a card (card on file): { action }
+ *   POST    the card step, and a payment to approve: { action }
  *           'card'         Stripe's page for a new card
  *           'card-inline'  the same, as a form inside the website's popup
+ *           'card-offer'   the same form, optional, on a visit booked with no policy
  *           'card-code'    a code to the client on record, to reuse their card
  *           'card-verify'  check that code ({ code })
  *           'card-use'     attach the saved card, after a code or with { c }
@@ -22,6 +23,7 @@ import { DateTime } from 'luxon';
 
 import { availableSlots } from './_lib/availability.js';
 import { readCardLink, reusableCard, sendCardCode, useSavedCard, verifyCardCode } from './_lib/card-codes.js';
+import { canOfferCard, startCardOffer } from './_lib/card-offer.js';
 import {
   confirmCheckoutSession, consentFor, extendHoldOnce, isHeld, lateCancelFeeCents, publicOrigin,
   releaseHold, startCardCheckout,
@@ -276,6 +278,18 @@ export default handler({
         console.error('card form unavailable for', appt.ref, err.message);
         await releaseHold(db, appt.id, 'card unavailable');
         throw new HttpError(503, CARD_DOWN, 'card_unavailable');
+      }
+    }
+
+    // Optional (card-offer.js): the visit is booked already, so nothing that
+    // goes wrong here may give its time back or say it is not booked.
+    if (action === 'card-offer') {
+      if (!canOfferCard(appt)) throw new HttpError(409, 'There is no card to add to this visit here.', 'NO_CARD_OFFER');
+      try {
+        return json(res, 200, await startCardOffer(db, tenant, appt));
+      } catch (err) {
+        console.error('optional card form unavailable for', appt.ref, err.message);
+        throw new HttpError(503, 'The card form is unavailable right now. You are booked.', 'CARD_OFFER_DOWN');
       }
     }
 

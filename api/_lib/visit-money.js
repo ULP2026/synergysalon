@@ -145,12 +145,25 @@ export function payoutsFrom() {
  * does its undo, judged by the pay it undoes, so taking back early pay cannot
  * pull the balance below what was counted. A null go-live makes every row
  * false.
+ *
+ * A visit can be paid for on any day (RJ, 2026-12-16), and one paid ahead
+ * counts from the day of the visit on the salon's clock: until then the work
+ * is not done, and a refund would come after the money had left. Those rows
+ * are aheadSql's.
  */
-export const payableSql = (e, at) => `(CASE WHEN ${e}.visit_payment_id IS NOT NULL
-      THEN EXISTS (SELECT 1 FROM visit_payments pp WHERE pp.id = ${e}.visit_payment_id
+const visitSql = (e, at, day) => `EXISTS (SELECT 1 FROM visit_payments pp
+                     JOIN appointments pa ON pa.id = pp.appointment_id
+                     JOIN tenants pt ON pt.id = pp.tenant_id
+                   WHERE pp.id = ${e}.visit_payment_id
                      AND (pp.method = 'card' OR pp.kept_by = 'stylist')
-                     AND COALESCE(pp.charged_at, pp.authorized_at) >= ${at})
+                     AND COALESCE(pp.charged_at, pp.authorized_at) >= ${at}
+                     AND (pa.starts_at AT TIME ZONE pt.timezone)::date ${day} (now() AT TIME ZONE pt.timezone)::date)`;
+export const payableSql = (e, at) => `(CASE WHEN ${e}.visit_payment_id IS NOT NULL
+      THEN ${visitSql(e, at, '<=')}
       ELSE COALESCE((SELECT o.created_at FROM balance_entries o WHERE o.id = ${e}.undoes), ${e}.created_at) >= ${at} END)`;
+
+/** The rows payableSql will count once their visit's day comes. */
+const aheadSql = (e, at) => visitSql(e, at, '>');
 
 /** The first cash out a person makes is $1 at most (Chief), until one has been paid. */
 export const FIRST_CAP_CENTS = 100;
@@ -182,6 +195,9 @@ export async function balanceAt(tenantId, staffId, ids, db = null) {
     `SELECT (SELECT COALESCE(sum(e.amount_cents), 0)::bigint FROM balance_entries e
               WHERE e.tenant_id = $1::uuid AND (e.stylist_id = ANY($2::uuid[]) OR e.staff_user_id = $3::uuid)
                 AND ${payableSql('e', '$4::timestamptz')}) AS earned,
+            (SELECT COALESCE(sum(e.amount_cents), 0)::bigint FROM balance_entries e
+              WHERE e.tenant_id = $1::uuid AND (e.stylist_id = ANY($2::uuid[]) OR e.staff_user_id = $3::uuid)
+                AND ${aheadSql('e', '$4::timestamptz')}) AS ahead,
             COALESCE(sum(amount_cents) FILTER (WHERE status = 'paid'), 0)::bigint AS paid,
             COALESCE(sum(amount_cents) FILTER (WHERE status = 'processing'), 0)::bigint AS pending,
             count(*) FILTER (WHERE status = 'paid')::int AS paid_count,
@@ -202,6 +218,8 @@ export async function balanceAt(tenantId, staffId, ids, db = null) {
     availableCents: Math.max(0, left),
     owedCents: Math.max(0, -left),
     settling: r.settling,
+    // Paid ahead for visits still to come: theirs on the day of each.
+    aheadCents: Math.max(0, Number(r.ahead)),
     capCents: r.paid_count ? null : Math.max(0, FIRST_CAP_CENTS - Number(r.pending)),
     stylistId: ids[0] || null,
   };

@@ -71,7 +71,7 @@ test('only paid visits count, from $0, and a cash out takes from them once', { s
     const a = await visit(f);
     await payFor(f, a);
     g = await get(f, 'nina');
-    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 6780, paidCents: 0, pendingCents: 0, availableCents: 6780, owedCents: 0, settling: 0, capCents: 100 });
+    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 6780, paidCents: 0, pendingCents: 0, availableCents: 6780, owedCents: 0, settling: 0, aheadCents: 0, capCents: 100 });
     assert.equal(g.earnings.totalCents, 6780);
     assert.deepEqual([g.earnings.rows[0].ref, g.earnings.rows[0].cents, g.earnings.rows[0].salonCents], [a.ref, 6780, 5000]);
 
@@ -165,7 +165,7 @@ test('switched off, Payroll reads the same balance, and booked visits are not ow
     await visit(f);
     const g = await get(f, 'nina');
     assert.deepEqual(Object.keys(g), ['balance', 'earnings', 'stripe', 'history', 'team', 'canDecide', 'ledger', 'staffPay']);
-    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 0, paidCents: 0, pendingCents: 0, availableCents: 0, owedCents: 0, settling: 0, capCents: 100 });
+    assert.deepEqual(g.balance, { hasChair: true, earnedCents: 0, paidCents: 0, pendingCents: 0, availableCents: 0, owedCents: 0, settling: 0, aheadCents: 0, capCents: 100 });
     assert.equal(g.staffPay, null);
     assert.equal((await post(f, 'nina', { action: 'cashout', amount: 10 })).body.code, 'OVER_BALANCE');
     assert.equal((await f.db.query('SELECT count(*)::int AS n FROM cashout_requests WHERE tenant_id = $1::uuid', [f.t.id])).rows[0].n, 0);

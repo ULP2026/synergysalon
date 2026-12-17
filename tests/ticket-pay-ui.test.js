@@ -67,8 +67,6 @@ test('a paid ticket loses the buttons the server would refuse', () => {
   assert.match(p, /if \(!paid\) \{ mini\.push\(b\('no_show'/);
   // No Delete Ticket at all since 2026-12-12 (Sydaria's list, RJ), paid or not.
   assert.ok(!p.includes('data-ad="delete"'));
-  // Refunded to take the right amount: payment can be taken again, the record stays.
-  assert.match(p, /co\?\.canPay && \(a\.status === 'completed' \|\| \(a\.checkedInAt && !due\)\)/);
   // A stylist prices their own ticket only while the server says it can be edited.
   assert.match(html, /const canPrice = [^;]*tktPay\?\.canEditTicket/);
 });
@@ -187,4 +185,45 @@ test('a client with no card can have one saved from checkout itself', () => {
   const b = body('payStaffHtml');
   assert.match(b, /NO_CARD'[\s\S]{0,200}data-pay="save-card"/);
   assert.match(html, /act === 'save-card'\) \{ saveClientCard\(b, apptOpen\?\.contactId\)/);
+});
+
+test('Checkout is there before the client is checked in, on any day (RJ, 2026-12-16)', () => {
+  const draw = (a, co) => {
+    const els = {};
+    const at = (id) => { els[id] ||= { innerHTML: '', textContent: '', hidden: false }; return els[id]; };
+    new Function('$', 'co', 'a', `${HELP}
+      let apptOpen, priceEdit = null, svcEdit = null, diaryNoShowAfter = {}; const tktPay = co;
+      const initialsOf = () => 'ZZ', statusChips = () => '', clientTag = () => '', ticketLines = () => '', canPrice = () => true, mayBeNoShow = () => false;
+      const paintTicketDetails = () => {}, paintPaySection = () => {}, paintTicketHistory = () => {};
+      ${body('paintTicket')}
+      paintTicket(a);`)(at, co, a);
+    return els.adMini.innerHTML;
+  };
+  const a = { ref: 'R1', status: 'booked', checkedInAt: null, guestName: 'ZZ' };
+  const n = (h) => h.split('data-ad="checkout"').length - 1;
+  const before = draw(a, CO);
+  assert.equal(n(before), 1);
+  assert.match(before, /data-ad="check_in"/);
+  assert.equal(n(draw({ ...a, checkedInAt: '2026-12-16T15:00:00Z' }, CO)), 1, 'never twice');
+  assert.equal(n(draw(a, { ...CO, canPay: false, why: { code: 'NO_PAY', message: 'x' } })), 0);
+  assert.equal(n(draw(a, { on: false, ref: 'R1', payments: [] })), 0);
+  // Marked done first and paid for after; and refunded, to take the right amount.
+  assert.equal(n(draw({ ...a, status: 'completed', checkedInAt: '2026-12-16T15:00:00Z' }, CO)), 1);
+  assert.equal(n(draw({ ...a, checkedInAt: '2026-12-16T15:00:00Z' }, { ...CO, payments: [{ ...PAID, status: 'refunded' }] })), 1);
+  // Paid ahead, a client may still need another day: only Move stays of the three.
+  const paid = draw(a, { ...CO, canPay: false, payment: PAID, payments: [PAID] });
+  assert.match(paid, /data-ad="move"/);
+  assert.doesNotMatch(paid, /data-ad="(cancel|no_show|checkout)"/);
+  assert.doesNotMatch(draw(a, { ...CO, canPay: false, payment: { ...PAID, status: 'charging' }, payments: [PAID] }), /data-ad="move"/);
+  // And what stops it is said on the ticket whatever the day.
+  const { ticketMoney } = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'],
+    `let tktPay = ${JSON.stringify({ ...CO, canPay: false, why: { code: 'NO_PAY', message: 'Set how Kim is paid first.' } })}; let vpRefund = null; let vpNote = null; let vpBusy = false;`);
+  assert.match(ticketMoney({ ref: 'R1' }), /Set how Kim is paid first\./);
+});
+
+test('Payroll says what was paid ahead, and when it joins the balance', () => {
+  const { ledgerSummary } = lift(['ledgerSummary'], "const signedMoney = finMoney; const shareLine = () => '';");
+  const b = { earnedCents: 0, paidCents: 0, pendingCents: 0, availableCents: 0, owedCents: 0, settling: 0, aheadCents: 6780 };
+  assert.match(ledgerSummary(b, { rows: [] }), /\$67\.80 was paid ahead for visits still to come\. It is added on the day of each visit\./);
+  assert.doesNotMatch(ledgerSummary({ ...b, aheadCents: 0 }, { rows: [] }), /paid ahead/);
 });

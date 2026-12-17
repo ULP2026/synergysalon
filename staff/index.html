@@ -6971,7 +6971,6 @@ const I18N_ES = {
   'Taking payment in the app is not switched on.': 'Cobrar en la app no está activado.',
   'This visit is cancelled. Reopen it to take payment.': 'Esta visita está cancelada. Ábrela de nuevo para cobrar.',
   'This visit is marked a no-show. Mark it done if the client came.': 'Esta visita está marcada como ausencia. Márcala como hecha si el cliente vino.',
-  'Payment can be taken from the day of the visit.': 'Se puede cobrar desde el día de la visita.',
   'Give every service on the ticket a price first.': 'Ponle primero un precio a cada servicio del ticket.',
   'Card charges are not switched on yet.': 'Los cobros con tarjeta aún no están activados.',
   'There is no card saved for this client.': 'No hay tarjeta guardada para este cliente.',
@@ -6991,6 +6990,8 @@ const I18N_ES_RX = [
   [/^(\$[\d,.]+) refunded$/, '$1 reembolsado'],
   [/^Type an amount from \$0\.01 to (\$[\d,.]+)\.$/, 'Escribe un monto de $0.01 a $1.'],
   [/^(\d+) card payments? (?:is|are) still settling and will be added here soon\.$/, (m, n) => `${n} ${n === '1' ? 'pago con tarjeta' : 'pagos con tarjeta'} por liquidar; se agregará aquí pronto.`],
+  [/^(\$[\d,.]+) paid ahead, for visits still to come$/, (m, c) => `${c} pagado por adelantado, de visitas por venir`],
+  [/^(\$[\d,.]+) was paid ahead for visits still to come\. It is added on the day of each visit\.$/, (m, c) => `${c} se pagó por adelantado de visitas por venir. Se agrega el día de cada visita.`],
   [/^(\d+) card payments? still settling$/, (m, n) => `${n} ${n === '1' ? 'pago con tarjeta' : 'pagos con tarjeta'} por liquidar`],
   [/^(\$[\d,.]+) added for (.+)\.$/, '$1 agregado para $2.'],
   [/^(.+) \((\$[\d,.]+) to cash out\)$/, '$1 ($2 por cobrar)'],
@@ -8572,6 +8573,7 @@ function paintPayroll() {
         <span class="pr-lbl">Earned Income</span>
         ${b.pendingCents ? `<span class="pr-held">${esc(finMoney(b.pendingCents))} on its way</span>` : ''}
         ${b.settling ? `<span class="pr-held">${b.settling === 1 ? '1 card payment still settling' : `${b.settling} card payments still settling`}</span>` : ''}
+        ${b.aheadCents ? `<span class="pr-held">${esc(finMoney(b.aheadCents))} paid ahead, for visits still to come</span>` : ''}
         ${b.owedCents ? `<span class="pr-held">${esc(finMoney(b.owedCents))} owed to the salon</span>` : ''}
       </div>
       <button type="button" class="btn pr-go" id="prCashOut">${ic('dollar')}Cash Out</button>
@@ -8664,6 +8666,7 @@ function ledgerSummary(b, e) {
       ${b.owedCents ? line('Owed to the salon', finMoney(b.owedCents)) : ''}
     </div>
     ${b.settling ? `<p class="ps-foot">${b.settling === 1 ? '1 card payment is' : `${b.settling} card payments are`} still settling and will be added here soon.</p>` : ''}
+    ${b.aheadCents ? `<p class="ps-foot">${esc(finMoney(b.aheadCents))} was paid ahead for visits still to come. It is added on the day of each visit.</p>` : ''}
     <div class="ps-h"><h3>What it is made of</h3></div>
     <div class="ps-list" role="list">${e.rows.length ? e.rows.map(row).join('') : '<p class="ps-empty">Nothing yet. Each visit shows here once it is paid for.</p>'}</div>`;
 }
@@ -12461,9 +12464,9 @@ function ticketMoney(a) {
   const co = tktPay?.ref === a.ref ? tktPay : null;
   if (!co || (!co.on && !co.payments?.length)) return '';
   const unpaid = !co.payment && co.payments[0]?.status !== 'refunded' && co.payments[0]?.status !== 'dispute_lost';
-  // Why it cannot be paid for is said only where somebody might expect to:
-  // not on a visit still days away, nor on one that was called off.
-  const why = unpaid && co.why && !['TOO_EARLY', 'VISIT_STATUS', 'AWAITING_CARD'].includes(co.why.code) ? `<p class="tkt-hint">${esc(co.why.message)}</p>` : '';
+  // Why it cannot be paid for is said on any day's visit, since payment is
+  // taken on any day, but not on one that was called off.
+  const why = unpaid && co.why && !['VISIT_STATUS', 'AWAITING_CARD'].includes(co.why.code) ? `<p class="tkt-hint">${esc(co.why.message)}</p>` : '';
   // A link sent for the client to approve on their phone (pay-link.js).
   const sent = unpaid && co.link ? `<p class="tkt-hint">${esc(`Waiting for the client to approve ${finMoney(co.link.totalCents)} on their phone · link until ${holdUntilText(co.link.expiresAt)}`)}</p>` : '';
   const none = unpaid && co.on ? `<div class="vp-none"><div class="tkt-pay"><span>Status</span><span class="chip">Not paid yet</span></div>${sent || why}</div>` : '';
@@ -13130,12 +13133,16 @@ function paintTicket(a) {
   if (a.status === 'booked') {
     // Cancelling is ordinary: the guest called off and the slot goes back on
     // sale. It is kept well apart from deleting, which leaves nothing.
-    if (!paid) { mini.push(b('no_show', 'No Show')); mini.push(b('cancel', 'Cancel Appt.')); mini.push(b('move', 'Move Appt.')); }
+    if (!paid) { mini.push(b('no_show', 'No Show')); mini.push(b('cancel', 'Cancel Appt.')); }
+    // Paid ahead, the client may still need another day: the same stylist's
+    // day and time can change, which is all the server allows then.
+    if (!paid || co.payment.status === 'paid') mini.push(b('move', 'Move Appt.'));
     if (a.checkedInAt && !paid) mini.push(b('undo_check_in', 'Undo check-in'));
     if (a.checkedInAt && due) mini.push(b('complete', 'Done'));
   }
-  // Marked done first and paid for after, or refunded to take the right amount.
-  if (co?.canPay && (a.status === 'completed' || (a.checkedInAt && !due))) mini.push(b('checkout', 'Checkout'));
+  // On any visit that can be paid for, checked in or not, today's or ahead
+  // (RJ, 2026-12-16), unless it is already the main button.
+  if (co?.canPay && !(a.status === 'booked' && a.checkedInAt && due)) mini.push(b('checkout', 'Checkout'));
   // "Is this a no-show?" (Luis, 2026-12-01), over the buttons that answer it.
   const late = mayBeNoShow(a, Date.now(), diaryNoShowAfter)
     ? '<p class="note bad" style="flex-basis:100%;margin:0 0 6px">Not checked in yet, past the grace minutes. Mark a no-show if they did not come.</p>' : '';

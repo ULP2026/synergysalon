@@ -141,3 +141,31 @@ test('the card form opens inside the popup, and the page is only the fallback (2
   assert.ok(block.includes('ss-card-close'), 'a way back to the popup');
   assert.ok(block.includes('answer({ ok: false, error: CARD_HELD })'), 'and says the time is held');
 });
+
+test('with the policy off the form is offered and can be skipped, and the visit is booked either way (2026-12-17)', () => {
+  const a = adapter(read('index.html'));
+  const block = a.slice(a.indexOf(START), a.indexOf(END));
+  const offer = block.slice(block.indexOf('function cardOffer(d)'), block.indexOf('function cardKept('));
+  assert.ok(block.indexOf('d.cardUrl.charAt') < block.indexOf("typeof d.cardOfferUrl === 'string'"), 'a card that is needed comes first');
+  assert.ok(offer.includes("action: 'card-offer'"));
+  // Booked already: nothing on this road may answer otherwise or leave the page.
+  assert.ok(!offer.includes('ok: false'), 'never answered as not booked');
+  assert.ok(!offer.includes('toPage') && !offer.includes('location.href ='), 'never sent to the card page, which is for a held time');
+  assert.ok(offer.includes('setTimeout(booked, 9000)'), 'nor kept waiting on a slow form');
+  assert.ok(/catch\(function \(\) \{ clearTimeout\(slow\); booked\(\); \}\)/.test(offer), 'the form not there: booked');
+  assert.ok(block.includes('Save a card for your visit (optional)'));
+  assert.equal(block.split("'Skip for now'").length, 3, 'at the top and under the form');
+  assert.ok(block.includes('cardLayer.out()'), 'Escape is the same way out');
+  // It sits on <body>, whose own font is the browser's serif.
+  assert.ok(block.includes('font-family:"Geist Variable",Geist,system-ui,sans-serif'), 'in the salon font');
+});
+
+test('the script that writes the card step matches the pages', () => {
+  const s = read('scripts/card-step-adapter.mjs');
+  const open = 'const BLOCK = `${START}\n';
+  const from = s.indexOf(open) + open.length;
+  const inScript = s.slice(from, s.indexOf('${END}\n`;', from)).replaceAll('\\\\', '\\');
+  const a = adapter(read('index.html'));
+  const inPage = a.slice(a.indexOf(START) + START.length + 1, a.lastIndexOf('\n', a.indexOf(END)) + 1);
+  assert.equal(inScript, inPage, 'or running it would undo what the pages have');
+});

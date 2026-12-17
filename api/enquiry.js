@@ -30,6 +30,7 @@ import { CARD_UNAVAILABLE, SLOT_UNAVAILABLE, createBooking } from './_lib/bookin
 import {
   cardStepUrl, holdCooling, publicOrigin, releaseExpiredHolds, releaseHold,
 } from './_lib/card-hold.js';
+import { canOfferCard } from './_lib/card-offer.js';
 import { DEFAULT_TZ, ONLINE_BOOKING, shopFrom } from './_lib/config.js';
 import { previewAllowed } from './_lib/preview.js';
 import { cardFeesOn } from './_lib/stripe.js';
@@ -655,6 +656,15 @@ export default handler({
         cardUrl = cardStepUrl({ query }, tenant, appt, { origin: publicOrigin(req, tenant) });
       }
     }
+    // Nothing held it, so it is booked; the popup may still offer to save a
+    // card (card-offer.js), which the guest can skip. Under its own name:
+    // a page cached from before follows any cardUrl as a card that is needed.
+    // As above, only to the session that made the booking.
+    let cardOfferUrl = null;
+    if (body.complete && appt && !cardRequired && !bookingError && canOfferCard(appt)
+      && (Boolean(result.booked) || Boolean(sessionId && appt.booked_session_id === sessionId))) {
+      cardOfferUrl = cardStepUrl({ query }, tenant, appt, { origin: publicOrigin(req, tenant) });
+    }
     return json(res, 200, {
       // Whether the lead was kept, but not its record's id: that would say
       // which address or number is already a client, and nothing on the
@@ -673,6 +683,7 @@ export default handler({
       bookingError,
       cardRequired,
       ...(cardRequired ? { cardUrl } : {}),
+      ...(cardOfferUrl ? { cardOfferUrl } : {}),
     });
   },
 });

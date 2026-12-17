@@ -10,7 +10,7 @@
  * because the desk's word for who is at the screen proves nobody's inbox.
  */
 import { logChanges } from '../staff/_routes/contacts.js';
-import { customerFor } from './card-hold.js';
+import { cardKeptText, customerFor } from './card-hold.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 import { StripeError, cardFeesOn, createSetupCheckout, getCheckoutSession, getSetupIntent } from './stripe.js';
@@ -52,7 +52,7 @@ export async function startClientCard(req, tenant, user, contactId) {
       successUrl: `${back}&card=saved&cs={CHECKOUT_SESSION_ID}`,
       cancelUrl: `${back}&card=cancelled`,
       expiresAt,
-      consentText: `${tenant.name} keeps this card for paying for your visits at the salon. It is not charged now, and you approve each payment first.`,
+      consentText: cardKeptText(tenant.name),
       metadata: { tenant_id: tenant.id, contact_id: c.id, saved_for: PROFILE, staff_id: user.id },
       idempotencyKey: `cs-client-${c.id}-${user.id}-${expiresAt}`,
     });

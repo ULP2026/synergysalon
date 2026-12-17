@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
-import { arrange, call, cleanup, noStripe, quietEnv, setup, signed, stripe, visit } from './ticket-fixtures.js';
+import { arrange, call, cleanup, day, noStripe, quietEnv, setup, signed, stripe, visit } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -281,4 +281,90 @@ test("an Owner login whose own chair is linked to it sees that chair's balance, 
     const sent = [...s.made.values()];
     assert.deepEqual([sent.length, sent[0].amount, sent[0].destination], [1, 100, u.stripe_account_id]);
   } finally { await cleanup('pay10'); }
+});
+
+// RJ, 2026-12-16: a visit can be paid for on any day, so before it too. The
+// work is not done yet, so what it leaves the stylist waits for the visit.
+test('a visit paid for ahead can be paid by card or cash, and joins Cash Out on the day of the visit', { skip }, async () => {
+  const f = await setup('paya');
+  const s = bank();
+  try {
+    const ahead = await visit(f, 'nina', 10000, { at: `${day(15)}T12:00:00-05:00` });
+    const look = (await call(f.cookie.owner, 'GET', `checkout?ref=${ahead.ref}`)).body;
+    assert.deepEqual([look.canPay, look.why], [true, null]);
+    assert.equal((await pay(f, ahead)).status, 200);
+    let g = await get(f, 'nina');
+    assert.deepEqual([g.balance.availableCents, g.balance.earnedCents, g.balance.aheadCents], [0, 0, 6780]);
+    assert.deepEqual([g.earnings.count, g.earnings.rows.length, g.earnings.totalCents], [0, 0, 0], 'the list still adds up to the balance');
+    const no = await post(f, 'nina', { action: 'cashout' });
+    assert.deepEqual([no.status, no.body.error], [400, 'There is nothing to cash out yet.']);
+    assert.equal(s.made.size, 0, 'Stripe was not asked');
+
+    // Today's visit counts at once, beside it.
+    await pay(f, await visit(f));
+    g = await get(f, 'nina');
+    assert.deepEqual([g.balance.availableCents, g.balance.aheadCents], [6780, 6780]);
+
+    // The day comes. (A same-stylist move is the one change a paid visit allows.)
+    await f.db.query(
+      `UPDATE appointments SET starts_at = $2::timestamptz, during = tstzrange($2::timestamptz, $2::timestamptz + interval '5 minutes', '[)') WHERE id = $1::uuid`,
+      [ahead.id, `${day(0)}T23:30:00-05:00`]);
+    g = await get(f, 'nina');
+    assert.deepEqual([g.balance.availableCents, g.balance.aheadCents, g.earnings.count], [13560, 0, 2]);
+
+    // Cash the salon kept is in neither figure, ahead or not.
+    const cash = await visit(f, 'nina', 10000, { at: `${day(16)}T12:00:00-05:00` });
+    assert.equal((await pay(f, cash, { method: 'cash', keptBy: 'salon', card: undefined, last4: undefined })).status, 200);
+    assert.equal((await get(f, 'nina')).balance.aheadCents, 0);
+  } finally { await cleanup('paya'); }
+});
+
+test('a visit paid for ahead can be refunded, and then changed', { skip }, async () => {
+  const f = await setup('payb');
+  bank();
+  try {
+    const a = await visit(f, 'nina', 10000, { at: `${day(15)}T12:00:00-05:00` });
+    const paid = await pay(f, a);
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    const cancel = () => call(f.cookie.owner, 'POST', 'appointment', { ref: a.ref, action: 'cancel' });
+    const held = await cancel();
+    assert.deepEqual([held.status, held.body.code], [409, 'PAID_VISIT']);
+    const back = await call(f.cookie.owner, 'POST', 'checkout', { ref: a.ref, action: 'refund', payment: paid.body.payment.id, amountCents: 12000, expectedRefundedCents: 0 });
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.equal((await cancel()).status, 200);
+  } finally { await cleanup('payb'); }
+});
+
+test('a visit paid for ahead can still move to another day, with the same stylist', { skip }, async () => {
+  const f = await setup('payd');
+  bank();
+  try {
+    for (const who of ['nina', 'rosa']) {
+      await f.db.query('INSERT INTO stylist_services (stylist_id, service_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING', [f.chairs[who].id, f.svc.cut.id]);
+      for (let d = 0; d < 7; d += 1) {
+        await f.db.query("INSERT INTO stylist_hours (stylist_id, weekday, starts_at, ends_at) VALUES ($1::uuid, $2, '09:00', '17:00')", [f.chairs[who].id, d]);
+      }
+    }
+    const a = await visit(f, 'nina', 10000, { at: `${day(15)}T12:00:00-05:00` });
+    assert.equal((await pay(f, a)).status, 200);
+    const move = (o) => call(f.cookie.owner, 'POST', 'appointment', { ref: a.ref, action: 'move', notify: false, ...o });
+    const start = `${day(16)}T13:00:00-05:00`;
+    const other = await move({ start, stylist: f.chairs.rosa.slug });
+    assert.deepEqual([other.status, other.body.code], [409, 'PAID_VISIT'], JSON.stringify(other.body));
+    const r = await move({ start });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const { rows: [now] } = await f.db.query('SELECT starts_at, stylist_id FROM appointments WHERE id = $1::uuid', [a.id]);
+    assert.deepEqual([now.starts_at.toISOString(), now.stylist_id], [new Date(start).toISOString(), f.chairs.nina.id]);
+    assert.equal((await get(f, 'nina')).balance.aheadCents, 6780);
+  } finally { await cleanup('payd'); }
+});
+
+test('removing somebody says what they were paid ahead, though none of it can be cashed out yet', { skip }, async () => {
+  const f = await setup('payc');
+  bank();
+  try {
+    await pay(f, await visit(f, 'nina', 10000, { at: `${day(15)}T12:00:00-05:00` }));
+    const r = await call(f.cookie.owner, 'POST', 'team', { action: 'delete', id: f.users.nina.id, keepAppointments: true });
+    assert.deepEqual([r.status, r.body.code, r.body.balanceCents], [409, 'HAS_BALANCE', 6780]);
+  } finally { await cleanup('payc'); }
 });

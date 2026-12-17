@@ -207,8 +207,9 @@ async function guardUpcoming(tenant, user, body, stylistIds, name) {
 async function guardBalance(tenant, body, staffId, chairIds, name) {
   if (body.leaveBalance === true) return;
   const b = await balanceAt(tenant.id, staffId, chairIds);
-  if (!(b.availableCents + b.pendingCents) && !b.settling) return;
-  const cents = b.availableCents + b.pendingCents;
+  // What clients paid ahead too: theirs on the day of each visit.
+  const cents = b.availableCents + b.pendingCents + b.aheadCents;
+  if (!cents && !b.settling) return;
   const left = [cents ? `$${(cents / 100).toFixed(2)} they have not been paid` : '',
     b.settling ? `${b.settling} card payment${b.settling === 1 ? '' : 's'} still going through` : ''].filter(Boolean).join(' and ');
   const err = new HttpError(409, `${name} still has ${left}. Once they are removed it cannot be paid from the app.`, 'HAS_BALANCE');

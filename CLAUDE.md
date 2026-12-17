@@ -3022,6 +3022,32 @@ Where it lives in the console (Task 12):
   `tests/settings-layout-ui.test.js`. Still waiting on Luis: whether the
   fee is required, and what stylists see in Salon Settings.
 
+- **With the policy off, the website still offers the card form**
+  (2026-12-17, RJ: "if dina have turn off or even other stylist its been
+  asked but its optional"). The visit is booked outright first; then
+  `/api/enquiry`'s final reply carries `cardOfferUrl` (its own name, so a
+  cached older page never follows it as a needed `cardUrl`), and the same
+  layer opens as "Save a card for your visit (optional)" with Skip for now
+  (Escape too). Whatever happens the popup answers "You're booked!": the
+  form not there within 9 seconds, Stripe down, skipped. `card-offer.js`,
+  `POST /api/appointment {action: 'card-offer'}`; `confirmCard` puts the
+  card on the visit, and on the client when the booking owns them
+  (`metadata.optional`). No policy is stored, so no fee can ever ride on
+  it; its words are Save a card's (`cardKeptText`). Offered only while a
+  saved card can pay (`SAVED_CARD_CHECKOUT`, `publishableKey()`). The
+  pages' block is written by `scripts/card-step-adapter.mjs`: change it
+  there and run it, never in a page. `tests/card-offer.integration.test.js`.
+- **Checkout on any day** (2026-12-17, RJ, from a Jan 1 ticket that said
+  "Payment can be taken from the day of the visit."). That rule is gone:
+  a visit can be paid for before its day, and Checkout is on the ticket
+  before check-in too (the main button once checked in). The stylist's
+  part of a visit paid ahead joins their balance on the day of the visit,
+  salon clock (`payableSql`); until then it is `aheadCents`, said on
+  Payroll as paid ahead, and counted when somebody is being removed. A paid
+  visit is still held as paid for (no cancel, No Show, price or stylist
+  change until refunded), but Move Appt. now shows on it, since the same
+  stylist's day and time may change.
+  `tests/payroll-payable.integration.test.js`, `tests/ticket-pay-ui.test.js`.
 - **The card form is inside the booking popup** (asked for 2026-12-11,
   RJ: "I don't want this on the next page"). Book Me Now! with a covered
   stylist no longer sends the guest to the manage page: the adapter's
