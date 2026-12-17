@@ -3630,6 +3630,16 @@ must stay that way: anything committed here is served publicly.
   on the home page and change it there too: `tests/starting-price-ui.test.js`
   compares them.
 
+- **Online booking is paused (2026-12-17, Luis, Humans channel: "TURN OFF
+  ALL SYNERGYSALON ONLINE BOOKING ASAP").** The `ss-booking-paused` block is
+  back on all nine pages (every Book link, `/book` and `/pricing`'s included,
+  opens the call-the-salon notice) and `ONLINE_BOOKING = false`, so the
+  server makes no booking from the website, the hosted page or a client's
+  text to Karen. The desk, Appt. Book and the team through Karen book as
+  before, and visits already booked keep their manage page. To reopen,
+  revert this commit. Where a note below says booking is live, this one wins.
+
+
 - **Online booking is live again (2026-11-06, asked for).** The
   `ss-booking-paused` block is gone from all nine pages and
   `ONLINE_BOOKING = true`, so every "Book" opens the real survey and the

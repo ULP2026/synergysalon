@@ -34,9 +34,10 @@ export const DEFAULT_TZ = 'America/New_York';
  * a guest through the whole survey before refusing them, or lets a cached
  * page through.
  */
-// Back on 2026-11-06 (asked for: "make it live the booking in website"),
-// with the pause block removed from all nine pages in the same commit.
-export const ONLINE_BOOKING = true;
+// Paused on 2026-12-17 (asked for by Luis: "turn off all Synergy Salon online
+// booking"), with the pause block back on all nine pages in the same commit.
+// To turn it back on, revert that commit.
+export const ONLINE_BOOKING = false;
 
 /**
  * Whether clients see a booking's price: in their confirmation and the other
