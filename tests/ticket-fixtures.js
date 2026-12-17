@@ -14,6 +14,7 @@ import { createSession } from '../api/_lib/auth.js';
 import { pool } from '../api/_lib/db.js';
 import { ensureSchema } from '../api/_lib/ensure-schema.js';
 import { StripeError, setStripeTransport } from '../api/_lib/stripe.js';
+import { refundVisit } from '../api/_lib/visit-pay.js';
 import router from '../api/staff/[action].js';
 
 export const TZ = 'America/New_York';
@@ -76,6 +77,20 @@ export function call(cookie, method, path, body) {
       headers: { cookie, host: 'localhost', origin: 'http://localhost' }, body,
     }, respond(resolve));
   });
+}
+
+/**
+ * The refund itself, as an approved request makes it (refund-requests.js),
+ * answered in the shape a request gets. No endpoint makes one without that
+ * review; what the review does is tests/refund-review.integration.test.js's.
+ */
+export async function refundNow(f, who, ref, body) {
+  try {
+    return { status: 200, body: await refundVisit(f.t, f.users[who], ref, body) };
+  } catch (err) {
+    if (!err.status) throw err;
+    return { status: err.status, body: { error: err.message, code: err.code } };
+  }
 }
 
 /** A signed event through the webhook, its body a raw stream as Vercel hands it over. */

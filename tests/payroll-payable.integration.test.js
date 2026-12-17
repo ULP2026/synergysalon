@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
-import { arrange, call, cleanup, day, noStripe, quietEnv, setup, signed, stripe, visit } from './ticket-fixtures.js';
+import { arrange, call, cleanup, day, noStripe, quietEnv, setup, signed, stripe, visit, refundNow } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -329,7 +329,7 @@ test('a visit paid for ahead can be refunded, and then changed', { skip }, async
     const cancel = () => call(f.cookie.owner, 'POST', 'appointment', { ref: a.ref, action: 'cancel' });
     const held = await cancel();
     assert.deepEqual([held.status, held.body.code], [409, 'PAID_VISIT']);
-    const back = await call(f.cookie.owner, 'POST', 'checkout', { ref: a.ref, action: 'refund', payment: paid.body.payment.id, amountCents: 12000, expectedRefundedCents: 0 });
+    const back = await refundNow(f, 'owner', a.ref, { payment: paid.body.payment.id, amountCents: 12000, expectedRefundedCents: 0 });
     assert.equal(back.status, 200, JSON.stringify(back.body));
     assert.equal((await cancel()).status, 200);
   } finally { await cleanup('payb'); }

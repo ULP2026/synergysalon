@@ -85,7 +85,7 @@ test('a new total or a new screen asks for the signature again', () => {
 });
 
 test('the ticket shows that the client signed, with the signature', () => {
-  const row = (consent) => lift(['paymentRow', 'vpRefundPanel', 'payWay'],
+  const row = (consent) => lift(['paymentRow', 'vpRefundPanel', 'vpRefundState', 'payWay'],
     `${STATUS} let vpRefund = null; let vpNote = null; let vpBusy = false;`).paymentRow({
     id: 'p1', method: 'card', keptBy: null, status: 'paid', card: { brand: 'visa', last4: '1234' }, serviceCents: 6000, tipCents: 1200,
     totalCents: 7200, refundedCents: 0, error: null, by: 'Kim', at: '2026-12-14T15:42:00Z', receiptSentAt: null, consent,

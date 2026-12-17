@@ -75,19 +75,16 @@ test("a stylist's policy saves on, window and grace for that stylist, and never 
   assert.ok(es('The no-show policy is saved.'));
 });
 
-test('fees: every action is locked while in flight, refunds confirm and say what was refunded', () => {
+test('fees: every action is locked while in flight, and asking for a refund says what was already refunded', () => {
   const act = body('feeAct');
   assert.match(act, /feeBusy\.has\(id\)\) return/);
   assert.match(act, /feeBusy\.add\(id\)/);
   assert.match(act, /finally \{\s*feeBusy\.delete\(id\)/);
-  assert.match(act, /REFUND_DONE/);
-  assert.match(act, /That refund already went through\./);
   assert.match(act, /refreshFee\(id\)/);
   assert.match(body('feeActs'), /feeBusy\.has\(f\.id\) \? ' disabled'/);
   const panel = body('feeRefundPanel');
   assert.match(panel, /Already refunded: /);
   assert.match(panel, /refund-go/);
-  assert.match(panel, /refund-next/);
   // Resend's notSent reasons are shown, share by share.
   assert.match(act, /notSent/);
   for (const code of ['paid_after_waive', 'stale_attempt_paid', 'charge_mismatch', 'payout_pending', 'payout_failed',
@@ -196,7 +193,7 @@ const PHRASES = [
   // Fees to review
   'Fees to review', 'No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.',
   'Card charges are not switched on yet, so Approve cannot charge anything yet.', 'Waiting', 'Decided',
-  'No fees waiting for a decision.', 'No fees decided yet.', 'The stylist decides each no-show fee for their own clients.',
+  'Nothing waiting for a decision.', 'Nothing decided yet.', 'The stylist decides each no-show fee for their own clients.',
   'No-show', 'Late cancel', 'Awaiting review', 'Charging', 'Needs the client’s bank', 'Waived', 'Refunded', 'Disputed',
   'Refunded after a dispute', 'Approve', 'Waive', 'Try again', 'Refund', 'Resend payout', 'Amount to refund',
   'Some of it was not sent:', 'That refund already went through.',
@@ -393,7 +390,7 @@ test("the desk reads out, ticks and sends the stylist's own fee, and covers only
 // Luis, 2026-12-01: "stylist alone". Approve, Waive and Try again only on a
 // fee the server says is this person's to decide; refunds stay the owner's.
 test('Approve and Waive show only on a fee this person decides, and the card says who decides', () => {
-  const { feeActs } = lift(['feeActs'], `const feeBusy = new Set(); const RESENDABLE = [];
+  const { feeActs } = lift(['feeActs'], `const feeBusy = new Set(); const RESENDABLE = []; const feeRefundWaiting = () => null;
     const esc = (s) => String(s); let feeRefund = null;
     let feeData = { canReview: true }; let moneyCfg = { canEdit: true };`);
   const mine = feeActs({ id: 'a', status: 'pending_review', canDecide: true, amountCents: 2500 });

@@ -23,7 +23,7 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 
 test('a fee refunded in full offers no Resend payout and says nothing is waiting', () => {
   const src = `${constSrc('FEE_WHY')}\n${constSrc('feeWhy')}\nconst FEE_BANK = 'bank';\n${constSrc('RESENDABLE')}\n${constSrc('feeRefunded')}\n${constSrc('feeWhyFor')}
-    const feeBusy = new Set(); const feeRefund = null; const moneyCfg = { canEdit: true };\n${fnSrc('feeActs')}\nreturn { feeActs, feeWhyFor };`;
+    const feeBusy = new Set(); const feeRefund = null; const moneyCfg = { canEdit: true }; const feeRefundWaiting = () => null;\n${fnSrc('feeActs')}\nreturn { feeActs, feeWhyFor };`;
   const { feeActs, feeWhyFor } = new Function('esc', src)(esc);
   const fee = { id: 'f', status: 'succeeded', amountCents: 100, refundedCents: 0, error: 'payout_pending' };
   assert.ok(feeActs(fee).includes('Resend payout'));

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
-import { call, cleanup, noStripe, quietEnv, setup, signed, stripe, visit } from './ticket-fixtures.js';
+import { call, cleanup, noStripe, quietEnv, setup, signed, stripe, visit, refundNow } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -89,7 +89,7 @@ test('only paid visits count, from $0, and a cash out takes from them once', { s
 
     // Refunded after it was paid out: what is owed back waits for the next visit, never below $0.
     const p = (await call(f.cookie.owner, 'GET', `checkout?ref=${a.ref}`)).body.payment;
-    await call(f.cookie.owner, 'POST', 'checkout', { ref: a.ref, action: 'refund', payment: p.id, amountCents: 12000, expectedRefundedCents: 0 });
+    await refundNow(f, 'owner', a.ref, { payment: p.id, amountCents: 12000, expectedRefundedCents: 0 });
     g = await get(f, 'nina');
     assert.deepEqual([g.balance.availableCents, g.balance.owedCents], [0, 7000]);
     await payFor(f, await visit(f));

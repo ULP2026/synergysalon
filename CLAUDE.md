@@ -766,10 +766,8 @@ Where it lives in the console (Task 12):
   price, never one typed for it (`withoutOwnPrices`, `chairHasLoginSql`),
   its prices are not kept when saved, Team hides its price boxes, and
   Karen will not set one. **Fees to review** (`#feeCard`): Waiting and Decided;
-  Approve, Waive, Try again, and for the owner and admins Refund (amount,
-  then a confirm showing what was already refunded; a 409 `REFUND_DONE`
-  says "That refund already went through." and reads the fee again) and
-  Resend payout (with `notSent`'s reasons). Every action locks its row
+  Approve, Waive, Try again, Refund (asks for one; below, "Every refund is
+  reviewed first") and, for the owner and admins, Resend payout (with `notSent`'s reasons). Every action locks its row
   until the answer (`feeBusy`). Error codes are said in plain words
   (`FEE_WHY`). **Stylist pay** (`#payCard`, owner and admins): commission %
   (two decimals) or booth rent (amount, week or month, start), the rent
@@ -923,7 +921,27 @@ Where it lives in the console (Task 12):
 - **A fee refunded in full pays nothing out** (Boss, 2026-12-15): every
   share is owed back, `applyRefund` relabels the fee (`labelFee`), Resend is
   a 409, and the console shows no Resend payout and no "waiting" line.
-- **A refund is made once per press.** PATCH `{fee, action:'refund'}`
+- **Every refund is reviewed first** (RJ, 2026-12-17: "when stylist or who
+  ever click refund it needs to go 1st or review to Fees to review").
+  `refund-requests.js`, table `refund_requests` (migration 080, also in
+  ensure-schema). **Refund** on a ticket's payment or on a paid fee only
+  asks: an amount and a reason, by anyone who can open the ticket or sees
+  the fee, the owner and the salon device included. No money moves; the
+  ticket says "Refund waiting for review" and it waits in Settings, Money,
+  Fees to review (`refunds` beside `fees` on `GET money?fees=`; a stylist
+  sees their own chair's, no buttons). Only the owner or an admin decides
+  (`PATCH money {refund: id, action: 'approve'|'decline'}`), and Approve is
+  the only caller of `refundVisit` and `refundFee`: no endpoint refunds at
+  once any more, and an old tab's Refund is a 400 (`NO_REASON`). One waiting
+  request a payment (`REFUND_WAITING`). Approving twice refunds once: the
+  refund is made against the refunded total written on the request, and one
+  Approve at a time holds it (`busy_until`). Stripe's answer lost, it stays
+  waiting as `tried` and cannot be declined (`REFUND_CHECKING`) until
+  Approve again, or the webhook, says what happened. Another refund made
+  meanwhile makes it `stale`: it can only be declined. Cash and an outside
+  card are given back by hand; approving records it.
+  `tests/refund-review.integration.test.js`, `tests/refund-review-ui.test.js`.
+- **A refund is made once per press.** `refundFee` (and `refundVisit`)
   needs `expectedRefundedCents`, the refunded total the console showed;
   under the lock a different total is 409 `REFUND_CHANGED` with the
   current total, so a double submit never refunds twice.

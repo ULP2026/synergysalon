@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 
-import { call, cleanup, hook, mailbox, noStripe, quietEnv, setup, signed, stripe, visit } from './ticket-fixtures.js';
+import { call, cleanup, hook, mailbox, noStripe, quietEnv, refundNow, setup, signed, stripe, visit } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -43,8 +43,8 @@ test('services, tip, total and the card, emailed once and kept', { skip }, async
 
     // It opens again as it was sent, also after a refund, for the stylist whose client it is.
     const { body: p } = await call(f.cookie.owner, 'GET', `checkout?ref=${v.ref}`);
-    assert.equal((await call(f.cookie.owner, 'POST', 'checkout', {
-      ref: v.ref, action: 'refund', payment: p.payment.id, amountCents: 12000, expectedRefundedCents: 0,
+    assert.equal((await refundNow(f, 'owner', v.ref, {
+      payment: p.payment.id, amountCents: 12000, expectedRefundedCents: 0,
     })).body.ok, true);
     const open = await call(f.cookie.nina, 'GET', `business?sent=${row.id}`);
     assert.equal(open.status, 200, JSON.stringify(open.body));

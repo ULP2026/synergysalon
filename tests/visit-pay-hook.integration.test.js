@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 
 import { setFeeReadWaitsForTests } from '../api/_lib/settlement.js';
-import { call, cleanup, eventId, hook, mailbox, noStripe, quietEnv, setup, signed, stripe, visit, written } from './ticket-fixtures.js';
+import { call, cleanup, eventId, hook, mailbox, noStripe, quietEnv, setup, signed, stripe, visit, written, refundNow } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -110,7 +110,7 @@ test("a refund made in Stripe's own dashboard is booked by the difference", { sk
     assert.equal(await result('charge.refunded', ch), 'already');
     assert.equal((await written(f, payment.id)).balance, 2000 - 220 + 2000);
     // One the app made is not booked again by its own webhook.
-    await call(f.cookie.owner, 'POST', 'checkout', { ref: a.ref, action: 'refund', payment: payment.id, amountCents: 6000, expectedRefundedCents: 6000 });
+    await refundNow(f, 'owner', a.ref, { payment: payment.id, amountCents: 6000, expectedRefundedCents: 6000 });
     assert.equal(await result('charge.refunded', ch), 'already');
     const w = await written(f, payment.id);
     assert.deepEqual([w.p.status, w.balance], ['refunded', -220]);
@@ -130,7 +130,7 @@ test('a dispute holds the share until it is decided; lost, it is taken back with
       const bal = async () => { const w = await written(f, payment.id); return [w.p.status, w.balance]; };
       assert.equal(await result('charge.dispute.created', dp), 'disputed');
       assert.deepEqual(await bal(), ['disputed', 0]);
-      const no = await call(f.cookie.owner, 'POST', 'checkout', { ref: a.ref, action: 'refund', payment: payment.id, amountCents: 100, expectedRefundedCents: 0 });
+      const no = await refundNow(f, 'owner', a.ref, { payment: payment.id, amountCents: 100, expectedRefundedCents: 0 });
       assert.equal(no.body.code, 'PAYMENT_STATE');
       assert.equal((await pay(f, a)).body.code, 'DISPUTED');
       // Won: back as it was. An open event arriving late does not freeze it again.

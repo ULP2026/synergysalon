@@ -3219,6 +3219,11 @@
   .fee-ref p { margin: 0 0 8px; }
   .fee-ref label { margin: 0; }
   .fee-ref .cof-money { max-width: 220px; }
+  .fee-ref label + label { margin-top: 10px; }
+  .fee-ref textarea { width: 100%; min-height: 58px; resize: vertical; }
+  .fee-ref .cof-acts { margin-top: 10px; }
+  .vp-wait { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--raise); display: grid; gap: 3px; }
+  .vp-wait .chip { justify-self: start; }
   .pay-list { display: grid; gap: 10px; }
   .pay-row { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; background: var(--card);
              box-shadow: 0 2px 8px rgba(30, 31, 92, .05); }
@@ -6811,8 +6816,19 @@ const I18N_ES = {
     'Las tarifas por ausencia y cancelación tardía esperan aquí a una persona. No se cobra nada hasta que alguien la apruebe.',
   'Card charges are not switched on yet, so Approve cannot charge anything yet.':
     'Los cobros con tarjeta aún no están activados, así que Aprobar todavía no puede cobrar nada.',
-  'Waiting': 'Pendientes', 'Decided': 'Decididas', 'No fees waiting for a decision.': 'No hay tarifas esperando una decisión.',
-  'No fees decided yet.': 'Aún no hay tarifas decididas.',
+  'Waiting': 'Pendientes', 'Decided': 'Decididas', 'Nothing waiting for a decision.': 'Nada espera una decisión.',
+  'Nothing decided yet.': 'Aún no hay nada decidido.',
+  'Refunds wait here too, until the owner or an admin approves them.': 'Los reembolsos también esperan aquí, hasta que la dueña o un administrador los apruebe.',
+  'Refund waiting for review': 'Reembolso pendiente de revisión', 'Waiting for review': 'Por revisar', 'Send for review': 'Enviar a revisión',
+  'Why?': '¿Por qué?', 'Decline': 'Rechazar', 'Approve refund': 'Aprobar reembolso', 'Declined': 'Rechazado', 'Refund declined': 'Reembolso rechazado',
+  'Refund request': 'Solicitud de reembolso', 'Say why, so it can be reviewed.': 'Escribe el motivo para que se pueda revisar.',
+  'Nothing is refunded until the owner or an admin approves it.': 'No se reembolsa nada hasta que la dueña o un administrador lo apruebe.',
+  'Sent for review. Nothing is refunded until the owner or an admin approves it.': 'Enviado a revisión. No se reembolsa nada hasta que la dueña o un administrador lo apruebe.',
+  'Declined. Nothing was refunded.': 'Rechazado. No se reembolsó nada.',
+  'Another refund of this payment was made after this one was asked for. Decline it, and ask again if it is still needed.':
+    'Se hizo otro reembolso de este pago después de pedir este. Recházalo y vuelve a pedirlo si todavía hace falta.',
+  'Stripe has not said yet whether this refund went through. Press Approve refund again to find out. It is never sent twice.':
+    'Stripe aún no ha dicho si este reembolso se hizo. Pulsa Aprobar reembolso otra vez para averiguarlo. Nunca se envía dos veces.',
   'The stylist decides each no-show fee for their own clients.': 'Cada estilista decide la tarifa por no presentarse de sus propios clientes.',
   'Late cancel': 'Cancelación tardía', 'Awaiting review': 'Por revisar', 'Charging': 'Cobrando',
   'Needs the client’s bank': 'Necesita al banco del cliente', 'Waived': 'Perdonada', 'Refunded': 'Reembolsada',
@@ -7057,6 +7073,8 @@ const I18N_ES_RX = [
   [/^Awaiting card · until (.+)$/, (m, r) => `Esperando tarjeta · hasta ${r.replace(/^Today, /, 'hoy, ').replace(/^Tomorrow, /, 'mañana, ')}`],
   [/^Fee failed: (.+)$/, (m, r) => `Cobro fallido: ${I18N_ES[r] || r}`],
   [/^Waiting \((\d+)\)$/, 'Pendientes ($1)'], [/^Marked by (.+)$/, 'Marcada por $1'],
+  [/^Asked by (.+)$/, 'Pedido por $1'], [/^Approved by (.+)$/, 'Aprobado por $1'], [/^Declined by (.+)$/, 'Rechazado por $1'],
+  [/^of (\$[\d,.]+)$/, 'de $1'],
   [/^(\$[\d,.]+) refunded$/, '$1 reembolsado'],
   [/^Already refunded: (\$[\d,.]+) of (\$[\d,.]+)\.$/, 'Ya reembolsado: $1 de $2.'],
   [/^Refund (\$[\d,.]+)\?$/, '¿Reembolsar $1?'], [/^Up to (\$[\d,.]+)\.$/, 'Hasta $1.'],
@@ -9058,10 +9076,11 @@ let moneyCfg = null;          // GET /api/staff/money
 let moneyBusy = false;        // a policy or pay-settings save in flight
 const payBusy = new Set();    // stylists whose pay is being saved
 let feeView = 'pending';      // 'pending' | 'recent'
-let feeData = { pending: null, recent: null, canReview: false };
+let feeData = { pending: null, recent: null, canReview: false, refunds: { pending: [], recent: [] }, canApproveRefunds: false };
 const feeBusy = new Set();    // fees with a request in flight: their buttons stay disabled
 const feeNotes = new Map();   // fee id -> { text, kind }, said under the row
-let feeRefund = null;         // { id, step: 'amount' | 'confirm', cents, text }
+let feeRefund = null;         // a refund being asked for: { id, text, why, shown }
+let refundAsk = null;         // the waiting refund whose Approve is being confirmed
 
 const CARD_BRANDS = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover',
   diners: 'Diners Club', jcb: 'JCB', unionpay: 'UnionPay' };
@@ -9467,7 +9486,8 @@ async function loadFees() {
   if (!feeData[feeView]) paintFeeCard(true);
   try {
     const [p, r] = await Promise.all([api('/api/staff/money?fees=pending'), api('/api/staff/money?fees=recent')]);
-    feeData = { pending: p.fees, recent: r.fees, canReview: Boolean(p.canReview) };
+    feeData = { pending: p.fees, recent: r.fees, canReview: Boolean(p.canReview),
+      refunds: { pending: p.refunds || [], recent: r.refunds || [] }, canApproveRefunds: Boolean(p.canApproveRefunds) };
   } catch (err) {
     if (err.message === 'signed out') return;
     host.innerHTML = `<h2 class="ahead" id="feeTitle">${ic('dollar')}Fees to review</h2><p class="muted small">${esc(err.message)}</p>`;
@@ -9476,6 +9496,9 @@ async function loadFees() {
   paintFeeCard();
   watchCharging(true);
 }
+
+/** The refund of this fee waiting for review, if there is one. */
+const feeRefundWaiting = (f) => feeData.refunds.pending.find((x) => x.feeId === f.id);
 
 function feeActs(f) {
   const busy = feeBusy.has(f.id) ? ' disabled' : '';
@@ -9490,11 +9513,12 @@ function feeActs(f) {
     // Nobody can decide it any more (the stylist left): the owner may only waive it.
     out.push(b('waive', 'Waive'));
   }
-  // Refund and Resend are the owner's and admins' (settlement.js), the same
-  // people the server lets change the settings.
+  // Refund only asks for one, so it is for anyone who sees the fee; one at a
+  // time. While its own panel is open, the panel's buttons are the ones to press.
+  if (f.status === 'succeeded' && (f.refundedCents || 0) < f.amountCents && feeRefund?.id !== f.id && !feeRefundWaiting(f)) out.push(b('refund', 'Refund'));
+  // Resend is the owner's and admins' (settlement.js), the same people the
+  // server lets change the settings.
   if (moneyCfg?.canEdit) {
-    // While its own refund panel is open, the panel's buttons are the ones to press.
-    if (f.status === 'succeeded' && (f.refundedCents || 0) < f.amountCents && feeRefund?.id !== f.id) out.push(b('refund', 'Refund'));
     if (RESENDABLE.includes(f.error) && !feeRefunded(f)) out.push(b('resend', 'Resend payout'));
   }
   return out.join('');
@@ -9506,17 +9530,48 @@ function feeRefundPanel(f) {
   const left = f.amountCents - done;
   const busy = feeBusy.has(f.id) ? ' disabled' : '';
   const already = `<p class="small">Already refunded: ${esc(finMoney(done))} of ${esc(finMoney(f.amountCents))}.</p>`;
-  if (feeRefund.step === 'confirm') {
-    return `<div class="fee-ref">${already}
-      <p><b>Refund ${esc(finMoney(feeRefund.cents))}?</b></p>
-      <div class="cof-acts"><button type="button" class="btn quiet sm" data-fee-act="refund-back"${busy}>Back</button>
-        <button type="button" class="btn sm" data-fee-act="refund-go"${busy}>Refund</button></div></div>`;
-  }
   return `<div class="fee-ref">${already}
     <label><span>Amount to refund</span><span class="cof-money"><i aria-hidden="true">$</i><input data-fee-amt inputmode="decimal" autocomplete="off" value="${esc(feeRefund.text || '')}"></span>
       <small class="cof-hint">Up to ${esc(finMoney(left))}.</small></label>
-    <div class="cof-acts"><button type="button" class="btn quiet sm" data-fee-act="refund-cancel">Cancel</button>
-      <button type="button" class="btn sm" data-fee-act="refund-next">Next</button></div></div>`;
+    <label><span>Why?</span><textarea data-fee-why maxlength="300" rows="2">${esc(feeRefund.why || '')}</textarea></label>
+    <p class="small muted">Nothing is refunded until the owner or an admin approves it.</p>
+    <div class="cof-acts"><button type="button" class="btn quiet sm" data-fee-act="refund-cancel"${busy}>Cancel</button>
+      <button type="button" class="btn sm" data-fee-act="refund-go"${busy}>Send for review</button></div></div>`;
+}
+
+const REFUND_REQ = { pending: ['pending', 'Waiting for review'], approved: ['ok', 'Refunded'], declined: ['', 'Declined'] };
+/**
+ * One refund somebody asked for. Only the owner or an admin gets its buttons
+ * (the server refuses anyone else), and Approve asks once more, since it is
+ * what sends the money back.
+ */
+function refundReqRow(x) {
+  const [cls, label] = REFUND_REQ[x.status];
+  const said = feeNotes.get(x.id);
+  const busy = feeBusy.has(x.id) ? ' disabled' : '';
+  const way = x.card ? cardLabel(x.card) : x.method === 'cash' ? 'Cash' : x.method === 'outside_card' ? 'Card, outside the app' : '';
+  const b = (act, text, solid) => `<button type="button" class="btn sm${solid ? '' : ' quiet'}" data-refund-act="${act}"${busy}>${text}</button>`;
+  const open = x.status === 'pending' && feeData.canApproveRefunds;
+  const sure = open && refundAsk === x.id && !x.stale;
+  const byHand = x.method === 'card' ? '' : '<p class="small">Give the money back yourself. This only records it.</p>';
+  const why = x.stale ? 'Another refund of this payment was made after this one was asked for. Decline it, and ask again if it is still needed.'
+    : x.checking ? 'Stripe has not said yet whether this refund went through. Press Approve refund again to find out. It is never sent twice.' : '';
+  return `<div class="fee-row" data-refund="${esc(x.id)}">
+    <div class="fee-top">
+      <span class="fee-who"><b>${esc(x.client || 'Client')}</b>
+        <small><span>Refund request</span>${x.kind === 'fee' ? ` · <span>${esc(FEE_KIND[x.feeKind] || '')}</span>` : ''}${x.stylist ? ` · <span>${esc(x.stylist)}</span>` : ''} · <span>${esc(fmtWhen(x.askedAt, { month: 'short', day: 'numeric' }))}</span></small>
+        ${x.askedBy ? `<small>Asked by ${esc(x.askedBy)}</small>` : ''}
+        ${x.decidedBy ? `<small>${x.status === 'approved' ? 'Approved' : 'Declined'} by ${esc(x.decidedBy)}</small>` : ''}</span>
+      <span class="fee-amt"><b>${esc(finMoney(x.amountCents))}</b><span class="chip ${cls}">${label}</span>
+        <small>of ${esc(finMoney(x.totalCents))}</small>${way ? `<small>${esc(way)}</small>` : ''}</span>
+    </div>
+    <p class="fee-why" data-no-i18n>${esc(x.reason)}</p>
+    ${why ? `<p class="fee-why">${why}</p>` : ''}
+    ${said ? `<p class="note ${said.kind || 'bad'}">${esc(said.text)}</p>` : ''}
+    ${sure ? `<div class="fee-ref"><p><b>Refund ${esc(finMoney(x.amountCents))}?</b></p>${byHand}
+      <div class="cof-acts">${b('back', 'Back')}${b('approve', 'Refund', true)}</div></div>` : ''}
+    <div class="fee-acts">${open && !sure ? `${x.checking ? '' : b('decline', 'Decline')}${x.stale ? '' : b('ask', 'Approve refund', true)}` : ''}</div>
+  </div>`;
 }
 
 function feeRow(f) {
@@ -9533,6 +9588,7 @@ function feeRow(f) {
     </div>
     ${why ? `<p class="fee-why">${esc(why)}</p>` : ''}
     ${said ? `<p class="note ${said.kind || 'bad'}">${esc(said.text)}</p>${(said.list || []).length ? `<ul class="fee-ns">${said.list.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}` : ''}
+    ${feeRefundWaiting(f) ? '<p class="fee-why">Refund waiting for review</p>' : ''}
     ${feeRefundPanel(f)}
     <div class="fee-acts">${feeActs(f)}</div>
   </div>`;
@@ -9541,16 +9597,18 @@ function feeRow(f) {
 function paintFeeCard(loading = false) {
   const host = $('feeCard');
   const list = feeData[feeView] || [];
-  const waiting = feeData.pending?.length || 0;
+  const refunds = feeData.refunds[feeView];
+  const waiting = (feeData.pending?.length || 0) + feeData.refunds.pending.length;
   host.innerHTML = `<h2 class="ahead" id="feeTitle">${ic('dollar')}Fees to review</h2>
     <p class="asub">No-show and late-cancel fees wait here for a person. Nothing is charged until someone approves it.</p>
+    <p class="asub">Refunds wait here too, until the owner or an admin approves them.</p>
     ${moneyCfg && !moneyCfg.chargesReady ? '<p class="cof-off">Card charges are not switched on yet, so Approve cannot charge anything yet.</p>' : ''}
     <div class="seg wrapseg fin-seg" id="feeSeg" role="group" aria-label="Fees">
       <button type="button" data-fee-view="pending" aria-pressed="${feeView === 'pending'}">Waiting${waiting ? ` (${waiting})` : ''}</button>
       <button type="button" data-fee-view="recent" aria-pressed="${feeView === 'recent'}">Decided</button>
     </div>
-    <div class="fee-list">${loading ? skeleton(2) : list.length ? list.map(feeRow).join('')
-      : `<p class="au-empty">${feeView === 'pending' ? 'No fees waiting for a decision.' : 'No fees decided yet.'}</p>`}</div>
+    <div class="fee-list">${loading ? skeleton(2) : list.length || refunds.length ? refunds.map(refundReqRow).join('') + list.map(feeRow).join('')
+      : `<p class="au-empty">${feeView === 'pending' ? 'Nothing waiting for a decision.' : 'Nothing decided yet.'}</p>`}</div>
     <p class="small muted cof-who">The stylist decides each no-show fee for their own clients.</p>`;
 }
 
@@ -9579,7 +9637,7 @@ async function refreshFee(id) {
 
 const FEE_DONE = {
   approve: 'Approved. The card is being charged.', retry: 'Tried again. The card is being charged.',
-  waive: 'Waived. Nothing is charged.', refund: 'Refunded.', resend: 'Payout sent again.',
+  waive: 'Waived. Nothing is charged.', resend: 'Payout sent again.',
 };
 /**
  * The note under a fee after a press, or none. "Being charged" is true only
@@ -9628,7 +9686,7 @@ const SHARE_NAME = { stylist: 'Stylist’s share', salon: 'Salon’s share', boo
 /**
  * One fee action. Its row's buttons are disabled from the click until the
  * answer (feeBusy, and the button itself at once): a second click must never
- * send a second request, a refund above all.
+ * send a second request.
  */
 async function feeAct(id, action, extra = {}) {
   if (feeBusy.has(id)) return;
@@ -9642,24 +9700,11 @@ async function feeAct(id, action, extra = {}) {
     const done = feeDoneNote(action, r.fee);
     if (list.length) feeNotes.set(id, { text: 'Some of it was not sent:', kind: 'bad', list });
     else if (done) feeNotes.set(id, { text: done, kind: 'ok' });
-    if (action === 'refund') feeRefund = null;
   } catch (err) {
     if (err.message === 'signed out') return;
-    if (err.code === 'REFUND_DONE') {
-      // Stripe already made this refund (the salon's dashboard, or an
-      // earlier click whose answer was lost): say so and show the fee as it is.
-      feeRefund = null;
-      feeNotes.set(id, { text: 'That refund already went through.', kind: 'ok' });
-      await refreshFee(id);
-    } else {
-      feeNotes.set(id, { text: err.message, kind: 'bad' });
-      // Somebody else decided it meanwhile, or a refund's total moved (it may
-      // have gone through): show what it is now.
-      if (err.code === 'FEE_STATE' || action === 'refund') {
-        if (action === 'refund') feeRefund = null;
-        await refreshFee(id);
-      }
-    }
+    feeNotes.set(id, { text: err.message, kind: 'bad' });
+    // Somebody else decided it meanwhile: show what it is now.
+    if (err.code === 'FEE_STATE') await refreshFee(id);
   } finally {
     feeBusy.delete(id);
     paintFeeCard();
@@ -9667,7 +9712,61 @@ async function feeAct(id, action, extra = {}) {
   }
 }
 
+/** Asks for a fee's refund: it waits here, under Waiting, and nothing moves. */
+async function sendFeeRefund(id, cents) {
+  if (feeBusy.has(id)) return;
+  feeBusy.add(id);
+  feeNotes.delete(id);
+  paintFeeCard();
+  try {
+    const r = await api('/api/staff/money', { method: 'PATCH',
+      body: JSON.stringify({ fee: id, action: 'refund', amountCents: cents, expectedRefundedCents: feeRefund.shown, reason: feeRefund.why }) });
+    feeData.refunds.pending.push(r.refund);
+    feeRefund = null;
+    feeNotes.set(id, { text: 'Sent for review. Nothing is refunded until the owner or an admin approves it.', kind: 'ok' });
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    feeNotes.set(id, { text: err.message, kind: 'bad' });
+    // It moved meanwhile: start over from what is true now.
+    if (['REFUND_CHANGED', 'REFUND_WAITING', 'FEE_STATE'].includes(err.code)) { feeRefund = null; feeBusy.delete(id); await loadFees(); }
+  } finally {
+    feeBusy.delete(id);
+    paintFeeCard();
+  }
+}
+
+/** The owner's decision on a waiting refund. Its buttons stay off until the answer. */
+async function refundAct(id, action) {
+  if (feeBusy.has(id)) return;
+  feeBusy.add(id);
+  feeNotes.delete(id);
+  paintFeeCard();
+  try {
+    const r = await api('/api/staff/money', { method: 'PATCH', body: JSON.stringify({ refund: id, action }) });
+    if (r.notice) feeNotes.set(id, { text: r.notice, kind: 'ok' });
+    toast(action === 'approve' ? r.notice || 'Refunded.' : 'Declined. Nothing was refunded.', r.notice ? '' : 'ok');
+  } catch (err) {
+    if (err.message === 'signed out') return;
+    feeNotes.set(id, { text: err.message, kind: 'bad' });
+  }
+  refundAsk = null;
+  feeBusy.delete(id);
+  // Where it belongs now, and the fee it was for with its new figures.
+  await loadFees();
+}
+
 $('feeCard').addEventListener('click', (e) => {
+  const x = e.target.closest('button[data-refund-act]');
+  if (x) {
+    if (x.disabled) return;
+    const rid = x.closest('[data-refund]').dataset.refund;
+    const what = x.dataset.refundAct;
+    if (what === 'ask') { refundAsk = rid; feeNotes.delete(rid); paintFeeCard(); return; }
+    if (what === 'back') { refundAsk = null; paintFeeCard(); return; }
+    x.disabled = true;
+    refundAct(rid, what);
+    return;
+  }
   const v = e.target.closest('[data-fee-view]');
   if (v) { feeView = v.dataset.feeView; paintFeeCard(); return; }
   const b = e.target.closest('button[data-fee-act]');
@@ -9676,29 +9775,23 @@ $('feeCard').addEventListener('click', (e) => {
   const f = findFee(id);
   if (!f) return;
   const act = b.dataset.feeAct;
-  if (act === 'refund') { feeRefund = { id, step: 'amount', text: '' }; feeNotes.delete(id); paintFeeCard(); return; }
-  if (act === 'refund-cancel') { feeRefund = null; paintFeeCard(); return; }
-  if (act === 'refund-back') { feeRefund = { ...feeRefund, step: 'amount' }; paintFeeCard(); return; }
-  if (act === 'refund-next') {
-    const text = b.closest('.fee-ref').querySelector('[data-fee-amt]').value;
-    const cents = dollarsToCents(text);
+  if (act === 'refund') { feeRefund = { id, text: '', why: '', shown: f.refundedCents || 0 }; feeNotes.delete(id); paintFeeCard(); return; }
+  if (act === 'refund-cancel') { feeRefund = null; feeNotes.delete(id); paintFeeCard(); return; }
+  if (act === 'refund-go') {
+    const panel = b.closest('.fee-ref');
     const left = f.amountCents - (f.refundedCents || 0);
-    if (!cents || Number.isNaN(cents) || cents > left) {
-      feeNotes.set(id, { text: `Type an amount from $0.01 to ${finMoney(left)}.`, kind: 'bad' });
-      feeRefund = { ...feeRefund, text };
-      paintFeeCard();
-      return;
-    }
-    feeNotes.delete(id);
-    // The refunded total on screen when the amount was chosen goes with the
-    // refund: the server refuses it if the fee's has moved since, so a
-    // second press of the same refund is never made twice.
-    feeRefund = { id, step: 'confirm', cents, text, shown: f.refundedCents || 0 };
-    paintFeeCard();
+    // The refunded total on screen when the panel opened goes with it: the
+    // server refuses the ask if the fee's has moved since.
+    feeRefund = { ...feeRefund, text: panel.querySelector('[data-fee-amt]').value, why: panel.querySelector('[data-fee-why]').value.trim() };
+    const cents = dollarsToCents(feeRefund.text);
+    const bad = !cents || Number.isNaN(cents) || cents > left ? `Type an amount from $0.01 to ${finMoney(left)}.`
+      : feeRefund.why ? '' : 'Say why, so it can be reviewed.';
+    if (bad) { feeNotes.set(id, { text: bad, kind: 'bad' }); paintFeeCard(); return; }
+    b.disabled = true;
+    sendFeeRefund(id, cents);
     return;
   }
   b.disabled = true;
-  if (act === 'refund-go') { feeAct(id, 'refund', { amountCents: feeRefund.cents, expectedRefundedCents: feeRefund.shown }); return; }
   feeAct(id, act);
 });
 
@@ -12385,7 +12478,7 @@ $('adPay').addEventListener('click', async (e) => {
 // did before. Nothing here works out money except adding the tip on screen;
 // the server refuses a total that is not its own.
 let tktPay = null;      // the open ticket's checkout, or null while it is not known
-let vpRefund = null;   // { id, step: 'amount' | 'confirm', cents, text, shown }
+let vpRefund = null;   // a refund being asked for: { id, text, why, shown }
 let vpNote = null;     // { id, text, kind }, said under that payment
 let vpBusy = false;
 
@@ -12411,32 +12504,37 @@ function payWay(p) {
   return p.method === 'card' ? cardLabel(p.card) : p.method === 'cash' ? 'Cash' : 'Card, outside the app';
 }
 
-/** The refund of one payment, as a fee's is made: an amount, then a yes. */
+/** Asking for a payment to be refunded: how much, and why. The owner or an admin approves it in Fees to review. */
 function vpRefundPanel(p) {
   if (!vpRefund || vpRefund.id !== p.id) return '';
   const left = p.totalCents - p.refundedCents;
   const busy = vpBusy ? ' disabled' : '';
-  const byHand = p.method === 'card' ? '' : '<p class="small">Give the money back yourself. This only records it.</p>';
-  if (vpRefund.step === 'confirm') {
-    return `<div class="fee-ref"><p><b>Refund ${esc(finMoney(vpRefund.cents))}?</b></p>${byHand}
-      <div class="cof-acts"><button type="button" class="btn quiet sm" data-vp="refund-back"${busy}>Back</button>
-        <button type="button" class="btn sm" data-vp="refund-go"${busy}>Refund</button></div></div>`;
-  }
-  return `<div class="fee-ref">${byHand}
+  return `<div class="fee-ref">
     <label><span>Amount to refund</span><span class="cof-money"><i aria-hidden="true">$</i><input data-vp-amt inputmode="decimal" autocomplete="off" value="${esc(vpRefund.text || '')}"></span>
       <small class="cof-hint">Up to ${esc(finMoney(left))}.</small></label>
-    <div class="cof-acts"><button type="button" class="btn quiet sm" data-vp="refund-cancel">Cancel</button>
-      <button type="button" class="btn sm" data-vp="refund-next">Next</button></div></div>`;
+    <label><span>Why?</span><textarea data-vp-why maxlength="300" rows="2">${esc(vpRefund.why || '')}</textarea></label>
+    <p class="small muted">Nothing is refunded until the owner or an admin approves it.</p>
+    <div class="cof-acts"><button type="button" class="btn quiet sm" data-vp="refund-cancel"${busy}>Cancel</button>
+      <button type="button" class="btn sm" data-vp="refund-go"${busy}>Send for review</button></div></div>`;
+}
+
+/** The last refund asked for on a payment, while it waits or after it was declined; a made one shows on the payment itself. */
+function vpRefundState(x) {
+  if (!x || x.status === 'approved') return '';
+  const waits = x.status === 'pending';
+  return `<div class="vp-wait"><span class="chip ${waits ? 'pending' : ''}">${waits ? 'Refund waiting for review' : 'Refund declined'}</span>
+    <small><b>${esc(finMoney(x.amountCents))}</b> · <span data-no-i18n>${esc(x.reason)}</span></small>
+    ${x.askedBy ? `<small>Asked by ${esc(x.askedBy)}</small>` : ''}${!waits && x.decidedBy ? `<small>Declined by ${esc(x.decidedBy)}</small>` : ''}</div>`;
 }
 
 /** One payment, or one try that took nothing. */
-function paymentRow(p, canRefund) {
+function paymentRow(p, canRefund, asked = null) {
   const [cls, label] = PAY_STATUS[p.status] || ['', p.status];
   const tried = p.status === 'failed' || p.status === 'requires_action';
   const said = vpNote?.id === p.id ? vpNote : null;
   const acts = [];
   if (p.status === 'charging') acts.push(`<button type="button" class="btn quiet sm" data-vp="check"${vpBusy ? ' disabled' : ''}>Check again</button>`);
-  if (canRefund && p.status === 'paid' && p.refundedCents < p.totalCents && vpRefund?.id !== p.id) {
+  if (canRefund && p.status === 'paid' && p.refundedCents < p.totalCents && vpRefund?.id !== p.id && asked?.status !== 'pending') {
     acts.push('<button type="button" class="btn quiet sm" data-vp="refund">Refund</button>');
   }
   const bits = [`<small><span>Services</span> ${esc(finMoney(p.serviceCents))} · <span>Tip</span> ${esc(finMoney(p.tipCents))}</small>`];
@@ -12454,6 +12552,7 @@ function paymentRow(p, canRefund) {
       <small data-no-i18n>${esc(p.consent.text)}</small></div>` : ''}
     ${p.status === 'charging' ? '<p class="vp-why">Waiting for Stripe’s answer. Do not take another payment until it is known.</p>' : ''}
     ${said ? `<p class="note ${said.kind}">${esc(said.text)}</p>` : ''}
+    ${vpRefundState(asked)}
     ${vpRefundPanel(p)}
     ${acts.length ? `<div class="vp-acts">${acts.join('')}</div>` : ''}
   </div>`;
@@ -12470,7 +12569,7 @@ function ticketMoney(a) {
   // A link sent for the client to approve on their phone (pay-link.js).
   const sent = unpaid && co.link ? `<p class="tkt-hint">${esc(`Waiting for the client to approve ${finMoney(co.link.totalCents)} on their phone · link until ${holdUntilText(co.link.expiresAt)}`)}</p>` : '';
   const none = unpaid && co.on ? `<div class="vp-none"><div class="tkt-pay"><span>Status</span><span class="chip">Not paid yet</span></div>${sent || why}</div>` : '';
-  return none + co.payments.map((p) => paymentRow(p, co.canRefund)).join('');
+  return none + co.payments.map((p) => paymentRow(p, co.canRefund, (co.refunds || []).find((x) => x.paymentId === p.id))).join('');
 }
 
 /** Payment's whole section: the money, then the card and fee line it always had. */
@@ -12502,20 +12601,18 @@ $('adPay').addEventListener('click', async (e) => {
   if (!p) return;
   const act = b.dataset.vp;
   const again = () => paintPaySection(a);
-  if (act === 'refund') { vpRefund = { id: p.id, step: 'amount', text: '' }; vpNote = null; again(); $('adPay').querySelector('[data-vp-amt]')?.focus(); return; }
+  if (act === 'refund') { vpRefund = { id: p.id, text: '', why: '', shown: p.refundedCents }; vpNote = null; again(); $('adPay').querySelector('[data-vp-amt]')?.focus(); return; }
   if (act === 'refund-cancel') { vpRefund = null; vpNote = null; again(); return; }
-  if (act === 'refund-back') { vpRefund = { ...vpRefund, step: 'amount' }; again(); return; }
-  if (act === 'refund-next') {
-    const text = b.closest('.fee-ref').querySelector('[data-vp-amt]').value;
-    const cents = dollarsToCents(text);
+  let cents = null;
+  if (act === 'refund-go') {
+    const panel = b.closest('.fee-ref');
     const left = p.totalCents - p.refundedCents;
-    const bad = !cents || Number.isNaN(cents) || cents > left;
-    vpNote = bad ? { id: p.id, text: `Type an amount from $0.01 to ${finMoney(left)}.`, kind: 'bad' } : null;
-    // What the screen showed as refunded when the amount was chosen goes with
-    // it, so the same refund pressed twice is refused, never made twice.
-    vpRefund = bad ? { ...vpRefund, text } : { id: p.id, step: 'confirm', cents, text, shown: p.refundedCents };
-    again();
-    return;
+    vpRefund = { ...vpRefund, text: panel.querySelector('[data-vp-amt]').value, why: panel.querySelector('[data-vp-why]').value.trim() };
+    cents = dollarsToCents(vpRefund.text);
+    const bad = !cents || Number.isNaN(cents) || cents > left ? `Type an amount from $0.01 to ${finMoney(left)}.`
+      : vpRefund.why ? '' : 'Say why, so it can be reviewed.';
+    vpNote = bad ? { id: p.id, text: bad, kind: 'bad' } : null;
+    if (bad) { again(); return; }
   }
   vpBusy = true;
   again();
@@ -12524,15 +12621,16 @@ $('adPay').addEventListener('click', async (e) => {
       const r = await payPost({ ref: a.ref, action: 'check' });
       vpNote = r.payment?.status === 'charging' ? { id: p.id, text: 'Still going through. Check again in a minute.', kind: '' } : null;
     } else if (act === 'refund-go') {
-      await payPost({ ref: a.ref, action: 'refund', payment: p.id, amountCents: vpRefund.cents, expectedRefundedCents: vpRefund.shown });
+      // What the screen showed as refunded goes with it: refused if it has moved since.
+      await payPost({ ref: a.ref, action: 'refund', payment: p.id, amountCents: cents, expectedRefundedCents: vpRefund.shown, reason: vpRefund.why });
       vpRefund = null;
-      vpNote = { id: p.id, text: 'Refunded.', kind: 'good' };
+      vpNote = { id: p.id, text: 'Sent for review. Nothing is refunded until the owner or an admin approves it.', kind: 'good' };
     }
   } catch (err) {
     if (err.message === 'signed out') { vpBusy = false; return; }
-    vpNote = { id: p.id, text: err.code === 'REFUND_DONE' ? 'That refund already went through.' : err.message, kind: err.code === 'REFUND_DONE' ? 'good' : 'bad' };
-    // A lost answer keeps the amount, to press again safely; anything else starts over from what is true now.
-    if (err.status !== 502) vpRefund = null;
+    vpNote = { id: p.id, text: err.message, kind: 'bad' };
+    // It moved meanwhile: start over from what is true now. Anything else keeps what was typed.
+    if (['REFUND_CHANGED', 'REFUND_WAITING', 'PAYMENT_STATE'].includes(err.code)) vpRefund = null;
   }
   vpBusy = false;
   await reloadTicket(a.ref);

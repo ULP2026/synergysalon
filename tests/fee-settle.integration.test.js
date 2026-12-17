@@ -29,7 +29,7 @@ import { setGooglePushForTests } from '../api/_lib/google-mirror.js';
 import { setGoogleReaderForTests } from '../api/_lib/google-busy.js';
 import { accrueRent, ledgerDue, periodStartFor, rentStatement } from '../api/_lib/rent.js';
 import { StripeError, createTransfer, setStripeTransport } from '../api/_lib/stripe.js';
-import { setAfterMarkForTests, setAfterSendForTests, setFeeReadWaitsForTests } from '../api/_lib/settlement.js';
+import { refundFee, setAfterMarkForTests, setAfterSendForTests, setFeeReadWaitsForTests } from '../api/_lib/settlement.js';
 import router from '../api/staff/[action].js';
 import ticketRoute from '../api/staff/_routes/appointment.js';
 import moneyRoute from '../api/staff/_routes/money.js';
@@ -95,13 +95,23 @@ function callRoute(route, url, body, method, cookie) {
 }
 const money = (f, who, body) => callRoute(moneyRoute, '/api/staff/money', body, 'PATCH', f.cookie[who]);
 /**
- * The console's Refund, with the refunded total it showed: by default the
- * fee's as it stands (a fresh look), or `shown` for a stale screen.
+ * The refund itself, as an approved request makes it (refund-requests.js;
+ * the review is tested at the end of this file), with the refunded total it
+ * was asked against: by default the fee's as it stands, or `shown` for a
+ * stale one. Answered in the shape a request gets.
  */
+async function refundDirect(f, who, ...args) {
+  try {
+    return { status: 200, body: { ok: true, fee: await refundFee(f.t, f[who], ...args) } };
+  } catch (err) {
+    if (!err.status) throw err;
+    return { status: err.status, body: { error: err.message, code: err.code } };
+  }
+}
 async function refund(f, who, fee, amountCents, shown) {
   const expectedRefundedCents = shown ?? (await pool().query(
     'SELECT refunded_cents FROM fee_charges WHERE id = $1::uuid', [fee])).rows[0]?.refunded_cents ?? 0;
-  return money(f, who, { fee, action: 'refund', amountCents, expectedRefundedCents });
+  return refundDirect(f, who, fee, amountCents, expectedRefundedCents);
 }
 
 const sign = (raw, t = Math.floor(Date.now() / 1000)) =>
@@ -1385,7 +1395,7 @@ test('two identical refund presses give one refund', { skip }, async () => {
     assert.deepEqual([a.status, b.status].sort(), [200, 409], JSON.stringify([a.body, b.body]));
     assert.equal(state.refunds.size, 1);
     assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 3000);
-    assert.equal((await money(f, 'owner', { fee: c.fee.id, action: 'refund', amountCents: 100 })).status, 400,
+    assert.equal((await refundDirect(f, 'owner', c.fee.id, 100)).status, 400,
       'the refunded total shown is required');
   });
 });
@@ -1531,7 +1541,7 @@ test('a refund whose answer was lost, then booked by its webhook, is not made ag
     const { rows: [ob] } = await db.query(
       `INSERT INTO staff_users (tenant_id, email, password_hash, name, role, onboarded_at)
        VALUES ($1::uuid, $2::text, 'x', 'ZZ Cof Settle B owner', 'owner', now()) RETURNING *`, [tb.id, `${TENANT}-b-owner@example.com`]);
-    const other = await callRoute(moneyRoute, '/api/staff/money', { fee: c.fee.id, action: 'refund', amountCents: 100, expectedRefundedCents: 10000 },
+    const other = await callRoute(moneyRoute, '/api/staff/money', { fee: c.fee.id, action: 'refund', amountCents: 100, expectedRefundedCents: 10000, reason: 'ZZ' },
       'PATCH', await sessionFor(ob));
     assert.equal(other.status, 404, JSON.stringify(other.body));
     assert.equal(state.refunds.size, 2);
@@ -1830,5 +1840,69 @@ test('a dispute opened before the success arrives holds every payout; won, they 
     assert.deepEqual(posts(state, '/transfers').map((t) => t.params.amount).sort(), [3872, 5808]);
     assert.equal((await hook(disputeEvent('charge.dispute.closed', c, 'won'))).status, 200);
     assert.equal(posts(state, '/transfers').length, 2);
+  });
+});
+
+// ── The review every refund goes through first (refund-requests.js) ───────
+
+const askRefund = (f, who, fee, amountCents, o = {}) =>
+  money(f, who, { fee, action: 'refund', amountCents, expectedRefundedCents: 0, reason: 'ZZ she called ahead', ...o });
+const feesAs = async (f, who, which = 'pending') =>
+  (await callRoute(moneyRoute, `/api/staff/money?fees=${which}`, undefined, 'GET', f.cookie[who])).body;
+
+test('a fee\'s refund is asked for and approved: nothing moves before, once after', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    assert.equal((await askRefund(f, 'owner', c.fee.id, 3000)).body.code, 'FEE_STATE', 'not paid yet');
+    await settle(f, state, c);
+
+    // The stylist whose client it is may ask; somebody with no chair does not see the fee.
+    assert.equal((await askRefund(f, 'manager', c.fee.id, 3000)).status, 404);
+    assert.equal((await askRefund(f, 'stylist', c.fee.id, 3000, { reason: '' })).body.code, 'NO_REASON');
+    const r = await askRefund(f, 'stylist', c.fee.id, 3000);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.refund.kind, r.body.refund.feeId, r.body.refund.status], ['fee', c.fee.id, 'pending']);
+    assert.equal((await askRefund(f, 'owner', c.fee.id, 3000)).body.code, 'REFUND_WAITING');
+    assert.equal(posts(state, '/refunds').length, 0);
+    assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 0);
+
+    const waiting = (await feesAs(f, 'owner')).refunds;
+    assert.deepEqual(waiting.map((x) => [x.id, x.feeKind, x.amountCents, x.totalCents, x.stale]), [[r.body.refund.id, 'no_show', 3000, FEE, false]]);
+    assert.equal((await money(f, 'stylist', { refund: r.body.refund.id, action: 'approve' })).status, 403);
+    const two = await Promise.all([1, 2].map(() => money(f, 'owner', { refund: r.body.refund.id, action: 'approve' })));
+    assert.ok(two.some((x) => x.status === 200), JSON.stringify(two.map((x) => x.body)));
+    assert.equal(state.refunds.size, 1);
+    assert.equal((await feeRow(db, c.fee.id)).refunded_cents, 3000);
+    assert.equal((await feesAs(f, 'stylist', 'recent')).refunds[0].status, 'approved');
+  });
+});
+
+test('a fee\'s refund declined leaves the fee and its payouts alone', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    const id = (await askRefund(f, 'stylist', c.fee.id, FEE)).body.refund.id;
+    const paid = await shares(db, c.fee.id);
+    assert.equal((await money(f, 'owner', { refund: id, action: 'decline' })).body.refund.status, 'declined');
+    assert.deepEqual(await shares(db, c.fee.id), paid);
+    assert.equal((await feeRow(db, c.fee.id)).status, 'succeeded');
+    assert.equal(posts(state, '/refunds').length, 0);
+  });
+});
+
+test('approved with the payouts not taken back yet: the refund stands approved, and the owner is told', { skip }, async () => {
+  await withFixtures({}, async (db, f, state) => {
+    await arrange(db, f, commission);
+    const c = await chargingFee(db, f);
+    await settle(f, state, c);
+    const id = (await askRefund(f, 'stylist', c.fee.id, 5000)).body.refund.id;
+    state.transferReadDown = true;
+    const r = await money(f, 'owner', { refund: id, action: 'approve' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.refund.status, 'approved');
+    assert.match(r.body.notice, /^The refund went through\./);
+    assert.equal(state.refunds.size, 1);
   });
 });

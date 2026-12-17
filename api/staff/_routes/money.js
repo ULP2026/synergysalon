@@ -31,12 +31,15 @@
  *          `canReview` saying whether they may act. Outside it is 404.
  *   PATCH  {fee: id, action: 'approve'|'waive'|'retry'}: the owner, admins,
  *          and a manager on their own chair; anyone else 403.
- *   PATCH  {fee: id, action: 'refund', amountCents, expectedRefundedCents}
- *          (the refunded total shown when the amount was chosen; 409 if the
- *          fee's has changed since) and {fee: id, action:
- *          'resend'} (a paid fee's refused or unplaced shares sent again,
- *          with `notSent` saying what was not and why): the owner and
- *          admins only (settlement.js); a manager is 403.
+ *   PATCH  {fee: id, action: 'refund', amountCents, expectedRefundedCents,
+ *          reason}: asks for a refund, anyone who sees the fee. Nothing
+ *          moves until it is approved (refund-requests.js).
+ *   PATCH  {fee: id, action: 'resend'} (a paid fee's refused or unplaced
+ *          shares sent again, with `notSent` saying what was not and why):
+ *          the owner and admins only (settlement.js); a manager is 403.
+ *   PATCH  {refund: id, action: 'approve'|'decline'}: a refund waiting for
+ *          review, a ticket's or a fee's: the owner and admins only. GET
+ *          ?fees= lists them beside the fees, as `refunds`.
  *
  * Every PATCH reads what it changes under SELECT ... FOR UPDATE in one
  * transaction: two owners saving at once must not each merge onto the same
@@ -61,8 +64,9 @@ import { STYLISTS_SET_OWN_NOSHOW } from '../../_lib/config.js';
 import { STYLIST_ROW, keepForChair, readArrangement, saveArrangement } from '../../_lib/pay-arrangement.js';
 import { accrueRent, ledgerDue } from '../../_lib/rent.js';
 import { assertClientInChair, chairOf, seesAll, seesAllBooks } from '../../_lib/scope.js';
-import { refundFee, resendFee } from '../../_lib/settlement.js';
+import { resendFee } from '../../_lib/settlement.js';
 import { cardFeesOn } from '../../_lib/stripe.js';
+import { askFeeRefund, decideRefund, listRefunds } from '../../_lib/refund-requests.js';
 import { tenantForUser } from '../../_lib/tenant.js';
 
 async function stored(tenant) {
@@ -187,7 +191,10 @@ export default handler({
     if (q.has('fees')) {
       const which = q.get('fees');
       if (which !== 'pending' && which !== 'recent') throw new HttpError(400, 'Ask for pending or recent fees.');
-      return json(res, 200, { fees: await listFees(tenant, user, which), canReview: await canReview() });
+      return json(res, 200, {
+        fees: await listFees(tenant, user, which), canReview: await canReview(),
+        refunds: await listRefunds(tenant, user, which), canApproveRefunds: seesAll(user),
+      });
     }
     const { policy, pay, chairs } = await stored(tenant);
     const chair = await chairOf(user);
@@ -240,18 +247,21 @@ export default handler({
     const user = await requireStaff(req);
     notOnDevice(user);
     const body = await readJson(req);
+    // A refund waiting for review: the owner's and admins' to decide.
+    if (body?.refund !== undefined) {
+      const tenant = await tenantForUser(user);
+      await ensureSchema();
+      return json(res, 200, await decideRefund(tenant, user, body.refund, body.action));
+    }
     // A fee decision has its own rule (the stylist whose client it is,
-    // fees.js lockFee; refunds the owner's and admins', settlement.js), so it
-    // is answered before the owner-only settings below.
+    // fees.js lockFee; a refund of one is only asked for here), so it is
+    // answered before the owner-only settings below.
     if (body?.fee !== undefined) {
       const actions = {
         approve: (t, u, id) => approveFee(t, u, id),
         retry: (t, u, id) => approveFee(t, u, id, { retry: true }),
         waive: (t, u, id) => waiveFee(t, u, id),
-        // A number of cents as sent: refundFee refuses anything but a whole one.
-        // With the refunded total the console showed, so a second press of
-        // the same refund is refused rather than made again.
-        refund: (t, u, id) => refundFee(t, u, id, body.amountCents, body.expectedRefundedCents),
+        refund: (t, u, id) => askFeeRefund(t, u, id, body),
         resend: (t, u, id) => resendFee(t, u, id),
       };
       // Own keys only: "constructor" is on every object.
@@ -260,8 +270,8 @@ export default handler({
       const tenant = await tenantForUser(user);
       await ensureSchema();
       const out = await decide(tenant, user, String(body.fee));
-      // Resend answers { fee, notSent }; every other action, the fee.
-      return json(res, 200, body.action === 'resend' ? { ok: true, ...out } : { ok: true, fee: out });
+      // Resend answers { fee, notSent }, a refund the request; every other action, the fee.
+      return json(res, 200, ['resend', 'refund'].includes(body.action) ? { ok: true, ...out } : { ok: true, fee: out });
     }
     if (body?.noShow !== undefined) {
       const tenant = await tenantForUser(user);

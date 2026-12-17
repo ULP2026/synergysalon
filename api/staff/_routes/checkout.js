@@ -3,7 +3,8 @@
  * POST /api/staff/checkout { ref, action, ... }:
  *   pay    { requestId, method, tipCents, totalCents } with { card, last4, authorized } or { keptBy }
  *   check  ask Stripe what became of a payment still going through
- *   refund { payment, amountCents, expectedRefundedCents } (the owner and admins)
+ *   refund { payment, amountCents, expectedRefundedCents, reason }: asks for it. Nothing moves until the
+ *          owner or an admin approves it in Money, Fees to review (refund-requests.js)
  *   link   { card, last4, tipCents, totalCents, authorized }: the client approves on their phone (pay-link.js)
  *   link-cancel { link }
  *
@@ -13,12 +14,13 @@
 import { assertSameOrigin, requireStaff } from '../../_lib/auth.js';
 import { HttpError, handler, json, readJson, requireString } from '../../_lib/http.js';
 import { cancelPayLink, openLinkFor, sendPayLink } from '../../_lib/pay-link.js';
+import { askVisitRefund, refundsForVisit } from '../../_lib/refund-requests.js';
 import { tenantForUser } from '../../_lib/tenant.js';
-import { checkPayment, checkoutFor, payVisit, refundVisit } from '../../_lib/visit-pay.js';
+import { checkPayment, checkoutFor, payVisit } from '../../_lib/visit-pay.js';
 import { assertMyAppointment } from './appointment.js';
 
 const ACTIONS = {
-  pay: payVisit, check: checkPayment, refund: refundVisit, link: sendPayLink, 'link-cancel': cancelPayLink,
+  pay: payVisit, check: checkPayment, refund: askVisitRefund, link: sendPayLink, 'link-cancel': cancelPayLink,
 };
 
 export default handler({
@@ -30,7 +32,9 @@ export default handler({
     // The link still waiting is added here: pay-link.js builds on visit-pay.js,
     // so visit-pay.js does not reach back into it.
     const co = await checkoutFor(tenant, user, ref);
-    return json(res, 200, co.on === false && !co.payments ? co : { ...co, link: await openLinkFor(tenant, ref) });
+    return json(res, 200, co.on === false && !co.payments ? co : {
+      ...co, link: await openLinkFor(tenant, ref), refunds: await refundsForVisit(tenant, ref),
+    });
   },
 
   async POST(req, res) {

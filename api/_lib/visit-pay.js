@@ -242,7 +242,8 @@ export async function checkoutFor(tenant, user, ref) {
     methods: { card: way(whyNoCard(a)), cash: way(null), outside_card: way(null) },
     payment: live ? paymentView(live) : null,
     payments: rows.map(paymentView),
-    canRefund: seesAll(user),
+    // Asking is for anyone who can open the ticket; the owner or an admin approves it (refund-requests.js).
+    canRefund: true,
     canEditTicket: ticketCheckoutOn() && !live && !CLOSED.includes(a.status),
   };
 }
@@ -614,7 +615,8 @@ export async function bookRefund(c, p, refunded) {
 
 /**
  * Refunds part or all of a payment: the owner and admins only, as for a fee
- * (refundFee in settlement.js, whose pattern this is). `expectedRefundedCents`
+ * (refundFee in settlement.js, whose pattern this is), and only by approving
+ * the request for it (refund-requests.js): no endpoint calls this itself. `expectedRefundedCents`
  * is what the screen showed as already refunded, so a second press is refused
  * rather than made twice; with an answer lost, the next press asks Stripe
  * what it has refunded before anything else. Cash and outside cards are given

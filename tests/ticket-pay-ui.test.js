@@ -32,15 +32,15 @@ const CO = { on: true, ref: 'R1', serviceCents: 10000, cards: [{ card: 'visit', 
   payment: null, payments: [], canRefund: true, canEditTicket: true, tipChoices: [{ pct: 15, cents: 1500 }, { pct: 20, cents: 2000 }, { pct: 25, cents: 2500 }] };
 
 test('with checkout off the ticket says nothing new', () => {
-  const { ticketMoney } = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'], 'let tktPay = null; let vpRefund = null; let vpNote = null; let vpBusy = false;');
+  const { ticketMoney } = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'vpRefundState', 'payWay'], 'let tktPay = null; let vpRefund = null; let vpNote = null; let vpBusy = false;');
   assert.equal(ticketMoney({ ref: 'R1' }), '');
-  const off = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'],
+  const off = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'vpRefundState', 'payWay'],
     'let tktPay = { on: false, ref: "R1" }; let vpRefund = null; let vpNote = null; let vpBusy = false;');
   assert.equal(off.ticketMoney({ ref: 'R1' }), '');
 });
 
 test('the Payment section says what was paid, how, the tip, and who may refund it', () => {
-  const at = (co) => lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'],
+  const at = (co) => lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'vpRefundState', 'payWay'],
     `${STATUS} let tktPay = ${JSON.stringify(co)}; let vpRefund = null; let vpNote = null; let vpBusy = false;`).ticketMoney({ ref: 'R1', status: 'booked' });
   assert.match(at(CO), /Not paid yet/);
   const paid = at({ ...CO, payment: PAID, payments: [PAID], canPay: false });
@@ -216,7 +216,7 @@ test('Checkout is there before the client is checked in, on any day (RJ, 2026-12
   assert.doesNotMatch(paid, /data-ad="(cancel|no_show|checkout)"/);
   assert.doesNotMatch(draw(a, { ...CO, canPay: false, payment: { ...PAID, status: 'charging' }, payments: [PAID] }), /data-ad="move"/);
   // And what stops it is said on the ticket whatever the day.
-  const { ticketMoney } = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'payWay'],
+  const { ticketMoney } = lift(['ticketMoney', 'paymentRow', 'vpRefundPanel', 'vpRefundState', 'payWay'],
     `let tktPay = ${JSON.stringify({ ...CO, canPay: false, why: { code: 'NO_PAY', message: 'Set how Kim is paid first.' } })}; let vpRefund = null; let vpNote = null; let vpBusy = false;`);
   assert.match(ticketMoney({ ref: 'R1' }), /Set how Kim is paid first\./);
 });

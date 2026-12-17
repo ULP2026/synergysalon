@@ -11,7 +11,7 @@ import test, { after, before } from 'node:test';
 
 import guestPage from '../api/appointment.js';
 import { karenReply } from '../api/_lib/karen-sms.js';
-import { CUS, PM, arrange, call, cleanup, day, noStripe, quietEnv, renter, setup, signed, stripe, visit, written } from './ticket-fixtures.js';
+import { CUS, PM, arrange, call, cleanup, day, noStripe, quietEnv, refundNow, renter, setup, signed, stripe, visit, written } from './ticket-fixtures.js';
 
 const skip = process.env.DATABASE_URL ? false : 'DATABASE_URL is not set';
 let restore;
@@ -52,11 +52,11 @@ test('what checkout shows: the lines, the total, the tips to offer and the card'
       methods: { card: { ok: true, why: null }, cash: { ok: true, why: null }, outside_card: { ok: true, why: null } },
       payment: null,
       payments: [],
-      canRefund: false,
+      canRefund: true,
       canEditTicket: true,
       link: null,
+      refunds: [],
     });
-    assert.equal((await look(f, 'owner', a)).body.canRefund, true);
     assert.equal((await look(f, 'rosa', a)).status, 404, 'somebody else\'s visit');
     // The visit's own card is offered before the one on the client's record.
     const b = await visit(f, 'nina', 10000, { card: true });
@@ -265,7 +265,7 @@ test('refunds: the owner only, part then all, the figure checked, and lost answe
   try {
     const a = await visit(f);
     const id = (await post(f, 'nina', a, card())).body.payment.id;
-    const refund = (who, amountCents, shown) => post(f, who, a, { action: 'refund', payment: id, amountCents, expectedRefundedCents: shown });
+    const refund = (who, amountCents, shown) => refundNow(f, who, a.ref, { payment: id, amountCents, expectedRefundedCents: shown });
     for (const who of ['nina', 'manager']) assert.ok([403, 404].includes((await refund(who, 100, 0)).status), who);
     assert.equal((await refund('owner', 0, 0)).status, 400);
     assert.equal((await refund('owner', 12001, 0)).status, 400);
@@ -300,7 +300,7 @@ test('cash given back is recorded without Stripe', { skip }, async () => {
   try {
     const a = await visit(f);
     const id = (await post(f, 'nina', a, cash({ tipCents: 1000, totalCents: 11000 }))).body.payment.id;
-    const r = await post(f, 'owner', a, { action: 'refund', payment: id, amountCents: 11000, expectedRefundedCents: 0 });
+    const r = await refundNow(f, 'owner', a.ref, { payment: id, amountCents: 11000, expectedRefundedCents: 0 });
     assert.equal(r.body.payment.status, 'refunded');
     assert.equal((await written(f, id)).balance, 0);
     assert.equal(s.calls.length, 0);
@@ -323,7 +323,7 @@ test("the client's Activity says what was paid and refunded, and by whom", { ski
   try {
     const a = await visit(f);
     const id = (await post(f, 'nina', a, card())).body.payment.id;
-    await post(f, 'owner', a, { action: 'refund', payment: id, amountCents: 500, expectedRefundedCents: 0 });
+    await refundNow(f, 'owner', a.ref, { payment: id, amountCents: 500, expectedRefundedCents: 0 });
     const { rows } = await f.db.query('SELECT field, who_name, new_value FROM contact_changes WHERE contact_id = $1::uuid ORDER BY id', [f.contact.id]);
     assert.deepEqual(rows.map((r) => [r.field, r.who_name, r.new_value]).sort(), [
       ['visit_paid', 'ZZ TP nina', '$120.00 by card ending 4242'], ['visit_refunded', 'ZZ TP owner', '$5.00 of $120.00']]);

@@ -16,6 +16,7 @@ import { DROP_CLEAN_DOWNS_ONCE } from './clean-down.js';
 import { STYLIST_NOSHOW_SCHEMA } from './stylist-noshow-schema.js';
 import { TIME_CLOCK_SCHEMA } from './time-clock-schema.js';
 import { CHECKOUT_CONSENT_SCHEMA } from './checkout-consent-schema.js';
+import { REFUND_REQUESTS_SCHEMA } from './refund-requests-schema.js';
 import { CLIENT_FORMULA_SCHEMA } from './client-formula-schema.js';
 import { TICKET_SCHEMA } from './ticket-schema.js';
 
@@ -726,6 +727,8 @@ END $$`,
   ...CHECKOUT_CONSENT_SCHEMA,
   // 078: the client's color formula (client-formula-schema.js).
   ...CLIENT_FORMULA_SCHEMA,
+  // 080: a refund waiting for the owner or an admin (refund-requests-schema.js).
+  ...REFUND_REQUESTS_SCHEMA,
   // 064: back-to-back bookings (2026-11-16). Every clean-down to 0, and
   // visits not yet over lose theirs; once per database (clean-down.js).
   // Last, after every statement above that adds a service.
