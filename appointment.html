@@ -203,20 +203,23 @@
   function paint() {
     var past = new Date(appt.startsAt) <= new Date();
     var off = appt.status === 'cancelled';
+    // Marked by the salon before its time (a No Show or done): only they change it.
+    var closed = !off && !past && appt.status !== 'booked';
     var waiting = held();
     $('title').textContent = off ? 'This appointment is cancelled'
       : waiting ? 'Save a card to finish booking' : 'Your appointment';
     $('lede').textContent = off
       ? 'Nothing more to do. We would love to see you another time.'
       : past ? 'This appointment has already started or passed.'
+        : closed ? 'This appointment can no longer be changed online. Please call the salon at ' + SALON_PHONE + '.'
         : waiting ? 'Your time is held until ' + clock(appt.holdUntil) + '. Save a card to confirm it.'
           : 'Need a different time? You can move or cancel it here.';
-    $('status').textContent = off ? 'Cancelled' : past ? 'Past' : waiting ? 'Held' : 'Booked';
-    $('status').className = 'status ' + (off ? 'off' : past || waiting ? '' : 'ok');
+    $('status').textContent = off ? 'Cancelled' : past ? 'Past' : closed ? 'Closed' : waiting ? 'Held' : 'Booked';
+    $('status').className = 'status ' + (off ? 'off' : past || closed || waiting ? '' : 'ok');
     $('when').textContent = whenText(appt.startsAt);
     $('service').textContent = appt.service;
     $('stylist').textContent = appt.stylist;
-    $('actions').classList.toggle('hidden', off || past);
+    $('actions').classList.toggle('hidden', off || past || closed);
     // A held time is confirmed by its card first; it can still be cancelled.
     $('moveBtn').classList.toggle('hidden', waiting);
     $('view').classList.remove('hidden');
@@ -386,6 +389,14 @@
     paintDays();
   });
 
+  // The salon marked it while this page was open: show it as it is now.
+  function refreshClosed(e) {
+    if (e.code !== 'NOT_BOOKED') return false;
+    $('move').classList.add('hidden');
+    call('GET').then(function (d) { appt = d; paint(); quiet(); }).catch(function () {});
+    return true;
+  }
+
   $('moveBtn').onclick = openMove;
   $('closeMove').onclick = function () { $('move').classList.add('hidden'); };
 
@@ -401,7 +412,7 @@
     }).catch(function (e) {
       // Somebody may have taken it while they were choosing: show fresh times.
       say(e.message, true);
-      openMove();
+      if (!refreshClosed(e)) openMove();
     }).then(function () { b.textContent = 'Move my appointment'; });
   };
 
@@ -426,7 +437,7 @@
       // The window began while the page was open: ask again, with the fee.
       if (e.code === 'LATE_CANCEL' && confirm(e.message + '\n\nCancel anyway?')) return cancel(true);
       throw e;
-    }).catch(function (e) { say(e.message, true); }).then(function () { b.disabled = false; });
+    }).catch(function (e) { say(e.message, true); refreshClosed(e); }).then(function () { b.disabled = false; });
   };
 
   // A payment the salon asked the client to approve (pay-link.js): only

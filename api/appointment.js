@@ -133,13 +133,21 @@ function assertHeld(appt) {
   if (!isHeld(appt)) throw new HttpError(409, 'Your held time was released. Please book again.', 'HOLD_RELEASED');
 }
 
-/** Past appointments are history: they can be read, but not moved or undone. */
+/**
+ * Past appointments are history: they can be read, but not moved or undone.
+ * Nor can one the salon has already marked, even before its time (a No Show
+ * entered early): the guest's move would shift the day it was marked, and
+ * their cancel would replace the mark (Boss's review, 2026-12-16).
+ */
 function assertChangeable(appt) {
   if (appt.status === 'cancelled') {
     throw new HttpError(409, 'That appointment has already been cancelled.');
   }
   if (new Date(appt.starts_at) <= new Date()) {
     throw new HttpError(409, 'That appointment has already started. Please call the salon.');
+  }
+  if (appt.status !== 'booked') {
+    throw new HttpError(409, 'This appointment can no longer be changed online. Please call the salon.', 'NOT_BOOKED');
   }
 }
 
@@ -188,7 +196,7 @@ export default handler({
         ...await cardFields(client, tenant, appt, { link: scope, linkGiven: link != null }),
       };
       const from = url.searchParams.get('from');
-      if (from && appt.status !== 'cancelled' && new Date(appt.starts_at) > new Date()) {
+      if (from && appt.status === 'booked' && new Date(appt.starts_at) > new Date()) {
         const fromDate = requireDate(from, 'Start date');
         const toDate = requireDate(url.searchParams.get('to') || fromDate, 'End date');
         try {

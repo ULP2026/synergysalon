@@ -625,7 +625,11 @@ confirmation writes the guest's phone as the salon writes its own
 linked from every email: details, "Choose a new time" (the next four weeks
 from `GET /api/appointment?…&from=&to=`, same stylist, same length, same
 rules as booking) and "Cancel appointment". It did not exist before; the
-email links led nowhere.
+email links led nowhere. Only a visit still `booked` can be moved or
+cancelled there (2026-12-16, Boss's review): one marked No Show or done
+before its time reads "Closed", with the salon's number, and the API
+answers 409 `NOT_BOOKED`. Check in and its undo refuse the same way on the
+server, though the ticket never offers them there.
 
 It used to be asked of CENTRO, which meant a stylist with no CENTRO user
 linked was offered nothing at all. All four were in exactly that state, which

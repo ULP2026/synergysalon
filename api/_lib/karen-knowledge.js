@@ -91,7 +91,7 @@ BOOKING RULES (true for the website, the desk, Karen and the client's own resche
 EMAILS AND TEXTS
 - Sent from noreply@synergysalon.com; replies go to the salon's reply-to address.
 - Automatic: confirmation when a booking is made; reminder about ${REMINDER_LEAD_HOURS} hours ahead (a daily run picks up everything still booked for the next day or so, and each appointment is reminded once); reschedule when the time moves; cancellation; a welcome before a first visit; and follow-ups (no-show recovery, late cancellation, post-visit check-in, aftercare, review request, rebook reminder, second visit, win-back). Each can be switched off in Settings, Automations.
-- Every email has a link where the client can see, move or cancel their own appointment.
+- Every email has a link where the client can see, move or cancel their own appointment, as long as it is still booked and has not started. One already marked No Show or done can only be changed by the salon.
 - Texts go only to clients who agreed to texts on the website's opt-in form (or replied START). Replying STOP opts them out. The salon's texting number is Karen's.
 
 GOOGLE CALENDAR

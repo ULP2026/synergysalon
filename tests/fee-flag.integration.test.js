@@ -310,6 +310,68 @@ test('the guest: a late cancel needs late=ok and then goes to review; their move
   });
 });
 
+test('the guest: only a visit still booked can be moved or cancelled from their link (2026-12-16)', { skip }, async () => {
+  await withFixtures(async (db, f) => {
+    const row = async (a) => (await db.query(
+      'SELECT status, starts_at, cancelled_at, updated_at FROM appointments WHERE id = $1::uuid', [a.id])).rows[0];
+    const times = `&from=${atDay(f, 3, 11).toISODate()}&to=${atDay(f, 3, 11).toISODate()}`;
+    // Marked before its time came, so it has not started yet.
+    for (const action of ['no_show', 'complete']) {
+      const a = await visit(db, f, 180, { card: false });
+      assert.equal((await act(f, a.ref, action)).status, 200, action);
+      const before = await row(a);
+
+      const moved = await guest(a, 'PATCH', '', { start: atDay(f, 3, 11).toISO() });
+      assert.equal(moved.status, 409, `${action}, move: ${JSON.stringify(moved.body)}`);
+      assert.equal(moved.body.code, 'NOT_BOOKED');
+      for (const extra of ['', '&late=ok']) {
+        const gone = await guest(a, 'DELETE', extra);
+        assert.equal(gone.status, 409, `${action}, cancel${extra}: ${JSON.stringify(gone.body)}`);
+        assert.equal(gone.body.code, 'NOT_BOOKED');
+      }
+      assert.deepEqual(await row(a), before, `${action}: the visit is exactly as the salon marked it`);
+
+      const page = await guest(a, 'GET', times);
+      assert.equal(page.status, 200, 'it can still be looked at');
+      assert.equal(page.body.days, undefined, 'and no times to move to are offered');
+      await db.query('DELETE FROM appointments WHERE id = $1::uuid', [a.id]);
+    }
+
+    // Still booked, checked in or not: as before.
+    const b = await visit(db, f, 180, { card: false });
+    assert.ok((await guest(b, 'GET', times)).body.days.length, 'a booked visit is offered times');
+    assert.equal((await guest(b, 'PATCH', '', { start: atDay(f, 3, 11).toISO() })).status, 200);
+    assert.equal((await guest(b, 'DELETE')).status, 200);
+    const again = await guest(b, 'DELETE');
+    assert.equal(again.status, 409);
+    assert.match(again.body.error, /already been cancelled/);
+  });
+});
+
+test('the desk: check in and undo are for a booked visit only, so a done or No Show visit keeps its time (2026-12-16)', { skip }, async () => {
+  await withFixtures(async (db, f) => {
+    const row = async (a) => (await db.query(
+      'SELECT status, checked_in_at, updated_at FROM appointments WHERE id = $1::uuid', [a.id])).rows[0];
+    for (const action of ['no_show', 'complete', 'cancel']) {
+      const a = await visit(db, f, -50, { card: false });
+      assert.equal((await act(f, a.ref, action)).status, 200, action);
+      const before = await row(a);
+      for (const press of ['check_in', 'undo_check_in']) {
+        const r = await act(f, a.ref, press);
+        assert.equal(r.status, 409, `${press} after ${action}: ${JSON.stringify(r.body)}`);
+        assert.equal(r.body.code, 'NOT_BOOKED');
+      }
+      assert.deepEqual(await row(a), before, action);
+      await db.query('DELETE FROM appointments WHERE id = $1::uuid', [a.id]);
+    }
+    const b = await visit(db, f, -50, { card: false });
+    assert.equal((await act(f, b.ref, 'check_in')).status, 200);
+    assert.ok((await row(b)).checked_in_at);
+    assert.equal((await act(f, b.ref, 'undo_check_in')).status, 200);
+    assert.equal((await row(b)).checked_in_at, null);
+  });
+});
+
 test('Karen by text: a late cancel the client confirms goes to review, flagged by Karen', { skip }, async () => {
   await withFixtures(async (db, f) => {
     const a = await visit(db, f, 180);

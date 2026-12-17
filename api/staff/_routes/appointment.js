@@ -200,10 +200,21 @@ export async function applyAppointmentAction(tenant, user, ref, action, { via = 
 
     const mark = async (sql) => ({ appt: await set(sql) });
 
+    // The ticket offers Check in on a booked visit only. Any other keeps the
+    // time it was marked, which is what the client's Activity dates it by.
+    const assertBooked = () => {
+      if (appt.status === 'booked') return;
+      throw new HttpError(409, appt.status === 'cancelled'
+        ? 'That appointment is cancelled. Reopen it before checking them in.'
+        : 'That visit is already closed, so its check in stays as it was.', 'NOT_BOOKED');
+    };
+
     switch (action) {
       case 'check_in':
+        assertBooked();
         return mark('checked_in_at = COALESCE(checked_in_at, now())');
       case 'undo_check_in':
+        assertBooked();
         return mark('checked_in_at = NULL');
       case 'complete': {
         // Done after all (a no-show marked by mistake, or a cancel that came

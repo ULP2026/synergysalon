@@ -110,6 +110,13 @@ test('the manage page offers the card step and names the salon, never Karen', ()
   assert.ok(!html.includes("link ? { action: 'card-use'"), 'never just because the address had one');
 });
 
+test('the manage page offers no move or cancel on a visit the salon already marked (2026-12-16)', () => {
+  const html = read('appointment.html');
+  assert.ok(html.includes("var closed = !off && !past && appt.status !== 'booked';"));
+  assert.ok(html.includes("$('actions').classList.toggle('hidden', off || past || closed);"));
+  assert.ok(html.includes("closed ? 'Closed'"), 'and does not call it Booked');
+});
+
 test('the card form opens inside the popup, and the page is only the fallback (2026-12-11)', () => {
   const a = adapter(read('index.html'));
   const block = a.slice(a.indexOf(START), a.indexOf(END));
