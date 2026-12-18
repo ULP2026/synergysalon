@@ -18,6 +18,14 @@ Hosted on Vercel from one repo, two projects. `vercel.json` does host-based
 redirects; `.vercelignore` must not exist, because it applies to every project
 built from the repo and once emptied the join deployment.
 
+## The homepage is "Coming Soon" (from 2026-12-18, asked for)
+
+`middleware.js` shows `coming-soon.html` (white, the navy logo, "Coming Soon")
+at `synergysalon.com/` only. `index.html` is untouched and every other page,
+`app.`, `join.` and the API are as before. A vercel.json rewrite cannot do
+this because `index.html` wins over a rewrite. To bring the homepage back,
+delete `middleware.js`.
+
 ## join.synergysalon.com
 
 `join/index.html` is a bundle like the main pages, served by its own Vercel
