@@ -21,7 +21,9 @@ built from the repo and once emptied the join deployment.
 ## The homepage is "Coming Soon" (from 2026-12-18, asked for)
 
 `synergysalon.com/` redirects (307, not permanent) to `/coming-soon`
-(`coming-soon.html`: white, the navy logo, "Coming Soon"); the first entry
+(`coming-soon.html`: white, the navy logo, and since the same day "For
+appointments Call 813.654.2055" in place of "Coming Soon", the number a
+plain tel: link); the first entry
 for `/` in `vercel.json`'s redirects. `index.html` is untouched and every
 other page, `app.`, `join.` and the API are as before. A rewrite cannot do
 it (a file wins over a rewrite) and middleware cannot either: it counts as a
