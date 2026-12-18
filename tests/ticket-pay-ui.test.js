@@ -187,6 +187,61 @@ test('a client with no card can have one saved from checkout itself', () => {
   assert.match(html, /act === 'save-card'\) \{ saveClientCard\(b, apptOpen\?\.contactId\)/);
 });
 
+const UNPRICED = { ...CO, serviceCents: null, canPay: false, why: { code: 'NOT_PRICED', message: 'Give every service on the ticket a price first.' },
+  methods: { card: { ok: false, why: null }, cash: { ok: false, why: null }, outside_card: { ok: false, why: null } },
+  lines: [{ name: 'Single Process Color', priceCents: null }, { name: 'Gloss', priceCents: 3500 }] };
+const staffStep = (co, { itemized = true, canPrice = true, pricing = false } = {}) => lift(['payStaffHtml', 'payLinesHtml', 'payPriceHtml', 'payPricing'],
+  `const apptOpen = { itemized: ${itemized} }; const canPrice = () => ${canPrice}; let pay = { co: ${JSON.stringify(co)}, way: null, pricing: ${pricing}, note: null };`).payStaffHtml();
+
+test('a visit with no price is priced in Checkout itself (RJ, 2026-12-17)', () => {
+  const h = staffStep(UNPRICED);
+  // A box for each service, the one already priced filled in, and a way on.
+  assert.equal((h.match(/data-pp\b/g) || []).length, 2);
+  assert.match(h, /aria-label="Price of Single Process Color"/);
+  assert.match(h, /value="35\.00"/);
+  assert.match(h, /data-pay="price-save"/);
+  assert.doesNotMatch(h, /Show the client the total/);
+  // Booked before itemizing: how it split was never recorded, so only the total is typed.
+  const old = staffStep({ ...UNPRICED, lines: UNPRICED.lines.map((l) => ({ ...l, priceCents: null })) }, { itemized: false });
+  assert.equal((old.match(/data-pp\b/g) || []).length, 1);
+  assert.match(old, /aria-label="Total price"/);
+  // Anybody who may not change a price is told why instead.
+  const no = staffStep(UNPRICED, { canPrice: false });
+  assert.doesNotMatch(no, /data-pp\b/);
+  assert.match(no, /Give every service on the ticket a price first\./);
+});
+
+test('a priced visit goes straight to how they pay, and its price can still be put right', () => {
+  const priced = { ...CO, serviceCents: 12000, lines: [{ name: 'Single Process Color', priceCents: 8500 }, { name: 'Gloss', priceCents: 3500 }] };
+  const h = staffStep(priced);
+  assert.doesNotMatch(h, /data-pp\b/);
+  assert.match(h, /How is the client paying\?/);
+  assert.match(h, /data-pay="price"/);
+  assert.doesNotMatch(staffStep(priced, { canPrice: false }), /data-pay="price"/);
+  const ed = staffStep(priced, { pricing: true });
+  assert.match(ed, /value="85\.00"/);
+  assert.match(ed, /data-pay="price-cancel"/);
+});
+
+test('the prices typed in Checkout are every service, in cents, or a reason', () => {
+  const { pricesFrom } = lift(['centsOf', 'pricesFrom']);
+  assert.deepEqual(pricesFrom(['85', '$35.50'], false), { send: { prices: [8500, 3550] } });
+  assert.deepEqual(pricesFrom(['120'], true), { send: { total: 12000 } });
+  assert.deepEqual(pricesFrom(['85', ''], false).bad, [1]);
+  assert.deepEqual(pricesFrom(['lots', '35'], false).bad, [0]);
+  assert.match(pricesFrom(['lots', '35'], false).error, /like 77/);
+  assert.match(pricesFrom(['0', '0'], false).error, /more than \$0/);
+  // One service given free beside a paid one is a price too.
+  assert.deepEqual(pricesFrom(['85', '0'], false), { send: { prices: [8500, 0] } });
+});
+
+test('saving the price reads Checkout again from the server before anybody pays', () => {
+  const b = body('savePayPrice');
+  assert.match(b, /action: 'price'/);
+  assert.ok(b.indexOf("action: 'price'") < b.indexOf('loadCheckout('), 'saved first, then read');
+  assert.match(b, /pay !== mine/);
+});
+
 test('Checkout is there before the client is checked in, on any day (RJ, 2026-12-16)', () => {
   const draw = (a, co) => {
     const els = {};
@@ -207,6 +262,10 @@ test('Checkout is there before the client is checked in, on any day (RJ, 2026-12
   assert.equal(n(draw({ ...a, checkedInAt: '2026-12-16T15:00:00Z' }, CO)), 1, 'never twice');
   assert.equal(n(draw(a, { ...CO, canPay: false, why: { code: 'NO_PAY', message: 'x' } })), 0);
   assert.equal(n(draw(a, { on: false, ref: 'R1', payments: [] })), 0);
+  // No price yet: Checkout is where it is typed, before check in and after Done too.
+  assert.equal(n(draw(a, UNPRICED)), 1);
+  assert.equal(n(draw({ ...a, checkedInAt: '2026-12-16T15:00:00Z' }, UNPRICED)), 1, 'never twice');
+  assert.equal(n(draw({ ...a, status: 'completed', checkedInAt: '2026-12-16T15:00:00Z' }, UNPRICED)), 1);
   // Marked done first and paid for after; and refunded, to take the right amount.
   assert.equal(n(draw({ ...a, status: 'completed', checkedInAt: '2026-12-16T15:00:00Z' }, CO)), 1);
   assert.equal(n(draw({ ...a, checkedInAt: '2026-12-16T15:00:00Z' }, { ...CO, payments: [{ ...PAID, status: 'refunded' }] })), 1);

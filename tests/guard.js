@@ -56,3 +56,23 @@ if (test) {
     '',
   ].join('\n'));
 }
+
+/**
+ * The website's booking is tested with its switch on, whatever it is set to
+ * today. ONLINE_BOOKING is a constant, off since 2026-12-17: with it off,
+ * every test that books as a guest stops at the first line, and the code
+ * that has to work the day it is switched back on would go untested. Only
+ * the tests see it on. tests/online-booking-switch.test.js checks the real
+ * switch, and the pages that go with it.
+ */
+if (process.env.ONLINE_BOOKING_AS_SET !== '1') {
+  const { registerHooks } = await import('node:module');
+  registerHooks?.({
+    load(url, context, next) {
+      const loaded = next(url, context);
+      if (!url.endsWith('/api/_lib/config.js')) return loaded;
+      const source = String(loaded.source).replace('export const ONLINE_BOOKING = false;', 'export const ONLINE_BOOKING = true;');
+      return { ...loaded, source };
+    },
+  });
+}

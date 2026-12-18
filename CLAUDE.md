@@ -3078,6 +3078,15 @@ Where it lives in the console (Task 12):
   change until refunded), but Move Appt. now shows on it, since the same
   stylist's day and time may change.
   `tests/payroll-payable.integration.test.js`, `tests/ticket-pay-ui.test.js`.
+- **The price is typed in Checkout itself** (2026-12-17, RJ, from a visit
+  with no price on Dina's first morning). Checkout used to send the desk back
+  to the ticket ("Add the prices"). Now an unpriced visit opens with a box
+  for each service (one total for a visit booked before itemizing), and Save
+  and continue saves them through the ticket's own `setVisitPrice`, reads
+  Checkout again, and goes on to how the client pays (`payPricing`,
+  `payPriceHtml`, `pricesFrom`, `savePayPrice`). The pencil by Checkout's
+  Total opens the same boxes for a price typed wrong. Who may change a price
+  is unchanged (`canPrice`). `tests/ticket-pay-ui.test.js`.
 - **The card form is inside the booking popup** (asked for 2026-12-11,
   RJ: "I don't want this on the next page"). Book Me Now! with a covered
   stylist no longer sends the guest to the manage page: the adapter's
@@ -3649,7 +3658,10 @@ must stay that way: anything committed here is served publicly.
   server makes no booking from the website, the hosted page or a client's
   text to Karen. The desk, Appt. Book and the team through Karen book as
   before, and visits already booked keep their manage page. To reopen,
-  revert this commit. Where a note below says booking is live, this one wins.
+  revert this commit (8e4d411). Where a note below says booking is live, this
+  one wins. The tests still run with booking on (`tests/guard.js`), so the
+  code stays tested while it is off; `tests/online-booking-switch.test.js`
+  checks the real switch and that the nine pages agree with it.
 
 
 - **Online booking is live again (2026-11-06, asked for).** The

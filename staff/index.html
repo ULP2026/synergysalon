@@ -3300,6 +3300,14 @@
   .pay-lines b { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
   .pay-lines .tot { font-size: 1.1rem; font-weight: 700; border-bottom: 0; }
   .pay-lines .tot b { font-weight: 700; }
+  /* A price typed in Checkout itself (2026-12-17). */
+  .pay-lines div:has(.tkt-pin) { align-items: center; }
+  .pay-lines .tkt-pin { flex: none; gap: 8px; font-size: 1rem; font-weight: 600; }
+  .pay-lines .tkt-pin input { width: 120px; height: 44px; padding: 6px 12px; font-size: 1rem; border-color: var(--line-2); border-radius: 12px; }
+  .pay-lines .tkt-pin input[aria-invalid="true"] { border-color: var(--warn); }
+  .pay-lines .px-pen { display: inline-grid; width: 36px; height: 36px; margin: -8px 0 -8px 4px; vertical-align: middle; }
+  .pay-perr { margin: 0 0 12px; font-size: var(--fs-sm); color: var(--warn); }
+  .pay-perr:empty { display: none; }
   .pay-q { margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 600; }
   .pay-ways { display: grid; gap: 8px; margin: 0 0 16px; border: 0; padding: 0; min-width: 0; }
   .pay-way { display: flex; align-items: center; gap: 12px; margin: 0; padding: 13px 14px; min-height: 60px; border: 1px solid var(--line-2);
@@ -6914,7 +6922,13 @@ const I18N_ES = {
   'Show the client the total': 'Mostrar el total al cliente',
   'Back to staff': 'Volver al equipo',
   'Back to the ticket': 'Volver al ticket',
-  'Add the prices': 'Agregar los precios',
+  'Type the price, then take payment.': 'Escribe el precio y luego cobra.',
+  'Save and continue': 'Guardar y continuar',
+  'Change the price': 'Cambiar el precio',
+  'Give every service a price.': 'Ponle un precio a cada servicio.',
+  'Type an amount, like 77 or 77.50.': 'Escribe un monto, como 77 o 77.50.',
+  'The total has to be more than $0.': 'El total tiene que ser mayor que $0.',
+  'The price is saved, but Checkout could not open it again. Close this window and press Checkout once more.': 'El precio se guardó, pero no se pudo volver a abrir el cobro. Cierra esta ventana y pulsa Cobrar visita otra vez.',
   'Would you like to add a tip?': '¿Quieres agregar una propina?',
   'Tip': 'Propina',
   'Tip amount': 'Monto de la propina',
@@ -12647,7 +12661,7 @@ $('adPay').addEventListener('click', async (e) => {
 // `requestId` is the press. One is made each time a total is shown, so a
 // press sent twice (a double tap, or again after a lost answer) is the same
 // payment to the server.
-let pay = null;   // { co, step, way: 'visit' | 'client' | 'cash' | 'outside_card', keptBy, pick, other, tip, requestId, note, payment, said }
+let pay = null;   // { co, step, way: 'visit' | 'client' | 'cash' | 'outside_card', pricing, keptBy, pick, other, tip, requestId, note, payment, said }
 
 /** The client's hands are on it, or money is moving: nothing but its own buttons closes it. */
 function payLocked() { return Boolean(pay) && (pay.step === 'client' || pay.step === 'busy'); }
@@ -12677,6 +12691,7 @@ function openCheckout(co) {
   pay = { co, step: 'staff', way: first, keptBy: null, pick: null, other: '', tip: null, requestId: null, note: null, payment: null };
   paintPay();
   openDialog($('payDlg'));
+  $('payIn').querySelector('[data-pp]')?.focus();
 }
 
 /** The client's screen, with a fresh request for the total now on it. */
@@ -12691,11 +12706,72 @@ function showClient(noteText = null) {
   paintPay();
 }
 
-function payLinesHtml(co, tip = null) {
+/**
+ * The price typed in Checkout itself (RJ, 2026-12-17: it used to send the
+ * desk back to the ticket for it). The boxes show when a service has no price
+ * yet, or from the pencil by the total. It is the ticket's own price, saved
+ * by the same setVisitPrice, and payment is only offered once Checkout has
+ * been read again with it: the total is always the server's.
+ */
+function payPricing() { return canPrice() && (pay.pricing || pay.co.why?.code === 'NOT_PRICED'); }
+function payPriceHtml(co) {
+  const box = (cents, label) => `<span class="tkt-pin">$<input type="text" inputmode="decimal" autocomplete="off" data-pp
+      value="${cents == null ? '' : esc((cents / 100).toFixed(2))}" aria-label="${esc(label)}" aria-describedby="payPrErr" placeholder="0.00"></span>`;
+  // Booked before visits were itemized with several services: only its total is known.
+  const whole = !apptOpen?.itemized && co.lines.length > 1;
+  return `<div class="pay-lines">${co.lines.map((l) => `<div><span data-no-i18n>${esc(l.name)}</span>${whole ? '' : box(l.priceCents, `Price of ${l.name}`)}</div>`).join('')}
+    <div class="tot"><span>Total</span>${whole ? box(co.serviceCents, 'Total price')
+      : `<b id="payPrTot">${co.serviceCents == null ? '<span class="muted">–</span>' : esc(finMoney(co.serviceCents))}</b>`}</div></div>`;
+}
+/** What was typed, ready to send ({ send }), or why not ({ error, bad }: the boxes to fix). */
+function pricesFrom(texts, totalOnly) {
+  const cents = texts.map(centsOf);
+  const at = (no) => cents.flatMap((c, i) => (no(c) ? [i] : []));
+  const odd = at(Number.isNaN);
+  if (odd.length) return { error: 'Type an amount, like 77 or 77.50.', bad: odd };
+  const empty = at((c) => c == null);
+  if (empty.length) return { error: totalOnly ? 'Type an amount, like 77 or 77.50.' : 'Give every service a price.', bad: empty };
+  if (!cents.some((c) => c > 0)) return { error: 'The total has to be more than $0.', bad: cents.map((_, i) => i) };
+  return { send: totalOnly ? { total: cents[0] } : { prices: cents } };
+}
+async function savePayPrice() {
+  const btn = $('payIn').querySelector('[data-pay="price-save"]');
+  if (!btn || btn.disabled) return;
+  const boxes = [...$('payIn').querySelectorAll('[data-pp]')];
+  const r = pricesFrom(boxes.map((x) => x.value), !apptOpen?.itemized);
+  boxes.forEach((x, i) => x.setAttribute('aria-invalid', String(Boolean(r.bad?.includes(i)))));
+  $('payPrErr').textContent = r.error || '';
+  if (r.error) { boxes[r.bad[0]].focus(); return; }
+  const mine = pay;
+  const { ref } = pay.co;
+  const hold = (on) => { btn.disabled = on; for (const x of boxes) x.disabled = on; };
+  hold(true);
+  try {
+    const t = await api('/api/staff/appointment', { method: 'POST', body: JSON.stringify({ ref, action: 'price', ...r.send }) });
+    if (pay !== mine) { reloadTicket(ref); return; }
+    const co = await loadCheckout(ref);
+    if (pay !== mine) { reloadTicket(ref); return; }
+    if (!co) throw new Error('The price is saved, but Checkout could not open it again. Close this window and press Checkout once more.');
+    tktPay = co;
+    if (apptOpen?.ref === ref) paintTicket(t);
+    pay.co = co;
+    pay.pricing = false;
+    pay.note = null;
+    if (!pay.way && co.methods.card.ok) pay.way = co.cards[0].card;
+    repaintPay(pay.way ? `input[name="payWay"][value="${pay.way}"]` : 'input[name="payWay"]:not(:disabled)');
+  } catch (err) {
+    if (pay !== mine) return;
+    if (err.message === 'signed out') { pay = null; closeDialog($('payDlg')); return; }
+    hold(false);
+    $('payPrErr').textContent = err.message;
+  }
+}
+
+function payLinesHtml(co, tip = null, edit = '') {
   const dash = '<span class="muted">–</span>';
   return `<div class="pay-lines">${co.lines.map((l) => `<div><span data-no-i18n>${esc(l.name)}</span><b>${l.priceCents == null ? dash : esc(finMoney(l.priceCents))}</b></div>`).join('')}
     ${tip == null ? '' : `<div><span>Tip</span><b>${esc(finMoney(tip))}</b></div>`}
-    <div class="tot"><span>Total</span><b id="payTot">${co.serviceCents == null ? dash : esc(finMoney(co.serviceCents + (tip || 0)))}</b></div></div>`;
+    <div class="tot"><span>Total${edit}</span><b id="payTot">${co.serviceCents == null ? dash : esc(finMoney(co.serviceCents + (tip || 0)))}</b></div></div>`;
 }
 
 function payStaffHtml() {
@@ -12705,12 +12781,18 @@ function payStaffHtml() {
   const cardWhy = co.methods.card.why?.message || '';
   const hourly = co.lines.some((l) => l.perHour);
   const kept = pay.way === 'cash' || pay.way === 'outside_card';
+  const pricing = payPricing();
+  const pen = co.canPay && canPrice() ? `<button type="button" class="px-pen" data-pay="price" aria-label="Change the price" title="Change the price">${ic('edit')}</button>` : '';
   return `<div class="pay-h"><span><h2 id="payDlgTitle">Checkout</h2><small data-no-i18n>${esc([co.client, co.stylist].filter(Boolean).join(' · '))}</small></span>
       <button type="button" class="iconbtn lg" data-pay="close" aria-label="Close">${ic('x')}</button></div>
     ${pay.note ? `<p class="note bad" role="alert">${esc(pay.note)}</p>` : ''}
-    ${payLinesHtml(co)}
+    ${pricing ? payPriceHtml(co) : payLinesHtml(co, null, pen)}
     ${hourly ? '<p class="note">A service here is priced per hour. Check that its price is the final amount before taking payment.</p>' : ''}
-    ${co.canPay ? `<p class="pay-q" id="payQ">How is the client paying?</p>
+    ${pricing ? `${pay.pricing ? '' : '<p class="note">Type the price, then take payment.</p>'}
+      <p class="pay-perr" id="payPrErr" role="alert"></p>
+      <button type="button" class="btn pay-go" data-pay="price-save">Save and continue</button>
+      ${pay.pricing ? '<button type="button" class="prd-alt" style="display:block;margin:12px auto 0" data-pay="price-cancel">Cancel</button>' : ''}`
+    : co.canPay ? `<p class="pay-q" id="payQ">How is the client paying?</p>
     <fieldset class="pay-ways" aria-labelledby="payQ">
       ${co.cards.map((c) => way(c.card, esc(cardLabel(c)), 'Card on file', co.methods.card.ok)).join('')}
       ${co.cards.length && co.methods.card.ok ? '' : way('card', 'Card on file', esc(cardWhy), false)}
@@ -12722,8 +12804,7 @@ function payStaffHtml() {
       <button type="button" data-kept="salon" aria-pressed="${pay.keptBy === 'salon'}">The salon</button>
       <button type="button" data-kept="stylist" aria-pressed="${pay.keptBy === 'stylist'}">The stylist</button></div></div>` : ''}
     <button type="button" class="btn pay-go" data-pay="show"${pay.way && (!kept || pay.keptBy) ? '' : ' disabled'}>Show the client the total</button>`
-    : `<p class="note bad">${esc(co.why?.message || 'This visit cannot be paid for now.')}</p>
-      ${co.why?.code === 'NOT_PRICED' && canPrice() ? '<button type="button" class="btn pay-go" data-pay="price">Add the prices</button>' : ''}`}`;
+    : `<p class="note bad">${esc(co.why?.message || 'This visit cannot be paid for now.')}</p>`}`;
 }
 
 function payClientHtml() {
@@ -12982,7 +13063,8 @@ $('payIn').addEventListener('click', async (e) => {
   if (act === 'show') { showClient(); return; }
   if (act === 'sig-clear') { pay.sig = null; repaintPay(); return; }
   if (act === 'back' || act === 'staff') { pay.step = 'staff'; pay.note = null; paintPay(); return; }
-  if (act === 'price') { pay = null; closeDialog($('payDlg')); priceEdit = apptOpen.ref; svcEdit = null; paintTicket(apptOpen); priceBoxes()[0]?.focus(); return; }
+  if (act === 'price' || act === 'price-cancel') { pay.pricing = act === 'price'; pay.note = null; repaintPay(pay.pricing ? '[data-pp]' : '[data-pay="price"]'); return; }
+  if (act === 'price-save') { savePayPrice(); return; }
   if (act === 'check') { checkPay(); return; }
   if (act === 'link' || act === 'link-check' || act === 'link-cancel') { payLink(act, b); return; }
   if (act === 'take') { pay.tip = tipCents(pay.pick, pay.co, pay.other); pay.step = 'take'; paintPay(); return; }
@@ -13004,7 +13086,17 @@ $('payIn').addEventListener('change', (e) => {
   if (payCard()) pay.keptBy = null;
   repaintPay(`input[name="payWay"][value="${pay.way}"]`);
 });
+$('payIn').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('[data-pp]')) { e.preventDefault(); savePayPrice(); }
+});
 $('payIn').addEventListener('input', (e) => {
+  if (pay && e.target.matches('[data-pp]')) {
+    e.target.removeAttribute('aria-invalid');
+    $('payPrErr').textContent = '';
+    const c = [...$('payIn').querySelectorAll('[data-pp]')].map((x) => centsOf(x.value));
+    if ($('payPrTot')) $('payPrTot').textContent = c.every(Number.isInteger) ? finMoney(c.reduce((x, y) => x + y, 0)) : '–';
+    return;
+  }
   if (!pay || e.target.id !== 'payOther') return;
   pay.other = e.target.value;
   pay.sig = null;
@@ -13240,7 +13332,9 @@ function paintTicket(a) {
   }
   // On any visit that can be paid for, checked in or not, today's or ahead
   // (RJ, 2026-12-16), unless it is already the main button.
-  if (co?.canPay && !(a.status === 'booked' && a.checkedInAt && due)) mini.push(b('checkout', 'Checkout'));
+  // With no price yet too: Checkout is where it can be typed.
+  const payable = co?.canPay || (co?.why?.code === 'NOT_PRICED' && canPrice());
+  if (payable && !(a.status === 'booked' && a.checkedInAt && due)) mini.push(b('checkout', 'Checkout'));
   // "Is this a no-show?" (Luis, 2026-12-01), over the buttons that answer it.
   const late = mayBeNoShow(a, Date.now(), diaryNoShowAfter)
     ? '<p class="note bad" style="flex-basis:100%;margin:0 0 6px">Not checked in yet, past the grace minutes. Mark a no-show if they did not come.</p>' : '';
