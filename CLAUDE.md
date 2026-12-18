@@ -20,11 +20,13 @@ built from the repo and once emptied the join deployment.
 
 ## The homepage is "Coming Soon" (from 2026-12-18, asked for)
 
-`middleware.js` shows `coming-soon.html` (white, the navy logo, "Coming Soon")
-at `synergysalon.com/` only. `index.html` is untouched and every other page,
-`app.`, `join.` and the API are as before. A vercel.json rewrite cannot do
-this because `index.html` wins over a rewrite. To bring the homepage back,
-delete `middleware.js`.
+`synergysalon.com/` redirects (307, not permanent) to `/coming-soon`
+(`coming-soon.html`: white, the navy logo, "Coming Soon"); the first entry
+for `/` in `vercel.json`'s redirects. `index.html` is untouched and every
+other page, `app.`, `join.` and the API are as before. A rewrite cannot do
+it (a file wins over a rewrite) and middleware cannot either: it counts as a
+function and the Hobby plan's 12 are all used, so that deploy was refused.
+To bring the homepage back, delete that redirect.
 
 ## join.synergysalon.com
 

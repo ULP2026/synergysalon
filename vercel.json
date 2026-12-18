@@ -57,6 +57,17 @@
       "permanent": true
     },
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "synergysalon.com"
+        }
+      ],
+      "destination": "/coming-soon",
+      "permanent": false
+    },
+    {
       "source": "/staff",
       "has": [
         {
